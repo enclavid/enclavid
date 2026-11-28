@@ -262,6 +262,8 @@ What each measurement-relevant part is doing:
   | | `round-fuel` | 10 000 000 000 |
   | | `picture-long-side` | 1920 |
   | | `picture-short-side` | 1920, no longer than the long side |
+  | | `state-max-bytes` | 1 MiB, at least that; the same as api's, its round within `leg-item-bytes` |
+  | | `leg-item-bytes` | 16 MiB, at least that: the most one message from api may hold; a round's captures and two state frames must fit it |
   | | `capacity-wait-secs` | 10 |
   | | `bundle-stream-secs` | 120 |
   | | `bundle-stream-idle-secs` | 20 |
@@ -289,8 +291,11 @@ What each measurement-relevant part is doing:
   | | `session-request-buffer` | 16 |
   | | `cache-request-buffer` | 8 |
   | | `db-busy-secs` | 5 |
+  | | `leg-item-bytes` | 16 MiB, at least that: the most one write may hold; as api's |
   | api | `session-ttl-secs` | 1 week, how far past its creation a session's `expires_at` may lie |
   | | `session-keep-secs` | 1 week, how long a session's record is kept past its `expires_at` |
+  | | `state-max-bytes` | 1 MiB, the most state a policy may keep: at least that; the same as every execution worker's, its round within `leg-item-bytes` |
+  | | `leg-item-bytes` | 16 MiB, at least that: the most one message on a leg may hold; a round's captures and two state frames must fit it, and api refuses a worker or store that takes less |
   | | `leg-dial-secs` | 30 |
   | | `leg-retry-max-secs` | 10 |
   | | `pull-deadline-secs` | 60 |

@@ -110,8 +110,8 @@ pub use execute::{
     ModelFileStream, PrepareOutcome, PrepareReply, PrepareRequest, Preparing, PropsRead,
     RemoteCallbacksAt, RemoteCallbacksServes, RemoteChild, RemoteChildCallbacks,
     RemoteChildCallbacksClient, RemoteChildCallbacksServerShared, RemoteChildClient,
-    RemoteChildServerShared, RemoteExecutorAt, RemoteExecutorServes, RoundProps, RunOutcome,
-    RunReply, RunRequest, RunStatus,
+    RemoteChildServerShared, RemoteExecutorAt, RemoteExecutorServes, RoundLimits, RoundProps,
+    RunOutcome, RunReply, RunRequest, RunStatus, largest_run_request_bytes,
 };
 
 // Both ends of the execute hop, and the doors on the calling end.

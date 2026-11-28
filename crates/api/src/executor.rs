@@ -308,6 +308,12 @@ pub async fn connect_execution_worker(
                     engine_rpc::LegError::Closed => LegFailure::Closed,
                 }
             })?;
+    // A worker that takes less than this end's largest round request would have
+    // the first one take the leg down; it is refused now instead, and dropping
+    // the leg ends it.
+    if leg.peer_item_bytes() < engine_rpc::largest_run_request_bytes(session_types::state_frame()) {
+        return Err(LegFailure::ItemLimit);
+    }
 
     Ok((std::sync::Arc::new(leg), driver))
 }

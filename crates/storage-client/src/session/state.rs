@@ -13,7 +13,7 @@
 
 use sha2::{Digest, Sha256};
 
-use session_types::{SEALED_STATE_PLAINTEXT_BYTES, SessionMetadata, SessionState};
+use session_types::{SessionMetadata, SessionState};
 use storage_rpc::{Fields, Ops, Slot, StateOp};
 
 use crate::boundary::Storage;
@@ -30,22 +30,23 @@ const STATE_AAD: &[u8] = b"enclavid.state.v1";
 /// What a binding's digest is labelled with.
 const BINDING: &[u8] = b"enclavid.state-binding.v1";
 
-/// Encode `state` and pad it with trailing zeros to
-/// [`SEALED_STATE_PLAINTEXT_BYTES`], so the sealed ciphertext is a fixed size
-/// regardless of content. `ciborium::from_reader` reads exactly one value and
-/// ignores the trailing padding, so [`session_types::decode`] needs NO un-pad —
-/// the padding is write-only, transparent on read. Errors (traps the write) if
-/// the encoding already exceeds the frame.
+/// Encode `state` and pad it with trailing zeros to this process's
+/// [`state_frame`](session_types::state_frame), so the sealed ciphertext is a
+/// fixed size regardless of content. `ciborium::from_reader` reads exactly one
+/// value and ignores the trailing padding, so [`session_types::decode`] needs
+/// NO un-pad — the padding is write-only, transparent on read, and a state
+/// sealed under another frame opens alike. Errors (traps the write) if the
+/// encoding already exceeds the frame.
 pub fn encode_padded(state: &SessionState) -> Result<Vec<u8>, StoreError> {
+    let frame = session_types::state_frame();
     let mut bytes = session_types::encode(state)?;
-    if bytes.len() > SEALED_STATE_PLAINTEXT_BYTES {
+    if bytes.len() > frame {
         return Err(StoreError::Codec(format!(
-            "encoded SessionState is {} bytes, over the {SEALED_STATE_PLAINTEXT_BYTES}-byte \
-             sealed-state frame",
+            "encoded SessionState is {} bytes, over the {frame}-byte sealed-state frame",
             bytes.len(),
         )));
     }
-    bytes.resize(SEALED_STATE_PLAINTEXT_BYTES, 0);
+    bytes.resize(frame, 0);
     Ok(bytes)
 }
 
@@ -215,7 +216,7 @@ mod tests {
         };
         for s in [SessionState::default(), with_state] {
             let padded = encode_padded(&s).unwrap();
-            assert_eq!(padded.len(), SEALED_STATE_PLAINTEXT_BYTES, "constant size");
+            assert_eq!(padded.len(), session_types::state_frame(), "constant size");
             let decoded: SessionState = session_types::decode(&padded).unwrap();
             assert_eq!(decoded, s, "decode ignores trailing padding");
         }

@@ -3,11 +3,12 @@
 //! hold, how long it waits on what, and how it holds up its own end of its legs.
 //!
 //! None of them reaches what a round discloses or how its traffic is shaped for
-//! the host: the framing that holds a round's sizes constant, the policy's state
-//! cap and the consent limits are the build's (`engine_types::limits`). These
-//! are the service's capacity. A round's memory limits and its fuel are the
-//! ones whose value a round can cross, and what the host learns from choosing
-//! them is set out there.
+//! the host: that a round's sizes are framed to a constant, and the consent
+//! limits, are the build's (`engine_types::limits`). These are the service's
+//! capacity. A round's memory limits, its fuel and its policy's state cap are
+//! the ones whose value a round can cross, and what the host learns from
+//! choosing them is set out there; the state cap is the host's only from the
+//! build's floor up, and the frame follows it.
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use engine_executor::admission::{
     DEFAULT_COMPOSITION_MAX_BYTES, DEFAULT_INFERENCE_MAX_BYTES, DEFAULT_MEDIA_MAX_BYTES,
     DEFAULT_POLICY_MAX_BYTES, DEFAULT_ROUND_HEADROOM_BYTES, DEFAULT_WAITING_PER_CHILD,
 };
+use engine_executor::limits::STATE_MAX_FLOOR_BYTES;
 use engine_executor::{DEFAULT_ROUND_FUEL, PictureBounds};
 use engine_rpc::{
     DEFAULT_BUNDLE_STREAM_DEADLINE, DEFAULT_BUNDLE_STREAM_IDLE, DEFAULT_CALLBACK_REQUEST_BUFFER,
@@ -126,6 +128,10 @@ pub(crate) struct Settings {
     /// What a round's captures' pictures are held to (`picture-long-side`,
     /// `picture-short-side`, [`PictureBounds::DEFAULT`]).
     pub(crate) picture_bounds: PictureBounds,
+    /// The most state a round's policy may keep (`state-max-bytes`, at least
+    /// and by default [`STATE_MAX_FLOOR_BYTES`]). api's must be the same: the
+    /// state crosses between them in a frame of its size.
+    pub(crate) state_max_bytes: usize,
     pub(crate) capacity_wait: Duration,
     pub(crate) bundle_stream: Duration,
     pub(crate) bundle_stream_idle: Duration,
@@ -142,7 +148,7 @@ pub(crate) struct Settings {
     /// (`callback-request-buffer`, [`DEFAULT_CALLBACK_REQUEST_BUFFER`]).
     pub(crate) callback_request_buffer: usize,
     /// This end of api's legs (`leg-timeout-secs`, `leg-max-ports`,
-    /// `leg-chunk-bytes`, `leg-receive-bytes`).
+    /// `leg-chunk-bytes`, `leg-receive-bytes`, `leg-item-bytes`).
     pub(crate) leg: LegSettings,
     /// How long a listener waits after an accept this process could not
     /// complete (`accept-retry-ms`, [`DEFAULT_ACCEPT_RETRY`]).
@@ -153,7 +159,8 @@ pub(crate) struct Settings {
 /// same ones — or no boot. A key the worker does not know, one given twice, a
 /// value that does not parse, or a value with which the worker could run
 /// nothing stops it rather than falling back to a default: a value the host
-/// wrote and got wrong is not a request for the default.
+/// wrote and got wrong is not a request for the default. The state cap fixes
+/// this process's state frame here, before anything is framed.
 ///
 /// What is checked here is what each value means alone or beside another
 /// setting. What the guest's memory holds of them is checked where the memory
@@ -216,6 +223,7 @@ pub(crate) fn load() -> Settings {
                 PictureBounds::DEFAULT.short,
             ),
         },
+        state_max_bytes: setting(&mut launch, "state-max-bytes", STATE_MAX_FLOOR_BYTES),
         capacity_wait: secs(
             &mut launch,
             "capacity-wait-secs",
@@ -248,11 +256,54 @@ pub(crate) fn load() -> Settings {
             max_ports: setting(&mut launch, "leg-max-ports", leg.max_ports),
             chunk_bytes: setting(&mut launch, "leg-chunk-bytes", leg.chunk_bytes),
             receive_bytes: setting(&mut launch, "leg-receive-bytes", leg.receive_bytes),
+            item_bytes: setting(&mut launch, "leg-item-bytes", leg.item_bytes),
         },
         accept_retry: millis(&mut launch, "accept-retry-ms", DEFAULT_ACCEPT_RETRY),
     };
     launch.finish().unwrap_or_else(|e| refused(e));
     settings.check();
+    if let Err(refusal) = session_types::set_state_max_bytes(settings.state_max_bytes) {
+        safe_logger::error_and_panic!(
+            "execution-worker: {}: {} bytes, where the build takes {} at the least. \
+             Stopping.",
+            safe(
+                &refusal,
+                reason!("a constant naming which of the build's bounds")
+            ),
+            safe(
+                &settings.state_max_bytes,
+                reason!("the host's own setting, or this build's default")
+            ),
+            safe(
+                &STATE_MAX_FLOOR_BYTES,
+                reason!("a constant of the measured build")
+            ),
+            reason!("a constant, emitted once at boot before any request exists")
+        );
+    }
+    // A round request at its bounds is one message on api's leg, so the frame
+    // the state cap gives must fit it beside the largest captures.
+    let largest = engine_rpc::largest_run_request_bytes(session_types::state_frame());
+    if largest > settings.leg.item_bytes {
+        safe_logger::error_and_panic!(
+            "execution-worker: a {}-byte state cap makes a round request of up to {} bytes, \
+             past the {}-byte leg item. Raise leg-item-bytes, or lower state-max-bytes. \
+             Stopping.",
+            safe(
+                &settings.state_max_bytes,
+                reason!("the host's own setting, or this build's default")
+            ),
+            safe(
+                &largest,
+                reason!("derived from the host's setting and build constants")
+            ),
+            safe(
+                &settings.leg.item_bytes,
+                reason!("the host's own setting, or this build's default")
+            ),
+            reason!("a constant, emitted once at boot before any request exists")
+        );
+    }
     settings
 }
 
@@ -453,7 +504,7 @@ mod tests {
 
     use engine_supervisor::DEFAULT_CHILD_MAX_TASKS;
 
-    use super::{DEFAULT_BUNDLE_CACHE_BYTES, DEFAULT_MAX_CHILDREN};
+    use super::{DEFAULT_BUNDLE_CACHE_BYTES, DEFAULT_MAX_CHILDREN, STATE_MAX_FLOOR_BYTES};
     use crate::MAX_COPROCESSES;
 
     /// The default child bound against the guest it was chosen for: a 10 GiB
@@ -470,6 +521,7 @@ mod tests {
             DEFAULT_BASE_RESERVE_BYTES,
             DEFAULT_MAX_CHILDREN as u64,
             DEFAULT_WAITING_PER_CHILD,
+            session_types::state_frame_for(STATE_MAX_FLOOR_BYTES),
         );
         assert!(
             total

@@ -38,7 +38,6 @@ use crate::Host_Pre as GeneratedHostPre;
 use crate::embedded::{
     DisclosureFieldKeyRef, DisclosureFields, IconRef, Localized, LocalizedRef, undeclared_trap,
 };
-use crate::limits::POLICY_MAX_STATE_BYTES;
 use crate::listener::SessionChange;
 use crate::round::Round;
 use crate::state::{HostState, RunInputs};
@@ -242,6 +241,7 @@ impl Executor {
         let media_store = inputs.media_store;
         let models = inputs.models;
         let media = inputs.media;
+        let state_max = inputs.state_max_bytes;
 
         // Instantiate the primed composition and call `handle` ONCE. The Linker
         // (imports) was built + type-checked in `prime`; here we only mint a
@@ -272,15 +272,14 @@ impl Executor {
             .await?;
 
         // Data-minimization backstop: the policy's opaque blob must stay
-        // under POLICY_MAX_STATE_BYTES so raw media clips can't be
-        // smuggled into the sealed mailbox. A breach traps the round. (The
-        // size covert channel is closed separately by constant-size padding
-        // wherever the bytes are observable — storage-client `SetState` at rest,
-        // `engine_rpc::Padded` on the api hop.)
-        if new_state.len() > POLICY_MAX_STATE_BYTES {
+        // under the state cap so raw media clips can't be smuggled into the
+        // sealed mailbox. A breach traps the round. (The size covert channel
+        // is closed separately by constant-size padding wherever the bytes are
+        // observable — storage-client `SetState` at rest, `engine_rpc::Padded`
+        // on the api hop.)
+        if new_state.len() > state_max {
             return Err(wasmtime::Error::msg(format!(
-                "policy returned a {}-byte state blob, over the \
-                 {POLICY_MAX_STATE_BYTES}-byte POLICY_MAX_STATE_BYTES cap",
+                "policy returned a {}-byte state blob, over the {state_max}-byte state cap",
                 new_state.len(),
             )));
         }

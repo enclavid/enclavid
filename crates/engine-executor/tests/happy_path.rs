@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use coprocess_channel::{receive, send};
 use enclavid_media::protocol::{MAX_REQUEST_BYTES, Opened, Request, Response, Size};
 use engine_compiler::Compiler;
+use engine_executor::limits::STATE_MAX_FLOOR_BYTES;
 use engine_executor::{
     Component, ComponentDecls, DEFAULT_ROUND_FUEL, DecoderFailed, EmbeddedImport, EmbeddedRegistry,
     Executor, MediaStarter, MediaStore, ModelImport, ModelStarter, PictureBounds, PluginInstance,
@@ -1182,6 +1183,7 @@ async fn reload_by_ref_misses() {
         media: Decoders::of_photos(),
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
+        state_max_bytes: STATE_MAX_FLOOR_BYTES,
     };
     let round = |session, event: Event| {
         listener.capture(&event);
@@ -1229,6 +1231,7 @@ async fn from_blob_ref_is_lazy_load_on_bytes() {
             media: Decoders::of_photos(),
             fuel: DEFAULT_ROUND_FUEL,
             picture_bounds: PictureBounds::DEFAULT,
+            state_max_bytes: STATE_MAX_FLOOR_BYTES,
         };
         let round = |session, event: Event| {
             listener.capture(&event);
@@ -1338,7 +1341,7 @@ async fn oversized_state_traps() {
     // Drive genesis with props that make the policy return a blob one byte
     // over the cap — the runtime must trap the round rather than seal an
     // over-cap (clip-smuggling) state.
-    let over = engine_executor::limits::POLICY_MAX_STATE_BYTES + 1;
+    let over = STATE_MAX_FLOOR_BYTES + 1;
     let props = format!("{{state-bloat: some({over})}}");
 
     let result = h
@@ -1354,7 +1357,7 @@ async fn oversized_state_traps() {
 
     assert!(
         result.is_err(),
-        "a state blob over POLICY_MAX_STATE_BYTES must trap the round",
+        "a state blob over the state cap must trap the round",
     );
 
     // And it trapped BEFORE the listener fired, so nothing about the round was
@@ -1478,6 +1481,7 @@ async fn static_fused_artifact_resolves_strictly() {
         media: Decoders::of_photos(),
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
+        state_max_bytes: STATE_MAX_FLOOR_BYTES,
     };
     let round = |session, event: Event| {
         listener.capture(&event);
@@ -1630,6 +1634,7 @@ async fn hybrid_core_plus_runtime_plugin_resolves_strictly() {
         media: Decoders::of_photos(),
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
+        state_max_bytes: STATE_MAX_FLOOR_BYTES,
     };
     // start → media(passport) → media(selfie) → consent-disclosure.
     let round = |session, event: Event| {
@@ -1743,6 +1748,7 @@ impl Harness {
             media: self.media.clone(),
             fuel: DEFAULT_ROUND_FUEL,
             picture_bounds: PictureBounds::DEFAULT,
+            state_max_bytes: STATE_MAX_FLOOR_BYTES,
         }
     }
 

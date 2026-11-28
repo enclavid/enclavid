@@ -141,7 +141,7 @@ where
     R: AsyncRead + Send + Sync + Unpin + 'static,
     W: AsyncWrite + Send + Sync + Unpin + 'static,
 {
-    type Cli = RemoteExecutorClient<Ciborium>;
+    type Cli = ExecutorClients;
 
     let (conn, mut tx, _rx) =
         remoc::Connect::io::<_, _, Cli, Cli, Ciborium>(crate::connection_cfg(leg), read, write)
@@ -149,11 +149,20 @@ where
             .map_err(|_| LegError::Rpc)?;
     tokio::spawn(conn);
 
-    let (server, client) = RemoteExecutorServerShared::<_, Ciborium>::new(
+    let (server, mut client) = RemoteExecutorServerShared::<_, Ciborium>::new(
         Arc::new(RemoteExecutorAdapter::<S, B>::new(service)),
         request_buffer,
     );
-    tx.send(client).await.map_err(|_| LegError::Clients)?;
+    // What a round request may hold as it arrives here. remoc holds both ends to
+    // the limit the client carries across, and the caller learns it from
+    // `item_bytes` beside the client.
+    remoc::rtc::Client::set_max_request_size(&mut client, leg.item_bytes);
+    tx.send(ExecutorClients {
+        executor: client,
+        item_bytes: u64::try_from(leg.item_bytes).unwrap_or(u64::MAX),
+    })
+    .await
+    .map_err(|_| LegError::Clients)?;
     server.serve(true).await.map_err(|_| LegError::Serve)?;
     Ok(())
 }
@@ -183,7 +192,7 @@ where
     R: AsyncRead + Send + Sync + Unpin + 'static,
     W: AsyncWrite + Send + Sync + Unpin + 'static,
 {
-    type Cli = RemoteExecutorClient<Ciborium>;
+    type Cli = ExecutorClients;
 
     let (conn, _tx, mut rx) =
         remoc::Connect::io::<_, _, Cli, Cli, Ciborium>(crate::connection_cfg(leg), read, write)
@@ -192,20 +201,38 @@ where
     let driver = tokio::spawn(async move {
         let _ = conn.await;
     });
-    let client = rx
+    let ExecutorClients {
+        executor: mut client,
+        item_bytes,
+    } = rx
         .recv()
         .await
         .map_err(|_| LegError::Clients)?
         .ok_or(LegError::Closed)?;
+    // What a reply may hold as it arrives here.
+    remoc::rtc::Client::set_max_reply_size(&mut client, leg.item_bytes);
     let ended = leg_end(driver, remoc::rtc::Client::closed(&client));
     Ok((
         ExecutorLeg {
             client,
             callback_buffer,
+            item_bytes: leg.item_bytes,
+            peer_item_bytes: usize::try_from(item_bytes).unwrap_or(usize::MAX),
             _end: std::marker::PhantomData,
         },
         ended,
     ))
+}
+
+/// The base-channel handshake value of the execute hop: the worker's client, and
+/// what one request may hold as it arrives at the worker — the limit it set on
+/// that client. remoc holds both ends to that limit but reads it back on
+/// neither, so the worker says it here.
+#[cfg(feature = "execute")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ExecutorClients {
+    executor: RemoteExecutorClient<Ciborium>,
+    item_bytes: u64,
 }
 
 /// The only handle on the execute hop that exists outside this crate, held at
@@ -258,7 +285,22 @@ pub struct ExecutorLeg<B> {
     client: RemoteExecutorClient<Ciborium>,
     /// How many of a round's callbacks may wait for its server.
     callback_buffer: usize,
+    /// What one of a round's callbacks may hold as it arrives here.
+    item_bytes: usize,
+    /// What one request may hold as it arrives at the worker, as the worker
+    /// said it.
+    peer_item_bytes: usize,
     _end: std::marker::PhantomData<fn() -> B>,
+}
+
+#[cfg(feature = "execute")]
+impl<B> ExecutorLeg<B> {
+    /// What one request may hold as it arrives at the worker: the limit it serves
+    /// this leg with, which a request past would take the leg down with it. The
+    /// worker's own word, which can cost only its own leg.
+    pub fn peer_item_bytes(&self) -> usize {
+        self.peer_item_bytes
+    }
 }
 
 /// The callbacks a round was handed, as end `B` calls them — the only handle on
@@ -337,20 +379,54 @@ mod doors {
     ///
     /// It self-terminates once the client handed to the RPC and this copy both
     /// drop, so no task leaks per attempt. `buffer` is how many callbacks may
-    /// wait for it.
-    fn callback_client<B, C>(callbacks: C, buffer: usize) -> RemoteCallbacksClient<Ciborium>
+    /// wait for it, and `item_bytes` what one may hold — a session change
+    /// carries the state's frame.
+    fn callback_client<B, C>(
+        callbacks: C,
+        buffer: usize,
+        item_bytes: usize,
+    ) -> RemoteCallbacksClient<Ciborium>
     where
         B: RemoteCallbacksServes + 'static,
         C: RemoteCallbacksAt<B> + Send + Sync + 'static,
     {
-        let (server, client) = RemoteCallbacksServerShared::<_, Ciborium>::new(
+        let (server, mut client) = RemoteCallbacksServerShared::<_, Ciborium>::new(
             Arc::new(RemoteCallbacksAdapter::<C, B>::new(callbacks)),
             buffer,
         );
+        remoc::rtc::Client::set_max_request_size(&mut client, item_bytes);
         tokio::spawn(async move {
             let _ = server.serve(true).await;
         });
         client
+    }
+
+    /// Whether `req` fits the one remoc item its call crosses as, at a worker
+    /// that takes `item_bytes`: its encoding in the codec the leg carries it in,
+    /// into a counter, with the call's envelope and a bundle's header beside it.
+    ///
+    /// remoc sends a call in the background, after handing it over has already
+    /// returned, so it cannot tell one call that it is too large: it closes the
+    /// request channel instead, for every round on the leg. A request the worker
+    /// would not take is refused before that, and only its round fails.
+    fn fits_one_item(req: &RunRequest, item_bytes: usize) -> bool {
+        struct Counted(usize);
+        impl std::io::Write for Counted {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self.0.saturating_add(bytes.len());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut counted = Counted(0);
+        ciborium::into_writer(req, &mut counted).is_ok()
+            && counted
+                .0
+                .saturating_add(crate::execute::RUN_REQUEST_HEADROOM)
+                .saturating_add(crate::stream::BUNDLE_HEADER_MAX_ENCODED)
+                <= item_bytes
     }
 
     /// The execute hop's doors: what an end that calls it declares
@@ -383,10 +459,14 @@ mod doors {
         where
             C: RemoteCallbacksAt<B> + Send + Sync + 'static,
         {
+            let req = req.into_inner();
+            if !fits_one_item(&req, self.peer_item_bytes) {
+                return Err(ExecError::Unknown);
+            }
             self.client
                 .run(
-                    req.into_inner(),
-                    callback_client::<B, C>(callbacks, self.callback_buffer),
+                    req,
+                    callback_client::<B, C>(callbacks, self.callback_buffer, self.item_bytes),
                 )
                 .await
                 .map(inbound::<B, _>)
@@ -414,12 +494,16 @@ mod doors {
             B: Sends<BundleStream, Open = ()>,
             C: RemoteCallbacksAt<B> + Send + Sync + 'static,
         {
+            let req = req.into_inner();
+            if !fits_one_item(&req, self.peer_item_bytes) {
+                return Err(ExecError::Unknown);
+            }
             let (stream, writer) = BundleStream::split(bundle);
             let stream = outbound::<B, _>(stream).into_inner();
             let mut call = std::pin::pin!(self.client.run_with_bundle(
-                req.into_inner(),
+                req,
                 stream,
-                callback_client::<B, C>(callbacks, self.callback_buffer)
+                callback_client::<B, C>(callbacks, self.callback_buffer, self.item_bytes)
             ));
             // The reply is the round's outcome and the writer's never is: a worker
             // that already holds this composition never reads the stream, and one
@@ -998,10 +1082,17 @@ mod door_tests {
     where
         S: RemoteExecutorAt<Worker> + Send + Sync + 'static,
     {
+        leg_with(worker, crate::LegSettings::default()).await
+    }
+
+    /// [`leg`], both ends with the settings `settings`.
+    async fn leg_with<S>(worker: S, settings: crate::LegSettings) -> ExecutorLeg<Api>
+    where
+        S: RemoteExecutorAt<Worker> + Send + Sync + 'static,
+    {
         let (a, b) = tokio::io::duplex(1 << 20);
         let (ar, aw) = tokio::io::split(a);
         let (br, bw) = tokio::io::split(b);
-        let settings = crate::LegSettings::default();
         tokio::spawn(async move {
             let _ = serve_executor::<Worker, _, _, _>(
                 ar,
@@ -1096,7 +1187,7 @@ mod door_tests {
     async fn a_full_capture_and_a_bundle_that_overflowed_one_item_cross_in_one_round() {
         let cwasm: Vec<u8> = (0..8 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
         assert!(
-            MAX_MEDIA_BYTES + <SessionState as Framed>::FRAME + cwasm.len()
+            MAX_MEDIA_BYTES + SessionState::frame() + cwasm.len()
                 > remoc::rch::DEFAULT_MAX_ITEM_SIZE,
             "the premise: inside the request, this bundle would not fit"
         );
@@ -1120,6 +1211,27 @@ mod door_tests {
         let bundle = crate::BundleSource::whole(bundle).unwrap();
         assert!(approved(
             leg.run_with_bundle(round(event), bundle, NoCallbacks).await
+        ));
+    }
+
+    /// The caller reads the item size its worker serves the leg with, and rounds
+    /// cross it.
+    #[tokio::test]
+    async fn the_caller_reads_the_item_size_its_worker_serves_with() {
+        let item_bytes = 2 * remoc::rch::DEFAULT_MAX_ITEM_SIZE;
+        let leg = leg_with(
+            FakeWorker { expect: None },
+            crate::LegSettings {
+                item_bytes,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(leg.peer_item_bytes(), item_bytes);
+        let bundle = crate::BundleSource::whole(sample_bundle()).unwrap();
+        assert!(approved(
+            leg.run_with_bundle(round(Event::Start), bundle, NoCallbacks)
+                .await
         ));
     }
 

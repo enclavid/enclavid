@@ -490,6 +490,7 @@ async fn main() {
         max_ports: setting(&mut launch, "leg-max-ports", leg_default.max_ports),
         chunk_bytes: setting(&mut launch, "leg-chunk-bytes", leg_default.chunk_bytes),
         receive_bytes: setting(&mut launch, "leg-receive-bytes", leg_default.receive_bytes),
+        item_bytes: leg_default.item_bytes,
     };
     let accept_retry = millis(
         &mut launch,

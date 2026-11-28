@@ -123,7 +123,7 @@ fn state_at(step: u8) -> Vec<u8> {
 }
 
 /// The optional `state-bloat = N` prop. Present only when the harness drives
-/// the engine's `POLICY_MAX_STATE_BYTES` cap; absent on every real flow.
+/// the engine's state cap; absent on every real flow.
 fn bloat_bytes() -> Option<usize> {
     enclavid_ext::policy::props::get()
         .state_bloat
@@ -322,7 +322,7 @@ impl Guest for TestPolicy {
             // Genesis → ask for the passport photo page. When the props
             // carry `state-bloat = N` the policy returns an N-byte blob
             // instead of the 1-byte step, so the harness can exercise the
-            // engine's POLICY_MAX_STATE_BYTES cap; with `wasi-probe` it is
+            // engine's state cap; with `wasi-probe` it is
             // what the round's clocks and randomness read; absent both this is
             // the normal 1-byte step.
             (STEP_START, Event::Start) => {

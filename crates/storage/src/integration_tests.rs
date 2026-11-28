@@ -109,21 +109,26 @@ async fn connected(
     tokio::task::JoinHandle<()>,
     tokio::task::JoinHandle<()>,
 ) {
+    connected_with(caller, LegSettings::default()).await
+}
+
+/// [`connected`], both ends with the settings `leg`.
+async fn connected_with(
+    caller: Caller,
+    leg: LegSettings,
+) -> (
+    StorageLeg<Api>,
+    tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
+) {
     let (a, b) = tokio::io::duplex(1024 * 1024);
     let (a_r, a_w) = split(a);
     let (b_r, b_w) = split(b);
     let server = tokio::spawn(async move {
-        let _ = storage_rpc::serve_storage::<AnyCaller, _, _, _>(
-            a_r,
-            a_w,
-            caller,
-            4,
-            4,
-            &LegSettings::default(),
-        )
-        .await;
+        let _ =
+            storage_rpc::serve_storage::<AnyCaller, _, _, _>(a_r, a_w, caller, 4, 4, &leg).await;
     });
-    let (leg, ended) = storage_rpc::connect_storage::<Api, _, _>(b_r, b_w, &LegSettings::default())
+    let (leg, ended) = storage_rpc::connect_storage::<Api, _, _>(b_r, b_w, &leg)
         .await
         .unwrap();
     (leg, ended, server)
@@ -309,6 +314,35 @@ async fn an_oversized_write_fails_alone() {
         Err(SessionError::TooLarge)
     ));
     assert_eq!(set_metadata(&leg, 1, b"m1", None).await.unwrap(), 1);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), ended)
+            .await
+            .is_err(),
+        "the leg goes on"
+    );
+
+    server.abort();
+}
+
+/// A store served with a larger leg item takes a write that fails alone under
+/// remoc's own, and the caller reads the limit it serves with.
+#[tokio::test]
+async fn a_larger_leg_item_takes_a_write_past_remocs_own() {
+    let (_dir, store) = store();
+    let item_bytes = 2 * remoc::rch::DEFAULT_MAX_ITEM_SIZE;
+    let (leg, ended, server) = connected_with(
+        Caller::new(store, peer("ab")),
+        LegSettings {
+            item_bytes,
+            ..LegSettings::default()
+        },
+    )
+    .await;
+    assert_eq!(leg.peer_item_bytes(), item_bytes);
+
+    let large = vec![0xff; remoc::rch::DEFAULT_MAX_ITEM_SIZE + 1024];
+    let large = ops(1, |o| media(o, 1, &large));
+    assert_eq!(write(&leg, create(), large).await.unwrap(), 1);
     assert!(
         tokio::time::timeout(Duration::from_millis(200), ended)
             .await

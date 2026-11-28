@@ -80,6 +80,9 @@ pub enum LegFailure {
     Clients,
     /// The peer closed before sending its service clients.
     Closed,
+    /// The peer takes messages smaller than the largest this end sends it, so
+    /// the first round that large would take the leg down rather than cross.
+    ItemLimit,
     /// An established connection stopped being served.
     Serve,
 }
@@ -153,6 +156,10 @@ impl std::fmt::Display for LegFailure {
             LegFailure::Closed => {
                 f.write_str("connected, then closed before sending its service clients")
             }
+            LegFailure::ItemLimit => f.write_str(
+                "connected, but it takes messages smaller than this end's largest round — \
+                 its leg-item-bytes is under what this end's settings need",
+            ),
             LegFailure::Serve => f.write_str("had been connected, and stopped being served"),
         }
     }

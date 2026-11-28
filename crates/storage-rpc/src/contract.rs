@@ -94,4 +94,8 @@ pub trait RemoteCache {
 pub(crate) struct StorageClients {
     pub(crate) session: RemoteSessionStoreClient<Ciborium>,
     pub(crate) cache: RemoteCacheClient<Ciborium>,
+    /// What one call to `session` may hold as it arrives at the store: the limit
+    /// the store set on it. remoc holds both ends to that limit but reads it
+    /// back on neither, so the store says it here.
+    pub(crate) item_bytes: u64,
 }

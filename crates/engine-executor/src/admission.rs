@@ -67,8 +67,8 @@
 //! host at launch, outside its measurement, and reads them once. The
 //! numbers that describe what the code holds are constants.
 
-use engine_types::limits::{MAX_MEDIA_DECODES, MAX_MODELS};
-use session_types::{MAX_MEDIA_BYTES, SEALED_STATE_PLAINTEXT_BYTES};
+use engine_types::limits::{MAX_MEDIA_DECODES, MAX_MODELS, STATE_MAX_FLOOR_BYTES};
+use session_types::{MAX_MEDIA_BYTES, state_frame_for};
 
 /// Bound on L1 ENTRIES unless the host says otherwise (the
 /// `bundle-cache-entries` setting), enforced through the charge rather than
@@ -128,12 +128,13 @@ const FDS_PER_DECODE: u64 = FDS_PER_MODEL - 2;
 /// runtime's own wakers.
 const FD_HEADROOM: u64 = 128;
 
-/// What a running child's round holds in THIS process, reasoned from the code
-/// rather than measured: the round's own request until its handler returns —
-/// the captures until they are sent, the state frame and the state opened from it,
-/// about 15 MiB — a relayed `media_load` blob in both its encodings, the
-/// metadata as `prime` encodes it, and the framed state. About 45 MiB, rounded
-/// up.
+/// What a running child's round holds in THIS process under the floor's state
+/// frame, reasoned from the code rather than measured: the round's own request
+/// until its handler returns — the captures until they are sent, the state frame,
+/// the state opened from it and the guides the event copies from its prompt,
+/// about 16 MiB — a relayed `media_load` blob in both its encodings, the metadata
+/// as `prime` encodes it, and the framed state. About 46 MiB, rounded up. A
+/// larger frame adds to it ([`supervisor_round`]).
 ///
 /// Reserved rather than held by the kernel. It sits in the supervisor's own
 /// memory group, the root, and a limit there would put the kill on the worker
@@ -145,15 +146,41 @@ const FD_HEADROOM: u64 = 128;
 /// before the round relays anything.
 const SUPERVISOR_ROUND_BYTES: u64 = 48 * 1024 * 1024;
 
-/// What the supervisor reserves for each child it may run: that child's round
-/// as this process holds it ([`SUPERVISOR_ROUND_BYTES`]), and the
-/// `waiting_per_child` rounds waiting behind it ([`QUEUED_ROUND_BYTES`] each).
-/// Taken out of the memory before the children's total is set, so a higher
-/// child bound is a smaller total.
-pub fn supervisor_per_child(waiting_per_child: usize) -> u64 {
-    (waiting_per_child as u64)
-        .saturating_mul(QUEUED_ROUND_BYTES)
+/// What a state frame of `state_frame` bytes holds past the floor's: what each
+/// copy of the state a round holds adds to the reserves.
+fn past_the_floor(state_frame: usize) -> u64 {
+    state_frame.saturating_sub(state_frame_for(STATE_MAX_FLOOR_BYTES)) as u64
+}
+
+/// What a running child's round holds in this process under a state frame of
+/// `state_frame` bytes: [`SUPERVISOR_ROUND_BYTES`], and five copies of the
+/// frame's growth past the floor's — the request's frame, the state opened from
+/// it and the guides the event copies from its prompt, the state the round sends
+/// back and the frame it goes in.
+fn supervisor_round(state_frame: usize) -> u64 {
+    past_the_floor(state_frame)
+        .saturating_mul(5)
         .saturating_add(SUPERVISOR_ROUND_BYTES)
+}
+
+/// What a round waiting in this process holds under a state frame of
+/// `state_frame` bytes: [`QUEUED_ROUND_BYTES`], and three copies of the frame's
+/// growth past the floor's — the frame, the state opened from it, and the guides
+/// the event copies from its prompt.
+fn queued_round(state_frame: usize) -> u64 {
+    past_the_floor(state_frame)
+        .saturating_mul(3)
+        .saturating_add(QUEUED_ROUND_BYTES)
+}
+
+/// What the supervisor reserves for each child it may run under a state frame
+/// of `state_frame` bytes: that child's round as this process holds it, and the
+/// `waiting_per_child` rounds waiting behind it. Taken out of the memory before
+/// the children's total is set, so a higher child bound is a smaller total.
+pub fn supervisor_per_child(waiting_per_child: usize, state_frame: usize) -> u64 {
+    (waiting_per_child as u64)
+        .saturating_mul(queued_round(state_frame))
+        .saturating_add(supervisor_round(state_frame))
 }
 
 /// The most memory a round's composition may hold, unless the host says
@@ -248,14 +275,17 @@ const _: () = assert!(DEFAULT_ROUND_HEADROOM_BYTES <= DEFAULT_COMPOSITION_MAX_BY
 
 /// What a round holds in this supervisor while it waits — for a fill slot, for
 /// another round's fill of the same composition, or for a child: its request as
-/// decoded. Captures at their bound, the state frame and
-/// the state opened from it, and the props; about 15 MiB, rounded up.
+/// decoded, under the floor's state frame. Captures at their bound, the state
+/// frame, the state opened from it, the guides the event copies from its
+/// prompt, and the props; about 15.8 MiB, rounded up. A larger frame adds to it
+/// ([`queued_round`]).
 const QUEUED_ROUND_BYTES: u64 = 16 * 1024 * 1024;
 
 // A waiting round's reserve holds its request's bulk: the captures, and the
-// state twice — framed, and opened from the frame.
+// state's frame three times — framed, opened from the frame, and as big again
+// for the guides the event copies.
 const _: () = assert!(
-    (MAX_MEDIA_BYTES + 2 * SEALED_STATE_PLAINTEXT_BYTES) as u64 <= QUEUED_ROUND_BYTES,
+    (MAX_MEDIA_BYTES + 3 * state_frame_for(STATE_MAX_FLOOR_BYTES)) as u64 <= QUEUED_ROUND_BYTES,
     "a waiting round's reserve is under its request's bulk"
 );
 
@@ -301,9 +331,9 @@ pub const DEFAULT_BASE_RESERVE_BYTES: u64 = 256 * 1024 * 1024;
 /// What the round children may hold together: `physical` less the L1's
 /// `l1_budget` — which holds the fills streaming into the cache as well as its
 /// entries — the `base_reserve`, and [`supervisor_per_child`] for each of
-/// `children` with `waiting_per_child` behind it. The kernel holds the children
-/// to it as one total, and each round alone to its composition's max and its
-/// decodes' beside it.
+/// `children` with `waiting_per_child` behind it under `state_frame`. The
+/// kernel holds the children to it as one total, and each round alone to its
+/// composition's max and its decodes' beside it.
 ///
 /// Derived from the memory the guest has rather than configured beside it,
 /// because the guest's size is chosen where it is launched and is not part of
@@ -318,11 +348,14 @@ pub fn children_total(
     base_reserve: u64,
     children: u64,
     waiting_per_child: usize,
+    state_frame: usize,
 ) -> u64 {
     physical
         .saturating_sub(l1_budget)
         .saturating_sub(base_reserve)
-        .saturating_sub(children.saturating_mul(supervisor_per_child(waiting_per_child)))
+        .saturating_sub(
+            children.saturating_mul(supervisor_per_child(waiting_per_child, state_frame)),
+        )
 }
 
 /// How long a round waits for room — in the cache, for another round's fill of
@@ -493,30 +526,48 @@ mod tests {
     /// What every guest holds before its first child.
     const RESERVES: u64 = 2048 * MIB + BASE;
 
+    /// The state frame under the floor's cap.
+    const FLOOR: usize = state_frame_for(STATE_MAX_FLOOR_BYTES);
+
     /// Each child's share in this process carries the rounds waiting behind it,
     /// however many the host lets wait — and saturates rather than wrapping.
     #[test]
     fn each_childs_share_carries_the_rounds_waiting_behind_it() {
-        assert_eq!(supervisor_per_child(0), SUPERVISOR_ROUND_BYTES);
+        assert_eq!(supervisor_per_child(0, FLOOR), SUPERVISOR_ROUND_BYTES);
         assert_eq!(
-            supervisor_per_child(3),
+            supervisor_per_child(3, FLOOR),
             SUPERVISOR_ROUND_BYTES + 3 * QUEUED_ROUND_BYTES
         );
-        assert_eq!(supervisor_per_child(usize::MAX), u64::MAX);
+        assert_eq!(supervisor_per_child(usize::MAX, FLOOR), u64::MAX);
+    }
+
+    /// A state frame past the floor's grows a child's round by five copies of
+    /// what it holds past it, and each round waiting behind it by three.
+    #[test]
+    fn a_larger_state_frame_grows_each_childs_share() {
+        let cap = 3 * STATE_MAX_FLOOR_BYTES;
+        let past = (cap - STATE_MAX_FLOOR_BYTES) as u64;
+        assert_eq!(
+            supervisor_per_child(3, state_frame_for(cap)),
+            SUPERVISOR_ROUND_BYTES + 5 * past + 3 * (QUEUED_ROUND_BYTES + 3 * past)
+        );
     }
 
     /// Below its reserves a guest leaves the children nothing — and at the
     /// extremes the arithmetic saturates rather than wrapping into a large total.
     #[test]
     fn memory_under_the_reserves_leaves_the_children_nothing() {
-        assert_eq!(children_total(0, 0, 0, 0, 0), 0);
+        assert_eq!(children_total(0, 0, 0, 0, 0, FLOOR), 0);
         // A guest launched with 3 GiB, as its kernel reports it, beside the
         // cache's default budget and twelve children.
-        assert_eq!(children_total(2809 * MIB, 2048 * MIB, BASE, 12, WAITING), 0);
-        assert_eq!(children_total(u64::MAX, u64::MAX, 0, 0, 0), 0);
-        assert_eq!(children_total(u64::MAX, 0, u64::MAX, 0, 0), 0);
-        assert_eq!(children_total(u64::MAX, 0, 0, u64::MAX, 0), 0);
-        assert_eq!(children_total(u64::MAX, 0, 0, 1, usize::MAX), 0);
+        assert_eq!(
+            children_total(2809 * MIB, 2048 * MIB, BASE, 12, WAITING, FLOOR),
+            0
+        );
+        assert_eq!(children_total(u64::MAX, u64::MAX, 0, 0, 0, FLOOR), 0);
+        assert_eq!(children_total(u64::MAX, 0, u64::MAX, 0, 0, FLOOR), 0);
+        assert_eq!(children_total(u64::MAX, 0, 0, u64::MAX, 0, FLOOR), 0);
+        assert_eq!(children_total(u64::MAX, 0, 0, 1, usize::MAX, FLOOR), 0);
     }
 
     /// Every child the worker may run takes its round's share out of the total
@@ -524,10 +575,18 @@ mod tests {
     /// child's, and nothing would hold it to a share taken later.
     #[test]
     fn each_child_bound_reserves_its_round_in_the_supervisor() {
-        let total =
-            |children| children_total(RESERVES + 1024 * MIB, 2048 * MIB, BASE, children, WAITING);
+        let total = |children| {
+            children_total(
+                RESERVES + 1024 * MIB,
+                2048 * MIB,
+                BASE,
+                children,
+                WAITING,
+                FLOOR,
+            )
+        };
         assert_eq!(total(0), 1024 * MIB);
-        assert_eq!(total(1), 1024 * MIB - supervisor_per_child(WAITING));
+        assert_eq!(total(1), 1024 * MIB - supervisor_per_child(WAITING, FLOOR));
         assert_eq!(total(16), 0);
     }
 

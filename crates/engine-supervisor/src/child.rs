@@ -132,7 +132,11 @@ where
     .map_err(ServeError::Connect)?;
     tokio::spawn(conn);
 
-    let (server, client) = Srv::new(service, request_buffer);
+    let (server, mut client) = Srv::new(service, request_buffer);
+    // Whatever its supervisor sends: the one peer this end has, which took the
+    // request within its own limit before handing it on, and the side whose
+    // limits matter here are its own on what this process sends back.
+    remoc::rtc::Client::set_max_request_size(&mut client, usize::MAX);
     tx.send(client)
         .await
         .map_err(|e| ServeError::SendClient(e.without_item()))?;

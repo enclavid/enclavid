@@ -1,21 +1,22 @@
 //! What the host decides about api at launch, outside its measurement
 //! (`fleet_transport::launch`): how far ahead a consumer may set a session's
-//! `expires_at` and how long its record is kept after, how long and how often
-//! api waits on its legs and on the hatch, how many pulls one consumer may have
-//! under way at once, how it holds up its own end of each leg, and when and how
-//! many webhooks it sends.
+//! `expires_at` and how long its record is kept after, how much state a policy
+//! may keep, how long and how often api waits on its legs and on the hatch, how
+//! many pulls one consumer may have under way at once, how it holds up its own
+//! end of each leg, and when and how many webhooks it sends.
 //!
 //! None of them reaches the terms between applicant, consumer and policy, and
 //! none opens anything to the host. The host splices the hatch's leg, so how
 //! long api waits on the hatch was the host's to stall already; a leg is dialed
 //! at the host; and a record lies on the host's volume, which it can drop at
-//! any time — while how long a session runs is its consumer's. The framing
-//! that keeps a round's sizes constant on a leg is the contract's, above the
-//! connection these set. A webhook goes out through the host's network, which
-//! can hold it back, and from a store whose notices the host can put back to
-//! send it again — so when and how often it goes was the host's already; the
-//! padding that keeps its length one is not among these. Read once, before api
-//! talks to anything.
+//! any time — while how long a session runs is its consumer's. That a round's
+//! sizes are framed to a constant on a leg is the contract's, above the
+//! connection these set; the state cap only sizes the frame, from the build's
+//! floor up (`engine_types::limits`). A webhook goes out through the host's
+//! network, which can hold it back, and from a store whose notices the host can
+//! put back to send it again — so when and how often it goes was the host's
+//! already; the padding that keeps its length one is not among these. Read
+//! once, before api talks to anything.
 
 use std::time::Duration;
 
@@ -61,7 +62,7 @@ pub struct Settings {
     /// (`callback-request-buffer`).
     pub callback_request_buffer: usize,
     /// This end of every fleet leg (`leg-timeout-secs`, `leg-max-ports`,
-    /// `leg-chunk-bytes`, `leg-receive-bytes`).
+    /// `leg-chunk-bytes`, `leg-receive-bytes`, `leg-item-bytes`).
     pub leg: LegSettings,
     /// How long a listener waits after an accept this process could not
     /// complete (`accept-retry-ms`).
@@ -75,8 +76,17 @@ pub struct Settings {
 /// falling back to a default — a zero TTL would refuse every session, and a
 /// zero deadline would fail every call it bounds. The leg's port
 /// limit and chunk are held to what chmux runs with ([`LegSettings::refusal`]).
+///
+/// The state cap (`state-max-bytes`) is not kept here: it fixes this process's
+/// state frame as it is read, before anything is framed, and has to be the
+/// execution workers' own, since the state crosses to them in that frame.
 pub fn load() -> Settings {
     let mut launch = Launch::load("api").unwrap_or_else(|e| refused(e));
+    state_max(parsed(
+        &mut launch,
+        "state-max-bytes",
+        engine_types::limits::STATE_MAX_FLOOR_BYTES,
+    ));
     let leg = LegSettings::default();
     let webhooks = crate::webhooks::Settings::default();
     let settings = Settings {
@@ -124,6 +134,7 @@ pub fn load() -> Settings {
             max_ports: parsed(&mut launch, "leg-max-ports", leg.max_ports),
             chunk_bytes: parsed(&mut launch, "leg-chunk-bytes", leg.chunk_bytes),
             receive_bytes: parsed(&mut launch, "leg-receive-bytes", leg.receive_bytes),
+            item_bytes: parsed(&mut launch, "leg-item-bytes", leg.item_bytes),
         },
         accept_retry: Duration::from_millis(number(
             &mut launch,
@@ -159,6 +170,28 @@ pub fn load() -> Settings {
             reason!("a constant, emitted once at boot before any request exists")
         );
     }
+    let largest = crate::limits::largest_write_bytes().max(engine_rpc::largest_run_request_bytes(
+        session_types::state_frame(),
+    ));
+    if largest > settings.leg.item_bytes {
+        safe_logger::error_and_panic!(
+            "api: a {}-byte state cap makes a round of up to {} bytes, past the {}-byte leg \
+             item. Raise leg-item-bytes, or lower state-max-bytes. Stopping.",
+            safe(
+                &session_types::state_max_bytes(),
+                reason!("the host's own setting, or this build's default")
+            ),
+            safe(
+                &largest,
+                reason!("derived from the host's setting and build constants")
+            ),
+            safe(
+                &settings.leg.item_bytes,
+                reason!("the host's own setting, or this build's default")
+            ),
+            reason!("a constant, emitted once at boot before any request exists")
+        );
+    }
     if let Some(refusal) = settings.webhooks.refusal() {
         safe_logger::error_and_panic!(
             "api: {}. Stopping.",
@@ -170,6 +203,28 @@ pub fn load() -> Settings {
         );
     }
     settings
+}
+
+/// Fix this process's state frame at a cap of `bytes`, or no boot.
+fn state_max(bytes: usize) {
+    if let Err(refusal) = session_types::set_state_max_bytes(bytes) {
+        safe_logger::error_and_panic!(
+            "api: {}: {} bytes, where the build takes {} at the least. Stopping.",
+            safe(
+                &refusal,
+                reason!("a constant naming which of the build's bounds")
+            ),
+            safe(
+                &bytes,
+                reason!("the host's own setting, or this build's default")
+            ),
+            safe(
+                &engine_types::limits::STATE_MAX_FLOOR_BYTES,
+                reason!("a constant of the measured build")
+            ),
+            reason!("a constant, emitted once at boot before any request exists")
+        );
+    }
 }
 
 /// A setting of whole seconds, comma-separated, each above zero and past the

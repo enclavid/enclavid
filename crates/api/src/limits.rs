@@ -111,16 +111,32 @@ const _: () = assert!(
 /// framing.
 const WIRE_HEADROOM: usize = 1024 * 1024;
 
-// The largest captures, with the state frame, travel as ONE remoc item twice: in
-// the run request to the execution-worker, and in the round's write to the
-// storage-CVM. An item past the limit is refused, and remoc closes the channel it
-// was refused on for good — every later call on that leg fails until it is
-// redialled. So captures api admits must fit, or the 413 the applicant should have
-// had becomes a dropped leg. The write's door also measures every write before
-// handing it over, since the metadata a session has grown rides in it too: a
-// write that would not fit fails that session's round alone.
+/// The most a round's write to the storage-CVM holds at its bounds: the largest
+/// captures, this process's state frame, and what rides beside them.
+///
+/// The largest captures, with the state frame, travel as ONE remoc item twice: in
+/// the run request to the execution-worker
+/// (`engine_rpc::largest_run_request_bytes`), and in the round's write. An item
+/// past the limit is refused, and remoc closes the channel it was refused on for
+/// good — every later call on that leg fails until it is redialled. So captures
+/// api admits must fit beside the frame on every leg a round crosses, or the 413
+/// the applicant should have had becomes a dropped leg: api boots only where its
+/// own leg item holds both, and takes a leg only where its peer's does. Each
+/// leg's door also measures every message before handing it over, since the
+/// metadata a session has grown rides in a write too: one that would not fit
+/// fails that session's round alone. Saturating, so no frame makes it small.
+pub fn largest_write_bytes() -> usize {
+    session_types::MAX_MEDIA_BYTES
+        .saturating_add(session_types::state_frame())
+        .saturating_add(WIRE_HEADROOM)
+}
+
+// At the floor's state cap the largest round fits the least a leg takes, remoc's
+// own limit.
 const _: () = assert!(
-    session_types::MAX_MEDIA_BYTES + session_types::SEALED_STATE_PLAINTEXT_BYTES + WIRE_HEADROOM
+    session_types::MAX_MEDIA_BYTES
+        + session_types::state_frame_for(engine_types::limits::STATE_MAX_FLOOR_BYTES)
+        + WIRE_HEADROOM
         <= remoc::rch::DEFAULT_MAX_ITEM_SIZE,
     "the largest captures with the state frame no longer fit one remoc item"
 );

@@ -91,6 +91,10 @@ pub struct RunInputs {
     /// What the pictures of the round's captures are held to:
     /// [`PictureBounds::DEFAULT`] unless the host says otherwise.
     pub picture_bounds: PictureBounds,
+    /// The most state the policy may return: the floor,
+    /// [`STATE_MAX_FLOOR_BYTES`](crate::limits::STATE_MAX_FLOOR_BYTES), unless
+    /// the host says otherwise.
+    pub state_max_bytes: usize,
 }
 
 impl HostState {

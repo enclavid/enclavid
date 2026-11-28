@@ -88,7 +88,19 @@ impl std::error::Error for LegError {}
 pub struct StorageLeg<B> {
     session: RemoteSessionStoreClient<Ciborium>,
     cache: RemoteCacheClient<Ciborium>,
+    /// What one call to the session store may hold as it arrives there, as the
+    /// store said it.
+    peer_item_bytes: usize,
     _end: PhantomData<fn() -> B>,
+}
+
+impl<B> StorageLeg<B> {
+    /// What one call to the session store may hold as it arrives there: the
+    /// limit the store serves this leg with, which a write past would take the
+    /// leg down with it. The store's own word, which can cost only its own leg.
+    pub fn peer_item_bytes(&self) -> usize {
+        self.peer_item_bytes
+    }
 }
 
 /// The session store's doors: what an end that calls it declares
@@ -147,9 +159,9 @@ impl<B> StorageLeg<B> {
         // remoc sends a call in the background, after handing it over has
         // already returned, so it has no way to tell this one call that it is
         // too large: it closes the request channel instead, for every caller on
-        // this leg. A write that would not fit is refused here, and only it
-        // fails.
-        if !fits_one_call(&record, &req) {
+        // this leg. A write that would not fit what the store takes is refused
+        // here, and only it fails.
+        if !fits_one_call(&record, &req, self.peer_item_bytes()) {
             return Err(SessionError::TooLarge);
         }
         let WriteResponse { new_version } = self.session.write(record, req).await?;
@@ -198,9 +210,10 @@ impl<B> StorageLeg<B> {
 /// reply's port, the framing.
 const CALL_HEADROOM: usize = 64 * 1024;
 
-/// Whether a write of `req` to `record` fits the one remoc item its call crosses
-/// as: both encoded in the codec the leg carries them in, into a counter.
-fn fits_one_call(record: &RecordName, req: &WriteRequest) -> bool {
+/// Whether a write of `req` to `record` fits the one remoc item of at most
+/// `item_bytes` its call crosses as: both encoded in the codec the leg carries
+/// them in, into a counter.
+fn fits_one_call(record: &RecordName, req: &WriteRequest, item_bytes: usize) -> bool {
     struct Counted(usize);
     impl std::io::Write for Counted {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -213,7 +226,7 @@ fn fits_one_call(record: &RecordName, req: &WriteRequest) -> bool {
     }
     let mut counted = Counted(0);
     ciborium::into_writer(&(record, req), &mut counted).is_ok()
-        && counted.0 + CALL_HEADROOM <= remoc::rch::DEFAULT_MAX_ITEM_SIZE
+        && counted.0 + CALL_HEADROOM <= item_bytes
 }
 
 /// The cache's doors: what an end that calls it declares (`RemoteCacheCalls`) is
@@ -296,11 +309,17 @@ where
     let driver = tokio::spawn(async move {
         let _ = conn.await;
     });
-    let StorageClients { session, cache } = rx
+    let StorageClients {
+        mut session,
+        cache,
+        item_bytes,
+    } = rx
         .recv()
         .await
         .map_err(|_| LegError::Clients)?
         .ok_or(LegError::Closed)?;
+    // What a read may hold as it arrives here: a state's frame among them.
+    session.set_max_reply_size(leg.item_bytes);
     let (session_closed, cache_closed) = (session.closed(), cache.closed());
     let ended = leg_end(driver, async move {
         tokio::select! {
@@ -312,6 +331,7 @@ where
         StorageLeg {
             session,
             cache,
+            peer_item_bytes: usize::try_from(item_bytes).unwrap_or(usize::MAX),
             _end: PhantomData,
         },
         ended,
@@ -352,17 +372,25 @@ where
     tokio::spawn(conn);
 
     let service = Arc::new(service);
-    let (session_server, session) = RemoteSessionStoreServerShared::<_, Ciborium>::new(
+    let (session_server, mut session) = RemoteSessionStoreServerShared::<_, Ciborium>::new(
         Arc::new(RemoteSessionStoreAdapter::<_, B>::new(service.clone())),
         session_buffer,
     );
+    // What a write may hold as it arrives here — a round's captures and its
+    // state's frame. remoc holds both ends to the limit the client carries
+    // across, and the caller learns it from `item_bytes` beside the clients.
+    session.set_max_request_size(leg.item_bytes);
     let (cache_server, cache) = RemoteCacheServerShared::<_, Ciborium>::new(
         Arc::new(RemoteCacheAdapter::<_, B>::new(service)),
         cache_buffer,
     );
-    tx.send(StorageClients { session, cache })
-        .await
-        .map_err(|_| LegError::Clients)?;
+    tx.send(StorageClients {
+        session,
+        cache,
+        item_bytes: u64::try_from(leg.item_bytes).unwrap_or(u64::MAX),
+    })
+    .await
+    .map_err(|_| LegError::Clients)?;
 
     // Both services run for the lifetime of the connection: one on a task, the
     // other awaited here.

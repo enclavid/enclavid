@@ -43,7 +43,7 @@ use session_types::{Decision, Event, Prompt, SessionState};
 
 use crate::BundleRef;
 use crate::keys::{CompatToken, CompositionKey};
-use crate::padded::{Framed, Padded};
+use crate::padded::Padded;
 use crate::stream::BundleStream;
 
 /// serde mirror of the engine's `RunStatus` — one round's outcome. Wraps the
@@ -312,24 +312,37 @@ pub struct RunRequest {
 #[derive(Serialize, Deserialize)]
 pub struct RoundProps(#[serde(with = "props")] pub Vec<u8>);
 
-/// What a round request carries besides the captures' bytes, the two frames and
-/// the bundle header: the key, the ceiling, the frames' CBOR heads, the event's
-/// CBOR around the captures' bytes — a video's frame ranges with it — and remoc's
+/// What a round request carries besides the captures' bytes, the props' and the
+/// state's frames, the guides its event copies from the prompt, and the bundle
+/// header: the key, the ceiling, the frames' CBOR heads, the event's CBOR around
+/// the captures and the guides — a video's frame indices with it — and remoc's
 /// own envelope with the reply, callback and two bundle-stream ports — some
 /// 47 KiB with every field at its bound; the rest is margin.
 pub(crate) const RUN_REQUEST_HEADROOM: usize = 64 * 1024;
 
-// A round request travels as ONE remoc item, and an item past the limit fails the
-// channel it was sent on for good. The bundle does not ride in it — it streams
-// beside the call — so what has to fit is the round itself plus the header naming
-// the bundle. `run` sends the same request without the header.
-const _: () = assert!(
+/// The most a round request holds at its bounds under a state frame of
+/// `state_frame` bytes. It travels as ONE remoc item, and an item past the limit
+/// fails the channel it was sent on for good. The bundle does not ride in it — it
+/// streams beside the call — so this is the round itself plus the header naming
+/// the bundle; `run` sends the same request without the header.
+///
+/// Two frames: the state's, and the guides the event copies out of the prompt
+/// that frame holds — a guide's label is every translation of its text, which
+/// nothing but the frame bounds. Saturating, so no frame makes it small.
+pub const fn largest_run_request_bytes(state_frame: usize) -> usize {
     session_types::MAX_MEDIA_BYTES
-        + <SessionState as Framed>::FRAME
-        + <RoundProps as Framed>::FRAME
-        + crate::stream::BUNDLE_HEADER_MAX_ENCODED
-        + RUN_REQUEST_HEADROOM
-        <= remoc::rch::DEFAULT_MAX_ITEM_SIZE,
+        .saturating_add(state_frame.saturating_mul(2))
+        .saturating_add(crate::padded::ROUND_PROPS_FRAME)
+        .saturating_add(crate::stream::BUNDLE_HEADER_MAX_ENCODED)
+        .saturating_add(RUN_REQUEST_HEADROOM)
+}
+
+// At the floor's state cap a round request fits the least a leg takes, remoc's
+// own limit; a role the host gives a higher cap checks its legs as it boots.
+const _: () = assert!(
+    largest_run_request_bytes(session_types::state_frame_for(
+        engine_types::limits::STATE_MAX_FLOOR_BYTES
+    )) <= remoc::rch::DEFAULT_MAX_ITEM_SIZE,
     "a round request at its bounds no longer fits one remoc item"
 );
 
@@ -587,6 +600,18 @@ pub trait RemoteExecutor {
     ) -> Result<PrepareReply, ExecError>;
 }
 
+/// What a round is held to beside its memory: the supervisor's settings, the
+/// same for every round it runs.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RoundLimits {
+    /// The fuel the round may burn.
+    pub fuel: u64,
+    /// What its captures' pictures are held to.
+    pub picture_bounds: engine_types::picture::PictureBounds,
+    /// The most state its policy may keep.
+    pub state_max_bytes: usize,
+}
+
 /// The supervisor↔child seam (INTERNAL to the execution-worker host — remoc over
 /// a per-child socketpair, never over the api hop).
 ///
@@ -615,10 +640,8 @@ pub trait RemoteChild {
 
     /// Drive one reducer round against the primed composition.
     /// `session_state`/`event`/`props` are the round's already-decrypted inputs
-    /// (the seal key never reaches this process), `fuel` is what the round may
-    /// burn, and `picture_bounds` what its captures' pictures are held to —
-    /// the supervisor's settings, the same for every round it runs.
-    /// `callbacks` points at the
+    /// (the seal key never reaches this process), and `limits` what the round is
+    /// held to. `callbacks` points at the
     /// SUPERVISOR's relay, which forwards `media_load` / `session_change` on to
     /// api — so this keyless process rehydrates blobs + persists state without
     /// the seal key, and with no way to ask for a composition at all.
@@ -632,8 +655,7 @@ pub trait RemoteChild {
         session_state: SessionState,
         event: Event,
         props: ByteBuf,
-        fuel: u64,
-        picture_bounds: engine_types::picture::PictureBounds,
+        limits: RoundLimits,
         callbacks: RemoteChildCallbacksClient<remoc::codec::Ciborium>,
     ) -> Result<RunStatus, ExecError>;
 
@@ -1356,6 +1378,7 @@ mod execute_tests {
 mod request_bound_tests {
     use super::*;
     use crate::MAX_CWASM_BYTES;
+    use crate::padded::Framed;
     use engine_types::limits::MAX_CAPTURE_STEPS;
     use engine_types::limits::MAX_PROPS_BYTES;
     use serde::Serialize;
@@ -1382,7 +1405,7 @@ mod request_bound_tests {
     fn props_frame(props: &[u8]) -> Vec<u8> {
         let mut b = Vec::new();
         ciborium::into_writer(&RoundProps(props.to_vec()), &mut b).expect("props encode");
-        b.resize(<RoundProps as Framed>::FRAME.max(b.len()), 0);
+        b.resize(RoundProps::frame().max(b.len()), 0);
         b
     }
 
