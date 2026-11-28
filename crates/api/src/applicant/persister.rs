@@ -731,7 +731,7 @@ fn shuffle_to_envelope_bytes(
 /// policy's field values, so the host-observable ciphertext length carries no
 /// policy content — age adds only content-independent per-seal header jitter on
 /// top (its ciphertext length tracks plaintext LENGTH, never content). The
-/// disclosure counterpart to state's `SEALED_STATE_PLAINTEXT_BYTES`. Must exceed
+/// disclosure counterpart to state's `session_types::state_frame`. Must exceed
 /// the largest legitimate envelope: `MAX_CONSENT_FIELDS` (20) fields ×
 /// `MAX_VALUE_LENGTH` (4096-byte) values, JSON-escaped (~2× worst case for a value
 /// of quotes/backslashes; control chars are stripped upstream by `sanitize`), plus

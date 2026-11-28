@@ -34,6 +34,19 @@
 //! than what it was about, and a round it makes fail is availability,
 //! which the host has anyway.
 //!
+//! Nor is the cap on the policy's `state`, which the host sets on api and
+//! on every execution worker (`state-max-bytes`): how much the service lets
+//! a policy keep. It leaves the host the same bit, but a state's size can be
+//! about what the round was about — a policy that keeps what it read off a
+//! document keeps more for one country than for another — so a cap the host
+//! set low would sort sessions by their content. The host may therefore only
+//! raise it, from [`STATE_MAX_FLOOR_BYTES`], which is all a consumer can
+//! count on. What meets the threshold is the whole encoded `SessionState` —
+//! the state, the prompt and the steps sent — against the frame the cap gives:
+//! a session whose encoding fits the floor's frame meets no threshold the host
+//! chose, while one past it, which only a raised cap admits, is open to the
+//! bit on every request that frames it, again between rounds.
+//!
 //! For HTTP / multipart / external-input size caps see the api
 //! crate's `limits` module — same review discipline applies, but
 //! those live at the IO boundary and are reviewed alongside the
@@ -41,34 +54,31 @@
 
 // ----- Round resource caps -----
 
-/// Hard cap on the policy's opaque `state` blob, enforced in
-/// `Executor::run` (in `engine-executor`) immediately after each `handle`
-/// round — a larger blob traps the round.
+/// The least cap the host may set on the policy's opaque `state` blob
+/// (`state-max-bytes`), and the cap where it sets none. `Executor::run` (in
+/// `engine-executor`) holds each `handle` round's state to the cap it is
+/// given: a larger blob traps the round.
 ///
-/// The engine's data-minimization ceiling. The reducer model already lets a
-/// well-behaved policy keep only derived results in `state`: raw captures live
-/// in the host blob store, so a policy rehydrates a frame by its `blob-ref`
-/// (`frame::from-blob-ref`) each round it needs it and keeps only the 32-byte
-/// ref — never the pixels — in `state`. This cap is the backstop for the
-/// malicious/buggy case, sized to still allow one legitimate heavy use the blob
-/// store does NOT cover: caching a large policy-DERIVED artifact across rounds
-/// (a policy-produced value, not an ingest capture — e.g. a stitched or
-/// re-encoded image the policy computed), which can run to about a megabyte. It
-/// still blocks bulk media accumulation (a stack of raw frames stuffed into the
-/// blob), which is tens of megabytes and up. Lighter state — step bookkeeping,
-/// blob-refs, MRZ text, face embeddings, screening verdicts — is a rounding
-/// error against it.
+/// The engine's data-minimization ceiling. A well-behaved policy keeps only
+/// derived results in `state`: captures stay in the host's store, and a policy
+/// keeps a capture's hash to open it again in a later round, never its pixels.
+/// The cap is the backstop for the malicious or buggy case, sized to still
+/// allow one legitimate heavy use the store does NOT cover: a large artifact
+/// the policy derived itself and keeps across rounds — a stitched or
+/// re-encoded image — which can run to about a megabyte. It still blocks bulk
+/// media (a stack of raw frames in the blob), which is tens of megabytes and
+/// up. Lighter state — step bookkeeping, hashes, MRZ text, face embeddings,
+/// screening verdicts — is a rounding error against it.
 ///
-/// The host-observable size covert channel this blob would otherwise feed is NOT
-/// bounded here; it is CLOSED by constant-size padding to
-/// `session_types::SEALED_STATE_PLAINTEXT_BYTES` at BOTH places the host can count
-/// bytes — the seal boundary, where every sealed `SessionState` is a fixed-size
-/// ciphertext, and the api↔execution-worker hop, where `engine_rpc::Padded` frames
-/// the same value in both directions. This cap is therefore the data-min ceiling
-/// only — and because the frame must cover a max-cap state, raising this cap
-/// raises it (and hence the constant per-write seal cost and per-round wire cost)
-/// in lockstep.
-pub const POLICY_MAX_STATE_BYTES: usize = 1024 * 1024;
+/// The size channel this blob would otherwise feed is closed by padding, not
+/// bounded here: every encoded `SessionState` is padded to the frame its cap
+/// gives (`session_types::state_frame`) at both places the host can count
+/// bytes — the seal boundary, and the api↔execution-worker hop, where
+/// `engine_rpc::Padded` frames the same value in both directions. So a cap
+/// costs its frame on every write and every round, however little the policy
+/// keeps. How high the host may set it is what its legs carry beside the
+/// largest captures (`leg-item-bytes`), checked as each role boots.
+pub const STATE_MAX_FLOOR_BYTES: usize = 1024 * 1024;
 
 // ----- The consumer's props, as they arrive on the execute hop -----
 //

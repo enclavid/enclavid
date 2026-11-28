@@ -11,14 +11,15 @@
 use std::time::Duration;
 
 /// What a role decides about its own end of each fleet leg, unless the host says
-/// otherwise (its `leg-timeout-secs`, `leg-max-ports`, `leg-chunk-bytes` and
-/// `leg-receive-bytes` settings).
+/// otherwise (its `leg-timeout-secs`, `leg-max-ports`, `leg-chunk-bytes`,
+/// `leg-receive-bytes` and, on the roles a round crosses, `leg-item-bytes`
+/// settings).
 ///
 /// None of it reaches what a session discloses or how it is padded: the framing
 /// that holds the host's view of a round to a constant size is the contract's,
 /// above this, and a chunk only splits a frame already that size. What these
 /// change is how soon a dead peer is noticed, how many rounds one leg carries at
-/// once, and how fast a bundle crosses.
+/// once, how fast a bundle crosses, and how large one message may be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LegSettings {
     /// How long this end lets a leg go silent before it treats it as gone.
@@ -68,6 +69,17 @@ pub struct LegSettings {
     /// sends without this end reading can make it hold: this much on every
     /// port it holds open, so up to `max_ports` times this.
     pub receive_bytes: u32,
+    /// The most one message may hold as it arrives at this end: a request to a
+    /// contract this end serves, or a reply to a call it makes.
+    ///
+    /// The RECEIVER's to choose, like the chunk. remoc holds a server to the
+    /// limit on the client it handed over, which carries it across, so a
+    /// serving end sets it there and its peer sends within it and can read it;
+    /// a calling end sets it on the replies it takes. A message past it fails
+    /// the channel it was sent on for good, and the leg with it. remoc's own
+    /// 16 MiB by default and at the least, since the contracts' own messages are
+    /// sized to fit that.
+    pub item_bytes: usize,
 }
 
 impl Default for LegSettings {
@@ -77,14 +89,16 @@ impl Default for LegSettings {
             max_ports: 256,
             chunk_bytes: 64 * 1024,
             receive_bytes: 8 * 1024 * 1024,
+            item_bytes: remoc::rch::DEFAULT_MAX_ITEM_SIZE,
         }
     }
 }
 
 impl LegSettings {
-    /// Which of these chmux cannot run a leg with, if any — named for the boot
-    /// line that refuses it. chmux itself would panic at the first connect, which
-    /// is a worse place to learn it.
+    /// Which of these chmux cannot run a leg with, or the contracts' own messages
+    /// would not fit, if any — named for the boot line that refuses it. chmux
+    /// itself would panic at the first connect, which is a worse place to learn
+    /// it.
     pub fn refusal(&self) -> Option<&'static str> {
         if self.timeout.is_zero() {
             return Some("a leg timeout of zero");
@@ -98,6 +112,9 @@ impl LegSettings {
         if self.receive_bytes < 4 {
             return Some("a leg receive window under 4 bytes");
         }
+        if self.item_bytes < remoc::rch::DEFAULT_MAX_ITEM_SIZE {
+            return Some("a leg item under remoc's 16 MiB");
+        }
         None
     }
 }
@@ -110,10 +127,10 @@ impl LegSettings {
 ///   * `max_data_size` is the largest message chmux receives in one piece; past
 ///     it a remote channel streams the message through a deserialization thread
 ///     instead. It is not a size limit. What caps one request or one reply is
-///     remoc's per-item limit (`remoc::rch::DEFAULT_MAX_ITEM_SIZE`, 16 MiB), and
-///     an item past that fails the channel it was sent on. 64 MiB rather than
-///     chmux's 512 KiB so a compile reply, which carries its bundle as one item,
-///     arrives whole.
+///     remoc's per-item limit, which each end sets on the clients it serves and
+///     the replies it takes ([`LegSettings::item_bytes`]), and an item past that
+///     fails the channel it was sent on. 64 MiB rather than chmux's 512 KiB so a
+///     compile reply, which carries its bundle as one item, arrives whole.
 ///   * `flush_delay` is zero. chmux's 20 ms waits to coalesce sends, which on a
 ///     request/response RPC adds about 20 ms per direction to every call
 ///     (measured); these messages are whole RPC frames, so there is nothing to
@@ -245,6 +262,10 @@ mod tests {
             },
             LegSettings {
                 receive_bytes: 3,
+                ..leg
+            },
+            LegSettings {
+                item_bytes: remoc::rch::DEFAULT_MAX_ITEM_SIZE - 1,
                 ..leg
             },
         ] {

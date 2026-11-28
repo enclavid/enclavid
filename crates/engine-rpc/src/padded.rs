@@ -41,7 +41,7 @@
 //! is a property of the encoding at a hop, and the transformation must be
 //! performed by whoever holds the bytes there. That is the worker's supervisor:
 //! our own measured code, which api already relies on for exactly this class of
-//! obligation — `POLICY_MAX_STATE_BYTES` is enforced worker-side and api takes it.
+//! obligation — the state cap is enforced worker-side and api takes it.
 //! A compromised supervisor can skip the pad, but a compromised supervisor holds
 //! the plaintext and a socket, so the pad was never a defence against it. What it
 //! denies is the POLICY using the worker as an unwitting relay to the host.
@@ -171,17 +171,18 @@ impl From<FrameError> for CallbackError {
 /// fixed-shape or consumer-chosen, and framing those would cost the hot path
 /// without closing anything.
 pub trait Framed: Serialize + serde::de::DeserializeOwned {
-    /// Encoded size on the wire. An encoding OVER this traps the send rather than
-    /// silently shrinking the frame, which would reopen the channel.
-    const FRAME: usize;
+    /// Encoded size on the wire: the same on every call a process makes. An
+    /// encoding OVER this traps the send rather than silently shrinking the
+    /// frame, which would reopen the channel.
+    fn frame() -> usize;
 }
 
-/// `T`, CBOR-encoded and zero-padded to `T::FRAME` — the shape a value takes once
-/// its `Covert` concern has been closed by transformation.
+/// `T`, CBOR-encoded and zero-padded to `T::frame()` — the shape a value takes
+/// once its `Covert` concern has been closed by transformation.
 ///
 /// The field is private and [`seal`](Self::seal) is the only way to fill it. What
-/// crosses the wire is one CBOR byte string of exactly `T::FRAME` bytes, on every
-/// call, whatever `T` holds.
+/// crosses the wire is one CBOR byte string of exactly `T::frame()` bytes, on
+/// every call, whatever `T` holds.
 pub struct Padded<T> {
     frame: Vec<u8>,
     _marker: PhantomData<T>,
@@ -206,17 +207,17 @@ impl<T: Framed> Padded<T> {
     /// the call site that releases the value, so the discharge of the concern IS
     /// this call and not a sentence beside it.
     pub fn seal(value: &T) -> Result<Self, FrameError> {
-        let mut frame = Vec::with_capacity(T::FRAME);
+        let size = T::frame();
+        let mut frame = Vec::with_capacity(size);
         ciborium::into_writer(value, &mut frame)
             .map_err(|e| FrameError(format!("encode for the constant frame failed: {e}")))?;
-        if frame.len() > T::FRAME {
+        if frame.len() > size {
             return Err(FrameError(format!(
-                "encoded value is {} bytes, over the {}-byte frame",
+                "encoded value is {} bytes, over the {size}-byte frame",
                 frame.len(),
-                T::FRAME,
             )));
         }
-        frame.resize(T::FRAME, 0);
+        frame.resize(size, 0);
         Ok(Self {
             frame,
             _marker: PhantomData,
@@ -248,7 +249,7 @@ impl<'de, T: Framed> Deserialize<'de> for Padded<T> {
     /// handing on a value that merely looks framed.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let frame: Vec<u8> = serde_bytes::deserialize(deserializer)?;
-        if frame.len() != T::FRAME {
+        if frame.len() != T::frame() {
             return Err(de::Error::invalid_length(
                 frame.len(),
                 &"exactly the constant frame this value is padded to",
@@ -264,27 +265,35 @@ impl<'de, T: Framed> Deserialize<'de> for Padded<T> {
 impl Framed for SessionState {
     /// The same frame the seal boundary pads to, because it is the same two
     /// policy-chosen lengths — the opaque `state` blob and `current_prompt`. One
-    /// constant for both places the value is observable keeps them from drifting
+    /// value for both places the value is observable keeps them from drifting
     /// apart, which is how this hop came to be unpadded in the first place.
-    const FRAME: usize = session_types::SEALED_STATE_PLAINTEXT_BYTES;
+    ///
+    /// This process's, from the state cap the host set it at boot. So api and
+    /// every execution worker must be given the same cap: a frame made under
+    /// another is refused as a short one is.
+    fn frame() -> usize {
+        session_types::state_frame()
+    }
 }
 
 impl Framed for RunStatus {
-    /// The SAME constant as `SessionState`, not the headroom above the state cap.
+    /// The SAME frame as `SessionState`, not the headroom above the state cap.
     ///
-    /// The tighter frame is the tempting one — `SEALED_STATE_PLAINTEXT_BYTES`'s own
-    /// doc calls the 256 KiB above `POLICY_MAX_STATE_BYTES` the prompt's headroom
+    /// The tighter frame is the tempting one — the state frame's
+    /// `STATE_FRAME_HEADROOM_BYTES` above the state cap is the prompt's headroom
     /// — and it is wrong, because that headroom is what remains when the state is
     /// AT its cap. A prompt is not bounded on its own: `value` is capped per field
     /// and fields are counted, but the `Localized` labels, reason and requester are
     /// copied verbatim out of the embedded registry, which caps how MANY entries a
     /// component declares and not how long each is. So a round with a small state
-    /// and a large prompt seals fine today, and a 256 KiB reply frame would trap
-    /// it — rejecting rounds the seal path accepts.
+    /// and a large prompt seals fine today, and a reply frame of the headroom
+    /// would trap it — rejecting rounds the seal path accepts.
     ///
-    /// One constant for both keeps the invariant checkable instead of audited: a
+    /// One frame for both keeps the invariant checkable instead of audited: a
     /// status that carries a prompt which fits the state frame fits this one.
-    const FRAME: usize = <SessionState as Framed>::FRAME;
+    fn frame() -> usize {
+        SessionState::frame()
+    }
 }
 
 impl Framed for Option<Decision> {
@@ -292,14 +301,20 @@ impl Framed for Option<Decision> {
     /// round, at one length. The encoding is a variant NAME — eighteen bytes at
     /// the longest — and its absence one byte, so unframed it would say both
     /// whether the round finished and how.
-    const FRAME: usize = 32;
+    fn frame() -> usize {
+        32
+    }
 }
 
+/// A round's props at one length, whatever they hold: as read, their length is
+/// their type's and their own, and every round carries them. The bytes above the
+/// bound are the CBOR heads around them.
+pub(crate) const ROUND_PROPS_FRAME: usize = engine_types::limits::MAX_PROPS_BYTES + 16;
+
 impl Framed for RoundProps {
-    /// A round's props at one length, whatever they hold: as read, their length
-    /// is their type's and their own, and every round carries them. The bytes
-    /// above the bound are the CBOR heads around them.
-    const FRAME: usize = engine_types::limits::MAX_PROPS_BYTES + 16;
+    fn frame() -> usize {
+        ROUND_PROPS_FRAME
+    }
 }
 
 impl Framed for PropsRead {
@@ -310,7 +325,9 @@ impl Framed for PropsRead {
     /// above the bound is the variants' names and the CBOR heads: a dozen bytes a
     /// step, and a path no deeper than the JSON nests, which `serde_json` reads
     /// to 128 levels and no further.
-    const FRAME: usize = engine_types::limits::MAX_PROPS_BYTES + 4 * 1024;
+    fn frame() -> usize {
+        engine_types::limits::MAX_PROPS_BYTES + 4 * 1024
+    }
 }
 
 #[cfg(test)]
@@ -397,7 +414,7 @@ mod tests {
     /// — a small state with a large prompt seals but would not send.
     #[test]
     fn a_prompt_that_seals_into_the_state_frame_also_sends_in_the_reply() {
-        let big = "x".repeat(SessionState::FRAME / 2);
+        let big = "x".repeat(SessionState::frame() / 2);
         let prompt = Prompt::ConsentDisclosure(session_types::Disclosure {
             reason: Localized {
                 translations: vec![Translation {
@@ -416,14 +433,31 @@ mod tests {
             .expect("and the reply carrying that same prompt must send");
     }
 
-    /// A state at the engine's own cap must fit the frame, or the two limits
+    /// A state at its cap must fit the frame that cap gives, or the two limits
     /// disagree and a policy obeying the one it is told about trips the other.
     /// They did disagree: without `serde_bytes` on `SessionState::state`, binary
     /// state encoded at ~1.9 bytes per byte and the real ceiling was ~640 KiB.
     /// With it, the most steps a media prompt has, each sent with as many ranges
-    /// as a video step has guides.
+    /// as a video step has guides — at the least cap the host may set, at one
+    /// far above it, and at this process's.
     #[test]
-    fn a_state_at_the_engine_cap_fits_the_frame() {
+    fn a_state_at_its_cap_fits_its_frame() {
+        use engine_types::limits::STATE_MAX_FLOOR_BYTES;
+
+        for cap in [STATE_MAX_FLOOR_BYTES, 64 * STATE_MAX_FLOOR_BYTES] {
+            let mut encoded = Vec::new();
+            ciborium::into_writer(&at_cap(cap), &mut encoded).expect("encodes");
+            assert!(
+                encoded.len() <= session_types::state_frame_for(cap),
+                "a state at a {cap}-byte cap encodes past its frame"
+            );
+        }
+        Padded::seal(&at_cap(session_types::state_max_bytes()))
+            .expect("a state at this process's cap must fit its frame");
+    }
+
+    /// A state of `cap` bytes, its other fields at their widest.
+    fn at_cap(cap: usize) -> SessionState {
         use engine_types::limits::{MAX_CAPTURE_STEPS, MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
         use session_types::{Color, FaceFlashesGuide, FrameRange, SentStep, VideoGuide};
 
@@ -446,12 +480,10 @@ mod tests {
             first: u32::MAX,
             last: u32::MAX,
         };
-        let at_cap = SessionState {
+        SessionState {
             // Near-uniform bytes: the array encoding cost two bytes for each of
             // these, which is what put a legal state over the frame.
-            state: (0..engine_types::limits::POLICY_MAX_STATE_BYTES)
-                .map(|i| (i % 256) as u8)
-                .collect(),
+            state: (0..cap).map(|i| (i % 256) as u8).collect(),
             current_prompt: None,
             // The widest the count encodes at.
             awaiting_seq: u64::MAX,
@@ -464,8 +496,7 @@ mod tests {
                 MAX_CAPTURE_STEPS
             ],
             started_at_ms: Some(u64::MAX),
-        };
-        Padded::seal(&at_cap).expect("a state at POLICY_MAX_STATE_BYTES must fit its frame");
+        }
     }
 
     /// Whatever a preparation read crosses at one length, and comes back as
@@ -506,7 +537,7 @@ mod tests {
     #[test]
     fn an_encoding_over_the_frame_traps_the_send() {
         let over = SessionState {
-            state: vec![0u8; SessionState::FRAME + 1],
+            state: vec![0u8; SessionState::frame() + 1],
             ..Default::default()
         };
         assert!(Padded::seal(&over).is_err());

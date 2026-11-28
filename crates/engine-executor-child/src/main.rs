@@ -53,12 +53,12 @@ use remoc::codec::Ciborium;
 use engine_executor::limits::MAX_MEDIA_DECODES;
 use engine_executor::{
     Component, DecoderFailed, EmbeddedRegistry, Event, Executor, MediaStarter, MediaStore,
-    ModelStarter, PictureBounds, PrimedComposition, RunError, RunInputs, RunResult, RunStatus,
-    SessionChange, SessionListener, SessionState,
+    ModelStarter, PrimedComposition, RunError, RunInputs, RunResult, RunStatus, SessionChange,
+    SessionListener, SessionState,
 };
 use engine_rpc::{
     BundleRef, Committed, ExecError, MediaHash, RemoteChild, RemoteChildCallbacks,
-    RemoteChildCallbacksClient, RemoteChildServerShared,
+    RemoteChildCallbacksClient, RemoteChildServerShared, RoundLimits,
 };
 // The inward tier only. This package deliberately does not carry safe-logger's
 // outward half — see `assert_contained!` above — so what a failure says stays in
@@ -125,8 +125,7 @@ impl RemoteChild for Child {
         session_state: SessionState,
         event: Event,
         props: engine_rpc::ByteBuf,
-        fuel: u64,
-        picture_bounds: PictureBounds,
+        limits: RoundLimits,
         callbacks: RemoteChildCallbacksClient<Ciborium>,
     ) -> Result<engine_rpc::RunStatus, ExecError> {
         let primed = self.primed.get().ok_or_else(|| {
@@ -164,8 +163,9 @@ impl RemoteChild for Child {
             media_store,
             models,
             media,
-            fuel,
-            picture_bounds,
+            fuel: limits.fuel,
+            picture_bounds: limits.picture_bounds,
+            state_max_bytes: limits.state_max_bytes,
         };
 
         let (status, _next_state) = self

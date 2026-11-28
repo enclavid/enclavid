@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine_compiler::Compiler;
+use engine_executor::limits::STATE_MAX_FLOOR_BYTES;
 use engine_executor::{DEFAULT_ROUND_FUEL, Event, PictureBounds, SessionState};
 use remoc::codec::Ciborium;
 use remoc::rtc::ServerShared;
@@ -27,7 +28,14 @@ use remoc::rtc::ServerShared;
 use engine_rpc::{
     BundleRef, ByteBuf, CallbackError, CatalogEntry, Committed, CompiledBundle, ExecError,
     MediaBytes, MediaHash, RemoteChild, RemoteChildCallbacks, RemoteChildCallbacksServerShared,
-    RemoteChildClient, RunStatus,
+    RemoteChildClient, RoundLimits, RunStatus,
+};
+
+/// What every round here is held to: the worker's defaults.
+const LIMITS: RoundLimits = RoundLimits {
+    fuel: DEFAULT_ROUND_FUEL,
+    picture_bounds: PictureBounds::DEFAULT,
+    state_max_bytes: STATE_MAX_FLOOR_BYTES,
 };
 
 /// The plugins the policy imports, from the shared fixture catalog — the same
@@ -185,8 +193,7 @@ async fn spawned_child_primes_runs_relays_then_exits() {
             SessionState::default(),
             Event::Start,
             no_props(),
-            DEFAULT_ROUND_FUEL,
-            PictureBounds::DEFAULT,
+            LIMITS,
             cb_client,
         )
         .await
@@ -314,8 +321,7 @@ async fn spawned_child_runs_a_round_under_the_production_filter() {
             SessionState::default(),
             Event::Start,
             no_props(),
-            DEFAULT_ROUND_FUEL,
-            PictureBounds::DEFAULT,
+            LIMITS,
             cb_client,
         )
         .await
@@ -555,8 +561,7 @@ async fn measure_per_round_cost() {
                 SessionState::default(),
                 Event::Start,
                 no_props(),
-                DEFAULT_ROUND_FUEL,
-                PictureBounds::DEFAULT,
+                LIMITS,
                 cb_client,
             )
             .await

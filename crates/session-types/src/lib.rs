@@ -443,21 +443,121 @@ mod decision_byte {
     }
 }
 
-/// Constant plaintext size the encoded `SessionState` is padded to before
-/// sealing, so the host-observable ciphertext size is FIXED every round —
-/// closing the size covert channel for BOTH `state` and `current_prompt`
-/// (the policy controls their sizes; a colluding host could otherwise relay
-/// the length). Trust-contract constant: an encoded `SessionState` larger
-/// than this traps the write (re-attest on change).
-///
-/// Must cover the max encoding — the policy `state` (≤ engine
-/// `POLICY_MAX_STATE_BYTES`, 1 MiB) plus the largest resolved prompt plus CBOR
-/// overhead; the 256 KiB over the state cap is that prompt/overhead headroom.
-/// Because the padding is unconditional this is also the *floor* cost of every
-/// state write: each round seals exactly this many plaintext bytes regardless of
-/// how little real state the policy carries. Raising `POLICY_MAX_STATE_BYTES`
-/// raises this frame — and thus every write's seal cost — in lockstep.
-pub const SEALED_STATE_PLAINTEXT_BYTES: usize = 1024 * 1024 + 256 * 1024;
+/// What the frame an encoded `SessionState` is padded to holds above the
+/// policy's state cap: the largest resolved prompt, and CBOR's heads.
+pub const STATE_FRAME_HEADROOM_BYTES: usize = 256 * 1024;
+
+/// The plaintext size an encoded `SessionState` is padded to under a state cap
+/// of `state_max` bytes, so the ciphertext the host sees is the same size every
+/// round — closing the size channel for BOTH `state` and `current_prompt`,
+/// whose sizes the policy chooses. An encoding larger than it traps the write.
+/// Saturating, so no cap gives a frame below the floor's.
+pub const fn state_frame_for(state_max: usize) -> usize {
+    state_max.saturating_add(STATE_FRAME_HEADROOM_BYTES)
+}
+
+/// This process's state cap, as the host's `state-max-bytes` set it at boot.
+static STATE_MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Fix this process's state cap at the host's `state-max-bytes`, once, before
+/// it frames any state. Refused below
+/// [`STATE_MAX_FLOOR_BYTES`](engine_types::limits::STATE_MAX_FLOOR_BYTES), so
+/// large its frame does not fit a size, and a second time; whether its frame
+/// fits the role's legs is the role's to check.
+pub fn set_state_max_bytes(bytes: usize) -> Result<(), StateMaxRefusal> {
+    STATE_MAX
+        .set(checked_cap(bytes)?)
+        .map_err(|_| StateMaxRefusal::AlreadySet)
+}
+
+/// `bytes`, where the build takes it as a state cap.
+fn checked_cap(bytes: usize) -> Result<usize, StateMaxRefusal> {
+    if bytes < engine_types::limits::STATE_MAX_FLOOR_BYTES {
+        return Err(StateMaxRefusal::BelowFloor);
+    }
+    if bytes.checked_add(STATE_FRAME_HEADROOM_BYTES).is_none() {
+        return Err(StateMaxRefusal::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// This process's state cap: the host's, or the floor where none was set.
+pub fn state_max_bytes() -> usize {
+    STATE_MAX
+        .get()
+        .copied()
+        .unwrap_or(engine_types::limits::STATE_MAX_FLOOR_BYTES)
+}
+
+/// The frame every encoded `SessionState` is padded to in this process, at rest
+/// and on the execute hop alike. Since the padding is unconditional, it is also
+/// what every state write costs: each seals exactly this many plaintext bytes,
+/// however little state the policy keeps.
+pub fn state_frame() -> usize {
+    state_frame_for(state_max_bytes())
+}
+
+/// Why a process's state cap was not set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateMaxRefusal {
+    /// Under the floor, below which a cap would sort sessions by what their
+    /// policies keep.
+    BelowFloor,
+    /// So large its frame does not fit a size: a sum that wrapped would put the
+    /// frame below the floor's.
+    TooLarge,
+    /// The process has a cap already, and the frames it made under it.
+    AlreadySet,
+}
+
+impl std::fmt::Display for StateMaxRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::BelowFloor => "a state cap below the build's floor",
+            Self::TooLarge => "a state cap too large to frame",
+            Self::AlreadySet => "a state cap set a second time",
+        })
+    }
+}
+
+#[cfg(test)]
+mod state_max_tests {
+    use super::*;
+    use engine_types::limits::STATE_MAX_FLOOR_BYTES;
+
+    /// A cap is taken from the floor up to the largest a frame can hold, and
+    /// nowhere else.
+    #[test]
+    fn a_cap_is_taken_from_the_floor_to_the_largest_frame() {
+        let largest = usize::MAX - STATE_FRAME_HEADROOM_BYTES;
+        for cap in [STATE_MAX_FLOOR_BYTES, 64 * STATE_MAX_FLOOR_BYTES, largest] {
+            assert_eq!(checked_cap(cap), Ok(cap));
+        }
+        assert_eq!(
+            checked_cap(STATE_MAX_FLOOR_BYTES - 1),
+            Err(StateMaxRefusal::BelowFloor)
+        );
+        for cap in [largest + 1, usize::MAX] {
+            assert_eq!(checked_cap(cap), Err(StateMaxRefusal::TooLarge));
+        }
+    }
+
+    /// No cap gives a frame below the floor's, a cap past the largest included.
+    #[test]
+    fn no_cap_frames_below_the_floor() {
+        let floor = state_frame_for(STATE_MAX_FLOOR_BYTES);
+        for cap in [usize::MAX - STATE_FRAME_HEADROOM_BYTES + 4096, usize::MAX] {
+            assert!(state_frame_for(cap) >= floor);
+        }
+    }
+
+    /// A process that set no cap, as none of these tests does, frames at the
+    /// floor's.
+    #[test]
+    fn a_process_without_a_cap_frames_at_the_floor() {
+        assert_eq!(state_frame(), state_frame_for(STATE_MAX_FLOOR_BYTES));
+    }
+}
 
 /// Internal session state for the policy reducer (`BlobField::State`).
 /// Double-AEAD-sealed (applicant key inner, tee_seal_key outer).
@@ -480,7 +580,7 @@ pub struct SessionState {
     /// `serde_bytes` so ciborium encodes this as ONE CBOR byte string. Without
     /// it a `Vec<u8>` serialises element-by-element — two bytes for every byte
     /// over 0x17 — so near-uniform binary state (a re-encoded image, which is
-    /// what `POLICY_MAX_STATE_BYTES` was sized for) cost ~1.9x its length. That
+    /// what the state cap was sized for) cost ~1.9x its length. That
     /// is not only wire and seal cost: it put a legal max-cap state OVER the
     /// constant frame it has to fit, at rest and on the worker hop alike.
     #[serde(with = "serde_bytes")]

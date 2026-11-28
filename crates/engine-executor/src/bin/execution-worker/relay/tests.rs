@@ -131,6 +131,8 @@ fn supervisor(child: &Path, inference: &Path) -> Arc<Supervisor> {
         bundle_stream_idle: engine_rpc::DEFAULT_BUNDLE_STREAM_IDLE,
         round_fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: engine_executor::PictureBounds::DEFAULT,
+        state_max_bytes: engine_executor::limits::STATE_MAX_FLOOR_BYTES,
+        child_item_bytes: session_types::state_frame() + crate::service::CHILD_ITEM_HEADROOM,
         callback_request_buffer: engine_rpc::DEFAULT_CALLBACK_REQUEST_BUFFER,
         limits: group_limits(
             DEFAULT_COMPOSITION_MAX_BYTES,

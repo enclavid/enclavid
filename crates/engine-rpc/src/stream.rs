@@ -328,13 +328,85 @@ mod tests {
         let mut b = Vec::new();
         ciborium::into_writer(&(&req, &widest_header()), &mut b).unwrap();
         let budget = MAX_MEDIA_BYTES
-            + <SessionState as Framed>::FRAME
-            + <RoundProps as Framed>::FRAME
+            + SessionState::frame()
+            + RoundProps::frame()
             + BUNDLE_HEADER_MAX_ENCODED
             + RUN_REQUEST_HEADROOM;
         assert!(
             b.len() <= budget,
             "a round at its bounds encodes to {} bytes, over its {budget}-byte budget",
+            b.len()
+        );
+    }
+
+    /// The guides an event copies out of the prompt are bounded by the frame that
+    /// prompt was sealed in, not by the headroom: a prompt whose guides' labels
+    /// fill its frame, copied into an event at its bounds, still fits the bound.
+    #[test]
+    fn guides_copied_from_a_prompt_that_fills_its_frame_fit_the_bound() {
+        use session_types::{
+            CameraFacing, CaptureKind, CaptureStep, Localized, MediaSpec, Prompt, RectShape, Shape,
+            Translation, VideoShapeGuide, VideoSpec,
+        };
+
+        let frame = SessionState::frame();
+        let guides = MAX_CAPTURE_STEPS * MAX_VIDEO_GUIDES;
+        let guide = VideoGuide::Shape(VideoShapeGuide {
+            shape: Shape::Rect(RectShape { aspect: 1.5 }),
+            label: Localized {
+                translations: vec![Translation {
+                    language: "en".into(),
+                    text: "x".repeat(frame / guides - 1024),
+                }],
+            },
+            hold_ms: u16::MAX,
+        });
+        let step = CaptureStep {
+            icon: None,
+            instructions: Localized::default(),
+            label: Localized::default(),
+            camera: CameraFacing::Front,
+            kind: CaptureKind::Video(VideoSpec {
+                guides: vec![guide.clone(); MAX_VIDEO_GUIDES],
+            }),
+        };
+        let state = SessionState {
+            current_prompt: Some(Prompt::Media(MediaSpec {
+                captures: vec![step; MAX_CAPTURE_STEPS],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let range = FrameRange {
+            guide,
+            first: u32::MAX,
+            last: u32::MAX,
+        };
+        let req = RunRequest {
+            composition_key: CompositionKey::from_digest([0xFF; 32]),
+            max_cwasm_bytes: u64::MAX,
+            props: Padded::seal(&RoundProps(vec![
+                0xFF;
+                engine_types::limits::MAX_PROPS_BYTES
+            ]))
+            .expect("props at their bound fit their frame"),
+            session_state: Padded::seal(&state).expect("the prompt fits its frame"),
+            event: Event::Media(MediaResult {
+                captures: vec![
+                    Capture::Video(VideoCapture {
+                        video: vec![0xFF; MAX_MEDIA_BYTES / MAX_CAPTURE_STEPS],
+                        guides: vec![range; MAX_VIDEO_GUIDES],
+                    });
+                    MAX_CAPTURE_STEPS
+                ],
+            }),
+        };
+        let mut b = Vec::new();
+        ciborium::into_writer(&(&req, &widest_header()), &mut b).unwrap();
+        let bound = crate::execute::largest_run_request_bytes(frame);
+        assert!(
+            b.len() <= bound,
+            "the round encodes to {} bytes, over its {bound}-byte bound",
             b.len()
         );
     }

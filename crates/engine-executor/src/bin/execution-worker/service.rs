@@ -14,8 +14,8 @@ use engine_executor::{Event, SessionState};
 use engine_rpc::{
     BundleMeta, BundleRef, BundleStream, ByteBuf, Callbacks, CompatToken, CompositionKey,
     ExecError, Padded, PrepareOutcome, PrepareReply, PrepareRequest, Preparing, PropsRead,
-    RemoteChild, RemoteChildCallbacksServerShared, RemoteChildClient, RemoteExecutorAt, RunOutcome,
-    RunReply, RunRequest, RunStatus,
+    RemoteChild, RemoteChildCallbacksServerShared, RemoteChildClient, RemoteExecutorAt,
+    RoundLimits, RunOutcome, RunReply, RunRequest, RunStatus,
 };
 use engine_supervisor::{
     ChildRunner, CoprocessKind, Exit, ExitCause, GroupLimits, SupervisorError,
@@ -68,6 +68,10 @@ pub(crate) const INFERENCE: usize = 0;
 
 /// A capture's decode, among [`COPROCESS_KINDS`].
 pub(crate) const MEDIA: usize = 1;
+
+/// What a call from a round's child carries beside the state it holds: the
+/// method, the decision, the reply's port, the framing.
+pub(crate) const CHILD_ITEM_HEADROOM: usize = 64 * 1024;
 
 /// What each round's group is held to, as the host set it: its composition
 /// (`composition-max-bytes`) as its work, its policy's process
@@ -196,6 +200,14 @@ pub(crate) struct Supervisor {
     /// What each round's captures' pictures are held to
     /// ([`engine_executor::PictureBounds::DEFAULT`]).
     pub(crate) picture_bounds: engine_executor::PictureBounds,
+    /// The most state each round's policy may keep
+    /// ([`engine_executor::limits::STATE_MAX_FLOOR_BYTES`]).
+    pub(crate) state_max_bytes: usize,
+    /// What one message from a round's child may hold as it arrives here — its
+    /// status, or a session change: the state's frame and a call's envelope
+    /// ([`CHILD_ITEM_HEADROOM`]), all a child keeping to its round sends. Past
+    /// it, that round alone fails, and the reserves count no more.
+    pub(crate) child_item_bytes: usize,
     /// How many of a child's callbacks may wait on its relay
     /// ([`engine_rpc::DEFAULT_CALLBACK_REQUEST_BUFFER`]).
     pub(crate) callback_request_buffer: usize,
@@ -384,11 +396,13 @@ impl Supervisor {
             entry.catalogs.clone(),
             entry.models.clone(),
         );
-        let (fuel, picture_bounds, callback_buffer) = (
-            self.round_fuel,
-            self.picture_bounds,
-            self.callback_request_buffer,
-        );
+        let limits = RoundLimits {
+            fuel: self.round_fuel,
+            picture_bounds: self.picture_bounds,
+            state_max_bytes: self.state_max_bytes,
+        };
+        let (callback_buffer, child_item_bytes) =
+            (self.callback_request_buffer, self.child_item_bytes);
         let (relayed, bundles, empty) = (entry.clone(), self.bundles.clone(), self.empty.clone());
         let (inference_exe, media_exe) = (self.inference_exe.clone(), self.media_exe.clone());
         let (capacity_wait, stream_deadline, stream_idle) = (
@@ -411,7 +425,10 @@ impl Supervisor {
                 &inherit,
                 &self.limits,
                 lease,
-                move |client: RemoteChildClient<Ciborium>, coprocess| async move {
+                move |mut client: RemoteChildClient<Ciborium>, coprocess| async move {
+                    // What the child's status may hold as it arrives here: the
+                    // child's own word on it is not taken.
+                    remoc::rtc::Client::set_max_reply_size(&mut client, child_item_bytes);
                     // Prime: the child re-opens its inherited fd
                     // (`/proc/self/fd/N`) and MMAPs it via `deserialize_file`; the
                     // cwasm never crosses the child hop — only the fd-path + small
@@ -442,11 +459,14 @@ impl Supervisor {
                         inference_exe,
                         media_exe,
                     });
-                    let (relay_server, relay_client) =
+                    let (relay_server, mut relay_client) =
                         RemoteChildCallbacksServerShared::<_, Ciborium>::new(
                             relay,
                             callback_buffer,
                         );
+                    // What a callback may hold as it arrives here: a session
+                    // change carries the round's state.
+                    remoc::rtc::Client::set_max_request_size(&mut relay_client, child_item_bytes);
                     tokio::spawn(async move {
                         let _ = relay_server.serve(true).await;
                     });
@@ -456,8 +476,7 @@ impl Supervisor {
                             session_state,
                             event,
                             ByteBuf::from(props),
-                            fuel,
-                            picture_bounds,
+                            limits,
                             relay_client,
                         )
                         .await

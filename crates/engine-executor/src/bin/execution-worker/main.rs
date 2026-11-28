@@ -85,7 +85,7 @@ use safe_logger::{debug, info, reason, safe, warn};
 use tokio::sync::Semaphore;
 
 use crate::bundles::Bundles;
-use crate::service::{COPROCESS_KINDS, Caller, Supervisor, group_limits};
+use crate::service::{CHILD_ITEM_HEADROOM, COPROCESS_KINDS, Caller, Supervisor, group_limits};
 
 /// Locate the `engine-executor-child` binary: `ENCLAVID_EXECUTION_WORKER_CHILD_BIN`
 /// if set, else the sibling of this supervisor's own executable. They SHIP
@@ -308,6 +308,7 @@ async fn main() {
         round_deadline,
         round_fuel,
         picture_bounds,
+        state_max_bytes,
         capacity_wait,
         bundle_stream,
         bundle_stream_idle,
@@ -324,12 +325,14 @@ async fn main() {
     // held to its composition's max and its decodes' beside it; a total that
     // cannot hold one round at both runs nothing.
     let physical = engine_supervisor::physical_memory();
+    let state_frame = session_types::state_frame_for(state_max_bytes);
     let total = children_total(
         physical,
         bundle_cache_bytes,
         base_reserve,
         max_children as u64,
         waiting_per_child,
+        state_frame,
     );
     let round_max = composition_max.saturating_add(media_max);
     if total < round_max {
@@ -353,8 +356,8 @@ async fn main() {
                 reason!("the host's own setting, or this build's default")
             ),
             safe(
-                &(supervisor_per_child(waiting_per_child) >> 20),
-                reason!("derived from the host's setting and build constants")
+                &(supervisor_per_child(waiting_per_child, state_frame) >> 20),
+                reason!("derived from two of the host's settings and build constants")
             ),
             safe(
                 &max_children,
@@ -440,6 +443,8 @@ async fn main() {
         bundle_stream_idle,
         round_fuel,
         picture_bounds,
+        state_max_bytes,
+        child_item_bytes: state_frame.saturating_add(CHILD_ITEM_HEADROOM),
         callback_request_buffer,
         limits: group_limits(composition_max, policy_max, inference_max, media_max),
         runner: ChildRunner::new(
@@ -512,7 +517,8 @@ async fn main() {
          children={} sharing {} MiB of {} MiB memory (each to {} MiB: its composition \
          {} MiB, policy {} MiB and inference {} MiB within it, and media {} MiB; {} more \
          at the {} MiB headroom fit beside one at that), waiting_per_child={}, \
-         round_deadline={}s, round_fuel={}, pictures={}x{}, bundle_cache={} MiB, bundle_idle={}s, \
+         round_deadline={}s, round_fuel={}, pictures={}x{}, state_max={} bytes, \
+         bundle_cache={} MiB, bundle_idle={}s, \
          base_reserve={} MiB, capacity_wait={}s, bundle_stream={}s, bundle_stream_idle={}s",
         safe(&addr, reason!("on the measured command line")),
         safe(
@@ -582,6 +588,10 @@ async fn main() {
         ),
         safe(
             &picture_bounds.short,
+            reason!("the host's own setting, or this build's default")
+        ),
+        safe(
+            &state_max_bytes,
             reason!("the host's own setting, or this build's default")
         ),
         safe(

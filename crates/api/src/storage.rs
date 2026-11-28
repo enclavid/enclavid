@@ -71,5 +71,11 @@ pub async fn connect_storage(
                 storage_rpc::LegError::Closed => LegFailure::Closed,
             }
         })?;
+    // A store that takes less than this end's largest round write would refuse
+    // every round at its bounds; it is refused now instead, and dropping the leg
+    // ends it.
+    if leg.peer_item_bytes() < crate::limits::largest_write_bytes() {
+        return Err(LegFailure::ItemLimit);
+    }
     Ok((Arc::new(leg), ended))
 }
