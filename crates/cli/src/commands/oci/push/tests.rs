@@ -152,3 +152,41 @@ fn plain_http_goes_to_a_registry_on_this_machine_alone() {
         assert!(config.http_proxy.is_none(), "{registry}");
     }
 }
+
+/// What a dry run of an artifact written into `dir` asks, with `encrypt`.
+fn dry_run(dir: &Path, encrypt: Option<EncryptMode>) -> Asked {
+    let artifact = dir.join("plugin.wasm");
+    std::fs::write(&artifact, b"component").unwrap();
+    Asked {
+        artifact,
+        reference: "registry.invalid/acme/plugin:1".to_string(),
+        auth: None,
+        encrypt,
+        key_out: encrypt.map(|_| dir.join("key")),
+        kbs_resource: None,
+        models: None,
+        quiet: true,
+        dry_run: true,
+    }
+}
+
+/// A dry run asks no registry: one that no name resolves to still gives the
+/// digest.
+#[tokio::test]
+async fn a_dry_run_asks_no_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dry_run(dir.path(), None)).await.unwrap();
+}
+
+/// A dry run of an encrypted push is refused, its key written nowhere: the key
+/// is new on every push, and so is the digest.
+#[tokio::test]
+async fn a_dry_run_of_an_encrypted_push_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        run(dry_run(dir.path(), Some(EncryptMode::Inline)))
+            .await
+            .is_err()
+    );
+    assert!(!dir.path().join("key").exists());
+}

@@ -6484,6 +6484,7 @@ dependencies = [
  "anyhow",
  "clap",
  "enclavid-embedded",
+ "tempfile",
  "wit-component 0.258.3",
  "wit-parser 0.258.3",
 ]

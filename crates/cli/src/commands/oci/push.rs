@@ -61,6 +61,8 @@ pub struct Asked {
     pub models: Option<PathBuf>,
     /// Print the pinned reference alone, for another command to read.
     pub quiet: bool,
+    /// Push nothing, and say the digest a push would pin the artifact by.
+    pub dry_run: bool,
 }
 
 /// Where what a push says goes: stdout, or stderr while stdout carries the
@@ -91,10 +93,14 @@ pub async fn run(asked: Asked) -> Result<()> {
         kbs_resource,
         models,
         quiet,
+        dry_run,
     } = asked;
     let key_to_stdout = key_out.as_deref() == Some(Path::new("-"));
     if quiet && key_to_stdout {
         bail!("--quiet and --key-out - would both write to stdout: write the key to a file");
+    }
+    if dry_run && encrypt.is_some() {
+        bail!("a dry run cannot say an encrypted artifact's digest: its key is new on every push");
     }
     let say = if key_to_stdout { Say::Err } else { Say::Out };
     let parsed_ref = Reference::from_str(&reference)
@@ -106,21 +112,6 @@ pub async fn run(asked: Asked) -> Result<()> {
         .map(str::to_string)
         .unwrap_or_else(default_tag);
     let reference = Reference::with_tag(registry.clone(), repository.clone(), tag.clone());
-
-    // Resolve registry credentials via the standard chain:
-    //   --auth flag → ENCLAVID_REGISTRY_AUTH → ~/.docker/config.json → none
-    let auth_creds = registry_auth::resolve(&registry, auth_override.as_deref()).await?;
-    let anonymous = matches!(auth_creds, RegistryAuth::Anonymous);
-    // A refusal of a push made with no credentials says how to give some.
-    let failed = |e: OciDistributionError, what: &'static str| {
-        let wants_credentials = anonymous && registry_auth::needs_credentials(&e);
-        let failed = anyhow::Error::from(e);
-        if wants_credentials {
-            failed.context(registry_auth::no_credentials_message(&registry))
-        } else {
-            failed.context(what)
-        }
-    };
 
     // The models' files go in the clear, so an encrypted artifact carries
     // none rather than one whose weights are readable beside it.
@@ -154,8 +145,6 @@ pub async fn run(asked: Asked) -> Result<()> {
     // SBOMs, attestations) attaches via OCI Referrers, not this blob.
     let config_blob = Config::new(b"{}".to_vec(), POLICY_CONFIG_MEDIA_TYPE.to_string(), None);
 
-    let client = Client::new(registry_client_config(&registry));
-
     // The manifest as the bytes pushed: what is pinned is their digest, never
     // what the tag names when read back, which another push to it may have
     // moved by then.
@@ -163,6 +152,36 @@ pub async fn run(asked: Asked) -> Result<()> {
         .context("writing the manifest")?;
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
     let pinned = format!("{registry}/{repository}@{digest}");
+
+    if dry_run {
+        if quiet {
+            println!("{pinned}");
+        } else {
+            say.line(format_args!(
+                "Not pushed (dry run): {} → {registry}/{repository}:{tag}",
+                artifact.display()
+            ));
+            say_artifact(say, &layers, &digest, &pinned);
+        }
+        return Ok(());
+    }
+
+    // Resolve registry credentials via the standard chain:
+    //   --auth flag → ENCLAVID_REGISTRY_AUTH → ~/.docker/config.json → none
+    let auth_creds = registry_auth::resolve(&registry, auth_override.as_deref()).await?;
+    let anonymous = matches!(auth_creds, RegistryAuth::Anonymous);
+    // A refusal of a push made with no credentials says how to give some.
+    let failed = |e: OciDistributionError, what: &'static str| {
+        let wants_credentials = anonymous && registry_auth::needs_credentials(&e);
+        let failed = anyhow::Error::from(e);
+        if wants_credentials {
+            failed.context(registry_auth::no_credentials_message(&registry))
+        } else {
+            failed.context(what)
+        }
+    };
+
+    let client = Client::new(registry_client_config(&registry));
 
     let pushed = push_artifact(
         &client,
@@ -190,16 +209,7 @@ pub async fn run(asked: Asked) -> Result<()> {
             repository,
             tag
         ));
-        for layer in &layers[1..] {
-            let name = layer
-                .annotations
-                .as_ref()
-                .and_then(|a| a.get(ORG_OPENCONTAINERS_IMAGE_TITLE))
-                .map_or("", String::as_str);
-            say.line(format_args!("  with {name} ({} bytes)", layer.data.len()));
-        }
-        say.line(format_args!("Digest:     {digest}"));
-        say.line(format_args!("Pinned ref: {pinned}"));
+        say_artifact(say, &layers, &digest, &pinned);
         say.line("");
         say.line("Use the pinned ref above as `--policy` of `enclavid session create`.");
         if let Some(mode) = encrypt {
@@ -233,6 +243,21 @@ pub async fn run(asked: Asked) -> Result<()> {
         println!("{pinned}");
     }
     Ok(())
+}
+
+/// The model files beside the component, then the digest the artifact is
+/// pinned by.
+fn say_artifact(say: Say, layers: &[ImageLayer], digest: &str, pinned: &str) {
+    for layer in &layers[1..] {
+        let name = layer
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(ORG_OPENCONTAINERS_IMAGE_TITLE))
+            .map_or("", String::as_str);
+        say.line(format_args!("  with {name} ({} bytes)", layer.data.len()));
+    }
+    say.line(format_args!("Digest:     {digest}"));
+    say.line(format_args!("Pinned ref: {pinned}"));
 }
 
 /// `layers` and `config`, then `manifest`, the bytes that name them, pushed

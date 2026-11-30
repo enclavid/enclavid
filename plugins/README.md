@@ -22,15 +22,16 @@ hands a face over as it is.
 
 - `wit-public/` — its package, what it exports, which a policy imports: the
   contract, in `world.wit`. It is what is published, and what a policy's
-  project copies or fetches.
+  project fetches.
 - `wit/` — how this implementation is built: its slot, `enclavid-ext:<plugin>`
   — the keys of its texts, or the models the host runs for it — and the world
   it is built as, the contract with its slot. It is the implementation's own,
-  and is not published.
+  and is not published, but for well-known's: its texts are for a policy to
+  show too.
 - `i18n/` — its texts, one JSON file per language.
 - `src/` — its code.
 - `wkg.toml` — where its WIT dependencies come from, the contract from
-  `wit-public/`; `wkg wit fetch` copies them into `wit/deps/`.
+  `wit-public/`; `wkg fetch` writes them into `wit/deps/`.
 
 ## Models
 
@@ -58,13 +59,33 @@ executor's test fixtures.
 
 ## Build and publish
 
-```
-cargo xtask build-plugins target/plugins
-enclavid oci push target/plugins/well-known.wasm <registry>/<repository>/well-known:<tag>
-enclavid oci push target/plugins/face-detect.wasm <registry>/<repository>/face-detect:<tag> --models <dir with detector.onnx>
-enclavid oci push target/plugins/face-age.wasm <registry>/<repository>/face-age:<tag> --models <dir with age.onnx and age.onnx.data>
-enclavid oci push target/plugins/face-liveness.wasm <registry>/<repository>/face-liveness:<tag> --models <dir with minifasnet-v2.onnx and minifasnet-v1se.onnx>
+A plugin is published twice: its contract, a WIT package a policy is built
+against, and its implementation, the component a session pins, with its
+models. The WIT packages — the platform's, each contract and well-known's
+texts — are published with wkg, each after those it depends on; a version
+the registry holds already is left as it is:
+
+```bash
+cargo xtask publish-wit --registry enclavid.com
 ```
 
+An implementation is pushed with the files of its models, under its
+contract's name and then the model it reads with, so an implementation on
+another model goes beside it; its tag is its crate's version:
+
+```bash
+cargo xtask build-plugins target/plugins
+enclavid oci push target/plugins/well-known.wasm ghcr.io/enclavid/plugins/well-known:<version>
+enclavid oci push target/plugins/face-detect.wasm ghcr.io/enclavid/plugins/face-detect/blazeface:<version> --models <dir with detector.onnx>
+enclavid oci push target/plugins/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:<version> --models <dir with age.onnx and age.onnx.data>
+enclavid oci push target/plugins/face-liveness.wasm ghcr.io/enclavid/plugins/face-liveness/minifasnet:<version> --models <dir with minifasnet-v2.onnx and minifasnet-v1se.onnx>
+```
+
+A session pins an implementation by the digest `oci push` prints.
+
 `build-plugins` builds each plugin as it is published, through the same
-pipeline the engine's tests build them with.
+pipeline the engine's tests build them with: with the compiler
+`rust-toolchain.toml` names, and with the paths of the machine it runs on kept
+out of what it compiles in. So the same commit built elsewhere gives the same
+bytes, and, with the same model files, `enclavid oci push … --dry-run` the
+digest a push of it was pinned by.
