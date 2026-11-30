@@ -9,6 +9,7 @@ import {
   cancel,
   intro,
   isCancel,
+  log,
   note,
   outro,
   select,
@@ -16,6 +17,7 @@ import {
   type CANCEL_SYMBOL,
 } from "@clack/prompts";
 import { create, refusal, templates, type Template } from "./create.js";
+import { configPath, mapNamespaces, NAMESPACES, REGISTRY } from "./wkg.js";
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
 
@@ -47,6 +49,10 @@ async function main() {
       throw new Error(`name the directory and the template\n\n${usage(available)}`);
     }
     create(TEMPLATES, values.template, dir);
+    mapRegistry(
+      (message) => console.log(message),
+      (message) => console.warn(message),
+    );
     const steps = nextSteps(dir).replace(/^/gm, "  ");
     console.log(`Made ${dir}. Next:\n\n${steps}\n\n${afterwards()}`);
     return;
@@ -72,6 +78,10 @@ async function main() {
       }),
     );
   create(TEMPLATES, template, dir);
+  mapRegistry(
+    (message) => log.info(message),
+    (message) => log.warn(message),
+  );
   note(nextSteps(dir), "Next");
   outro(afterwards());
 }
@@ -83,6 +93,25 @@ function answered<T>(value: T | typeof CANCEL_SYMBOL): T {
     process.exit(1);
   }
   return value;
+}
+
+/// Map enclavid's namespaces in the config wkg reads, and say what came of
+/// it: a config left as it is says which lines it needs.
+function mapRegistry(info: (message: string) => void, warn: (message: string) => void) {
+  const path = configPath();
+  try {
+    const { added, elsewhere } = mapNamespaces(path);
+    if (added.length > 0) {
+      info(`wkg finds enclavid's WIT through ${REGISTRY}: mapped ${added.join(" and ")} to it in ${path}.`);
+    }
+    for (const [namespace, registry] of Object.entries(elsewhere)) {
+      warn(`${path} maps ${namespace} to ${registry}, so wkg fetches enclavid's WIT from there.`);
+    }
+  } catch (e) {
+    const why = e instanceof Error ? e.message.split("\n")[0] : String(e);
+    const lines = NAMESPACES.map((namespace) => `  ${namespace} = "${REGISTRY}"`).join("\n");
+    warn(`${path} is left as it is: ${why}. wkg finds enclavid's WIT once it holds, under [namespace_registries]:\n${lines}`);
+  }
 }
 
 /// What to run next, with the package manager this was run with.

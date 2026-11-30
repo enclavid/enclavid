@@ -45,6 +45,8 @@ const TEMPLATES = {
   "templates/typescript/kyc/.gitignore": "node_modules\n",
   "templates/typescript/kyc/README_PLAYGROUND.md": "# KYC\n",
   "templates/typescript/kyc/src/policy.ts": "// kyc\n",
+  "templates/typescript/kyc/wkg.toml": '[overrides]\n"enclavid:policy" = { path = "../../../wit/policy" }\n',
+  "templates/typescript/kyc/wkg.lock": "version = 1\n",
 };
 
 test("the package carries the templates as committed", () => {
@@ -52,7 +54,7 @@ test("the package carries the templates as committed", () => {
   pack(repository(TEMPLATES), into);
   assert.deepEqual(templates(into), [{ name: "kyc", description: "A KYC walk." }]);
   assert.equal(readFileSync(join(into, AGENTS), "utf8"), "# Agents\n");
-  assert.deepEqual(readdirSync(join(into, "kyc")).sort(), [PACKED_GITIGNORE, "package.json", "src"]);
+  assert.deepEqual(readdirSync(join(into, "kyc")).sort(), [PACKED_GITIGNORE, "package.json", "src", "wkg.lock"]);
   assert.equal(readFileSync(join(into, "kyc", "src", "policy.ts"), "utf8"), "// kyc\n");
 });
 

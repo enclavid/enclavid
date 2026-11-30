@@ -5,10 +5,10 @@ package local:policy@0.1.0;
 // implementation of each plugin package the world imports when it creates a
 // session. This one imports no plugin yet.
 //
-// To use a plugin, import its interfaces here and run `npm run types`. The WIT
-// of the platform's plugins is in `deps/` already — `enclavid:well-known`,
+// To use a plugin — the platform's are `enclavid:well-known`,
 // `enclavid:face-detect`, `enclavid:face-age` and `enclavid:face-liveness` —
-// and another plugin's goes there too.
+// import its interfaces here and run `npm run types`, which fetches its WIT
+// into `deps/`.
 world policy {
     import enclavid-ext:policy/i18n@0.1.0;
     import enclavid-ext:policy/disclosure-fields@0.1.0;

@@ -13,6 +13,11 @@ import { AGENTS, PACKED_GITIGNORE } from "./create.js";
 /// template's README.
 const PLAYGROUND_README = "README_PLAYGROUND.md";
 
+/// wkg's manifest, whose overrides take a template's WIT from its sources in
+/// this repository: a project made of the template fetches it from its
+/// registry.
+const WKG_MANIFEST = "wkg.toml";
+
 /// Copy the templates of the repository at `repository` into `into`, in
 /// place of what is there.
 export function pack(repository: string, into: string) {
@@ -29,6 +34,7 @@ export function pack(repository: string, into: string) {
     // A file of the templates' own, beside them: AGENTS.md, copied below.
     if (inside.length === 0) continue;
     if (inside.at(-1) === PLAYGROUND_README) continue;
+    if (inside.at(-1) === WKG_MANIFEST) continue;
     // npm leaves `.gitignore` out of a package, so it travels renamed.
     const name = inside.at(-1) === ".gitignore" ? PACKED_GITIGNORE : inside.at(-1)!;
     const to = join(into, template, ...inside.slice(0, -1), name);

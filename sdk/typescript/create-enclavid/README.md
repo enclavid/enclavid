@@ -15,7 +15,16 @@ template's files, its `README.md` on how to build and push it, and
 `AGENTS.md` on how a policy works and how to change one.
 
 The project's `npm install` brings the `enclavid` CLI its build runs,
-`@enclavid/cli`, built for macOS and Linux.
+`@enclavid/cli`, built for macOS and Linux, then fetches the WIT it builds
+against with [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
+0.16.3 or later, which it needs on the path.
+
+wkg finds enclavid's packages through `enclavid.com`, so the project is made
+with the namespaces `enclavid` and `enclavid-ext` mapped to it in wkg's config
+— `~/.config/wasm-pkg/config.toml`, `%APPDATA%\wasm-pkg\config.toml` on
+Windows, or the file `WKG_CONFIG_FILE` names — where they map to nothing yet.
+The rest of the file stays as it is written; a file the lines cannot be added
+to is left alone, and the command says what to add.
 
 ## In this repository
 

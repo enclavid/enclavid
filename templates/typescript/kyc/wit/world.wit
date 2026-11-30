@@ -5,8 +5,8 @@ package local:policy@0.1.0;
 // implementation of each plugin package (here `enclavid:well-known`) when it
 // creates a session.
 //
-// To use another plugin, import its interfaces here, put its WIT in `deps/`,
-// and run `npm run types`.
+// To use another plugin, import its interfaces here and run `npm run types`,
+// which fetches its WIT into `deps/`.
 world policy {
     import enclavid:well-known/photo@0.1.0;
     import enclavid:well-known/disclosure-fields@0.1.0;

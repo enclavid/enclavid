@@ -1,0 +1,13 @@
+# The platform's and the plugins' WIT, from their sources in this repository.
+# create-enclavid packs the template without this file, so a project made of
+# it fetches them from their registry.
+[overrides]
+"enclavid:policy" = { path = "../../../wit/policy" }
+"enclavid:host" = { path = "../../../wit/host" }
+"enclavid:host-capture" = { path = "../../../wit/host-capture" }
+"enclavid:host-disclosure" = { path = "../../../wit/host-disclosure" }
+"enclavid:host-icons" = { path = "../../../wit/host-icons" }
+"enclavid:well-known" = { path = "../../../plugins/well-known/wit-public" }
+"enclavid:face-detect" = { path = "../../../plugins/face-detect/wit-public" }
+"enclavid:face-age" = { path = "../../../plugins/face-age/wit-public" }
+"enclavid:face-liveness" = { path = "../../../plugins/face-liveness/wit-public" }
