@@ -18,6 +18,9 @@
     "!dist/*.test.*",
     "!dist/pack.*"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   },
