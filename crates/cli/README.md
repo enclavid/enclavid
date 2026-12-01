@@ -27,14 +27,14 @@ enclavid
 │   ├── embed <wasm> [--wit wit] [--i18n i18n] [-o out]
 │   └── validate [dir] [--i18n i18n] [--models models]
 ├── oci                            ← registry operations, role-agnostic
-│   └── push <artifact> <ref> [--auth ...] [--encrypt inline|kbs --key-out <file|->] [--models dir] [--quiet]
+│   └── push <artifact> <ref> [--auth ...] [--encrypt inline|kbs --key-out <file|->] [--models dir] [--quiet] [--dry-run]
 └── session                        ← verification session lifecycle
     ├── create --policy <ref|-> [--props <json|@file>] --api <origin> --applicants <origin>
     ├── get <id>
     └── disclosures <id>
 ```
 
-`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. With `--encrypt`, the layer key goes only where `--key-out` says: a new file only its owner may read, or stdout for `-`, and then everything else the push says goes to stderr.
+`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. With `--encrypt`, the layer key goes only where `--key-out` says: a new file only its owner may read, or stdout for `-`, and then everything else the push says goes to stderr. `--dry-run` pushes nothing and asks no registry: it says the digest a push of the same files would be pinned by.
 
 ## Quickstart: the playground
 

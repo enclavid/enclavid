@@ -80,74 +80,29 @@ package enclavid-ext:policy@0.1.0 {
 
 Its WIT is two packages: `enclavid:well-known` (`wit-public/`), the
 helpers, and `enclavid-ext:well-known` (`wit/`), its texts and the world
-it is built as. A policy vendors the first alone.
+it is built as. A policy fetches the first, and the second when it shows
+well-known's texts.
 
-## OCI artifacts
+## Published
 
-Plugin is published as **two separate OCI artifacts** following the
-two-artifact pattern:
-
-- **WIT package** — `enclavid:well-known@0.1.0`, the interface contract
-  only. Consumed by `wkg wit fetch` at policy build time. Its slot is the
-  implementation's own, and is not published.
-- **Component** — `enclavid/plugins/well-known:0.1.0`. The wasm
-  implementation. Referenced by policy lockfile, pulled by TEE at
-  runtime.
+- `enclavid:well-known@0.1.0` and `enclavid-ext:well-known@0.1.0` — the WIT
+  packages, published with the platform's (`cargo xtask publish-wit`, see
+  `plugins/README.md`); `wkg fetch` brings them to a policy's project.
+- `ghcr.io/enclavid/plugins/well-known:0.1.0` — the component, its texts
+  embedded, a single `application/wasm` layer, which a session pins by
+  digest; the TEE checks the digest on pull.
 
 ## Build & publish
 
 ```bash
-cd plugins/well-known
-
-# 1. Populate wit/deps/ from registry
-wkg wit fetch
-
-# 2. Compile to wasm core module (wasm32-unknown-unknown keeps the
-#    output free of WASI imports — needed because TEE wasmtime
-#    Linker doesn't provide WASI to plugin components).
-cargo build --target wasm32-unknown-unknown --release
-
-# 3. Componentize the core module into a proper wasm component.
-#    Required even though `wasm-tools component wit` can read the
-#    WIT custom section directly from a module — `wkg publish` and
-#    other tools need a real `(component ...)` structure to
-#    introspect `component.exports` / `component.imports`.
-wasm-tools component new \
-    target/wasm32-unknown-unknown/release/well_known.wasm \
-    -o target/well-known.component.wasm
-
-# 4. Publish the WIT package (the interface contract, for `wkg wit
-#    fetch`): `wit-public/` alone. wkg builds a package where no
-#    `wkg.toml` overrides that same package, so from inside it.
-(cd wit-public && wkg wit build -d . -o ../target/well-known-wit.wasm)
-wkg publish target/well-known-wit.wasm
-# → enclavid:well-known@0.1.0 (WIT package)
-
-# 5. Embed the plugin's texts (`i18n/`), checked against the keys of
-#    its slot's `i18n` — `enclavid-ext:well-known`, named for its
-#    package. No disclosure fields — the policy is the single bandwidth
-#    gate for those. `embed` also asserts this is a plugin (it must NOT
-#    export `enclavid:policy/policy`) and rejects a core module — so
-#    step 3 (componentize) is required before it.
-enclavid plugin embed target/well-known.component.wasm \
-    -o target/well-known.embedded.wasm
-
-# (optional) lint the texts standalone:
-enclavid plugin validate .
-
-# 6. Push the embedded component. `oci push` is role-agnostic — the same
-#    command pushes a policy. Auth comes from the docker-config chain
-#    (`docker login <registry-host>`), or pass `--auth "Bearer <token>"`.
-enclavid oci push target/well-known.embedded.wasm \
-    <registry-host>/enclavid/plugins/well-known:0.1.0
-# → enclavid/plugins/well-known:0.1.0 (embedded component)
+cargo xtask build-plugins target/plugins
+enclavid plugin validate plugins/well-known
+enclavid oci push target/plugins/well-known.wasm ghcr.io/enclavid/plugins/well-known:0.1.0
 ```
 
-The component (steps 3–5) ships as a single `application/wasm` OCI
-layer, integrity-pinned by digest; the TEE re-verifies the layer digest
-on pull. Step 4's `wkg publish` of the WIT *package* is separate — it
-publishes the interface contract so policies / other plugins can `wkg
-wit fetch` it; it does not ship the implementation.
+`build-plugins` builds it for `wasm32-unknown-unknown`, which keeps it free
+of WASI imports, makes it a component, and embeds its texts (`i18n/`),
+checked against the keys of its slot's `i18n`.
 
 ## Capture settings (baked in by each helper)
 

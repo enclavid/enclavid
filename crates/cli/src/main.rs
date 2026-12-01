@@ -253,6 +253,13 @@ enum OciCommand {
         /// --policy -`. Not with `--key-out -`, which writes the key there.
         #[arg(long)]
         quiet: bool,
+
+        /// Push nothing, and say the digest a push would pin the artifact by,
+        /// to compare with one pushed: the same files give the same digest.
+        /// Asks no registry. Not with `--encrypt`, whose key is new on every
+        /// push.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -414,6 +421,7 @@ async fn main() -> Result<()> {
                 kbs_resource,
                 models,
                 quiet,
+                dry_run,
             } => {
                 commands::oci::push::run(commands::oci::push::Asked {
                     artifact,
@@ -424,6 +432,7 @@ async fn main() -> Result<()> {
                     kbs_resource,
                     models,
                     quiet,
+                    dry_run,
                 })
                 .await
             }

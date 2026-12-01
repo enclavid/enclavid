@@ -21,6 +21,7 @@ pub mod fixtures;
 
 pub use child::{child_binary, media_binary};
 
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -39,16 +40,69 @@ pub fn build_componentized(crate_dir: &str, module_path: &str) -> Result<Vec<u8>
     componentize(&module)
 }
 
-/// Run the cargo `build` in `crate_dir`, refused unless it succeeds.
+/// Run the cargo `build` in `crate_dir`, refused unless it succeeds: with the
+/// toolchain the crate's directory names, and with this machine's paths kept
+/// out of what it compiles in, so its sources built elsewhere give the same
+/// bytes.
 fn built(build: &mut Command, crate_dir: &str) -> Result<()> {
     let status = build
         .current_dir(crate_dir)
+        .env_remove(TOOLCHAIN)
+        .env("CARGO_ENCODED_RUSTFLAGS", rustflags(crate_dir)?)
         .status()
         .with_context(|| format!("invoking cargo in {crate_dir}"))?;
     if !status.success() {
         bail!("cargo build failed in {crate_dir}");
     }
     Ok(())
+}
+
+/// The toolchain rustup runs this under, which a cargo started from here would
+/// keep over the one the crate's directory names.
+const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
+
+/// The flags that map each path of this machine a build compiles in — the
+/// checkout, cargo's home, the toolchain's sources — to one every machine
+/// shares. The toolchain's sources map to where its library was built: the
+/// path a toolchain without them installed compiles in.
+fn rustflags(crate_dir: &str) -> Result<String> {
+    let checkout = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .context("finding the checkout")?;
+    let cargo_home = match std::env::var_os("CARGO_HOME").filter(|home| !home.is_empty()) {
+        Some(home) => Path::new(crate_dir).join(home),
+        None => std::env::home_dir()
+            .context("finding the home directory")?
+            .join(".cargo"),
+    };
+    let sysroot = rustc(crate_dir, "--print=sysroot")?;
+    let version = rustc(crate_dir, "-vV")?;
+    let commit = version
+        .lines()
+        .find_map(|line| line.strip_prefix("commit-hash: "))
+        .context("rustc -vV names no commit-hash")?;
+    let sources = Path::new(sysroot.trim()).join("lib/rustlib/src/rust");
+    Ok([
+        format!("{}=/enclavid", checkout.display()),
+        format!("{}=/cargo", cargo_home.display()),
+        format!("{}=/rustc/{commit}", sources.display()),
+    ]
+    .map(|remap| format!("--remap-path-prefix={remap}"))
+    .join("\x1f"))
+}
+
+/// What the crate's toolchain prints for `arg`.
+fn rustc(crate_dir: &str, arg: &str) -> Result<String> {
+    let out = Command::new("rustc")
+        .arg(arg)
+        .current_dir(crate_dir)
+        .env_remove(TOOLCHAIN)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .context("running rustc")?;
+    if !out.status.success() {
+        bail!("rustc {arg} failed in {crate_dir}");
+    }
+    String::from_utf8(out.stdout).context("reading what rustc printed")
 }
 
 /// Componentize a wit-bindgen core module into a component (no WASI
