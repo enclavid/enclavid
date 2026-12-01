@@ -12,8 +12,21 @@ and `liveness` the face plugins.
 
 ## Build
 
-Needs Node. `npm install` brings the `enclavid` CLI too, `@enclavid/cli`,
-which `npx enclavid` runs.
+Needs Node and [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
+0.16.3 or later. `npm install` brings the `enclavid` CLI too, `@enclavid/cli`,
+which `npx enclavid` runs, then has `wkg fetch` put the WIT the policy builds
+against in `wit/deps/`.
+
+wkg finds enclavid's packages through `enclavid.com`. `npm create enclavid`
+maps their namespaces to it in wkg's config; on another machine, or in CI,
+they go under `[namespace_registries]` in `~/.config/wasm-pkg/config.toml`
+(`%APPDATA%\wasm-pkg\config.toml` on Windows):
+
+```toml
+[namespace_registries]
+enclavid = "enclavid.com"
+enclavid-ext = "enclavid.com"
+```
 
 ```
 npm install
@@ -41,7 +54,8 @@ asks for no account, with the props in `props.json`.
   language.
 - `props.json` — the props `npm run playground` starts the session with.
 - `wit/deps/` — the WIT the policy builds against: the platform's, and that
-  of the plugins below.
+  of each plugin the world imports. `wkg fetch` writes it, at the versions
+  `wkg.lock` pins.
 - `types/` — the TypeScript types of everything in `wit/`, written by
   `npm run types` (the build writes them too). Not edited by hand.
 
@@ -59,11 +73,11 @@ use for, and its import in the world; `i18n` with `i18n/` too.
 
 ## Plugins
 
-`wit/deps/` holds the WIT of the platform's plugins, which the world does not
-import yet: `enclavid:well-known`, `enclavid:face-detect`, `enclavid:face-age`
-and `enclavid:face-liveness`. To use one, import its interfaces in
-`wit/world.wit`, run `npm run types`, and import them in `src/policy.ts` by
-the same name:
+The world imports no plugin yet. The platform's are `enclavid:well-known`,
+`enclavid:face-detect`, `enclavid:face-age` and `enclavid:face-liveness`. To
+use one, import its interfaces in `wit/world.wit`, run `npm run types`, which
+fetches its WIT into `wit/deps/`, and import them in `src/policy.ts` by the
+same name:
 
 ```wit
 import enclavid:well-known/photo@0.1.0;
@@ -73,6 +87,6 @@ import enclavid:well-known/photo@0.1.0;
 import * as photo from "enclavid:well-known/photo@0.1.0";
 ```
 
-Another plugin's WIT goes in `wit/deps/` first. The consumer pins an
-implementation of each plugin package the world imports when it creates a
-session.
+Another plugin's WIT comes the same way, from the registry wkg's config names
+for its namespace. The consumer pins an implementation of each plugin package
+the world imports when it creates a session.

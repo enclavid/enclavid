@@ -1,0 +1,124 @@
+// Where wkg finds enclavid's WIT. A project fetches the packages its world
+// imports with `wkg fetch`, and wkg knows a namespace's registry only from its
+// config, so a project is made with enclavid's namespaces mapped in the config
+// wkg reads. What else the file says, it keeps as written.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { parse, type TomlTable } from "smol-toml";
+
+/// The registry enclavid's packages are found through.
+export const REGISTRY = "enclavid.com";
+
+/// The namespaces enclavid's packages are in: the platform's and the
+/// plugins', and the plugins' slots.
+export const NAMESPACES = ["enclavid", "enclavid-ext"];
+
+/// The table of wkg's config that maps a namespace to its registry.
+const TABLE = "namespace_registries";
+
+/// The config file wkg reads: the one `WKG_CONFIG_FILE` names, else
+/// `wasm-pkg/config.toml` in the user's config directory, as wkg finds it —
+/// `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere.
+export function configPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  if (env.WKG_CONFIG_FILE) return env.WKG_CONFIG_FILE;
+  const dir =
+    platform === "win32"
+      ? env.APPDATA || join(home, "AppData", "Roaming")
+      : env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME)
+        ? env.XDG_CONFIG_HOME
+        : join(home, ".config");
+  return join(dir, "wasm-pkg", "config.toml");
+}
+
+/// What mapping enclavid's namespaces in a config came to.
+export type Mapped = {
+  /// The namespaces it maps to enclavid's registry now, as it did not before.
+  added: string[];
+  /// The namespaces it maps to another registry, left so.
+  elsewhere: Record<string, string>;
+};
+
+/// Map each of enclavid's namespaces the wkg config at `path` maps to no
+/// registry to enclavid's, making the file when there is none. The lines go in
+/// after the table's header, or in a table of their own at the end, and the
+/// file is written only when, read again, it says what it said before and
+/// those lines besides. A file that cannot take them so is left as it is,
+/// and this throws.
+export function mapNamespaces(path: string): Mapped {
+  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const config = parse(before);
+  const table = config[TABLE];
+  if (table !== undefined && !isTable(table)) {
+    throw new Error(`its ${TABLE} is not a table`);
+  }
+  const added: string[] = [];
+  const elsewhere: Record<string, string> = {};
+  for (const namespace of NAMESPACES) {
+    const mapping = table?.[namespace];
+    if (mapping === undefined) {
+      added.push(namespace);
+    } else if (registryOf(mapping) !== REGISTRY) {
+      elsewhere[namespace] = registryOf(mapping) ?? JSON.stringify(mapping);
+    }
+  }
+  if (added.length === 0) return { added, elsewhere };
+
+  const eol = before.includes("\r\n") ? "\r\n" : "\n";
+  const lines = added.map((namespace) => `${namespace} = "${REGISTRY}"${eol}`).join("");
+  const expected = { ...table, ...Object.fromEntries(added.map((namespace) => [namespace, REGISTRY])) };
+  const after = [underHeader(before, eol, lines), atEnd(before, eol, lines)].find(
+    (text) => text !== undefined && says(text, config, expected),
+  );
+  if (after === undefined) {
+    throw new Error(`its ${TABLE} is written in a way the lines cannot be added to`);
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, after);
+  return { added, elsewhere };
+}
+
+/// `text` with `lines` after its `[namespace_registries]` header, if it has
+/// one.
+function underHeader(text: string, eol: string, lines: string): string | undefined {
+  const header = /^[ \t]*\[[ \t]*namespace_registries[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/m.exec(text);
+  if (!header) return undefined;
+  const end = header.index + header[0].length;
+  const ended = header[0].endsWith("\n") ? "" : eol;
+  return text.slice(0, end) + ended + lines + text.slice(end);
+}
+
+/// `text` with a `[namespace_registries]` table of `lines` at its end.
+function atEnd(text: string, eol: string, lines: string): string {
+  const gap = text === "" ? "" : text.endsWith("\n") ? eol : eol + eol;
+  return `${text}${gap}[${TABLE}]${eol}${lines}`;
+}
+
+/// Whether `text` reads as `config` with `table` as its table of namespaces.
+function says(text: string, config: TomlTable, table: TomlTable): boolean {
+  let read: TomlTable;
+  try {
+    read = parse(text);
+  } catch {
+    return false;
+  }
+  const { [TABLE]: now, ...rest } = read;
+  const { [TABLE]: _, ...restBefore } = config;
+  return isTable(now) && isDeepStrictEqual({ ...now }, table) && isDeepStrictEqual(rest, restBefore);
+}
+
+/// The registry a namespace's mapping names: its own, or that of its table.
+function registryOf(mapping: unknown): string | undefined {
+  if (typeof mapping === "string") return mapping;
+  if (isTable(mapping) && typeof mapping.registry === "string") return mapping.registry;
+  return undefined;
+}
+
+function isTable(value: unknown): value is TomlTable {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
+}

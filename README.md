@@ -36,7 +36,9 @@ To change a policy in words, Ask AI opens ChatGPT or Claude with your files and
 links to the template's guide and types, and shows what the answer changes
 before you apply it.
 
-A policy built on your own machine runs there too, with no account:
+A policy built on your own machine runs there too, with no account. The build
+needs Node and [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
+0.16.3 or later:
 
 ```sh
 npm create enclavid@latest my-policy -- --template kyc

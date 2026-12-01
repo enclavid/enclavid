@@ -14,8 +14,21 @@ screen — but is not a whole one. It does not:
 
 ## Build
 
-Needs Node. `npm install` brings the `enclavid` CLI too, `@enclavid/cli`,
-which `npx enclavid` runs.
+Needs Node and [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
+0.16.3 or later. `npm install` brings the `enclavid` CLI too, `@enclavid/cli`,
+which `npx enclavid` runs, then has `wkg fetch` put the WIT the policy builds
+against in `wit/deps/`.
+
+wkg finds enclavid's packages through `enclavid.com`. `npm create enclavid`
+maps their namespaces to it in wkg's config; on another machine, or in CI,
+they go under `[namespace_registries]` in `~/.config/wasm-pkg/config.toml`
+(`%APPDATA%\wasm-pkg\config.toml` on Windows):
+
+```toml
+[namespace_registries]
+enclavid = "enclavid.com"
+enclavid-ext = "enclavid.com"
+```
 
 ```
 npm install
@@ -53,7 +66,8 @@ Open the applicant link it prints; `npx enclavid session get <id>` and
 - `wit/world.wit` — what the policy imports (the host's interfaces and plugins')
   and exports, and its slot, `enclavid-ext:policy`: the keys of its texts; the
   fields it may disclose to the consumer, on the applicant's consent; and the
-  props it takes. The WIT it imports is in `wit/deps/`.
+  props it takes. `wkg fetch` writes the WIT it imports in `wit/deps/`, at the
+  versions `wkg.lock` pins.
 - `i18n/en.json` — the texts the policy shows, in English: one JSON file per
   language.
 - `types/` — the TypeScript types of everything in `wit/`, written by
@@ -88,8 +102,8 @@ localized("consent-reason");
 A text is shown as it is written: it takes no values.
 
 A plugin's texts are in its own slot, named for its package, and the policy
-may show them too: import the slot's `i18n`, with a copy of its WIT in
-`wit/deps/` (well-known's is `wit/i18n.wit` in the plugin's directory):
+may show them too: import the slot's `i18n` and run `npm run types`, which
+fetches the slot's WIT:
 
 ```wit
 import enclavid-ext:well-known/i18n@0.1.0;
@@ -162,11 +176,12 @@ for a policy that takes none. A policy that takes none leaves the import out.
 
 ## Using a plugin
 
-Import its interfaces in `wit/world.wit`, put its WIT in `wit/deps/` — its own
-package and, when it has texts, its slot, `enclavid-ext:<name>` — and run
-`npm run types`. Then import it in `src/policy.ts` by the interface name, for
-example `import * as ocr from "acme:ocr/read@0.1.0"`. The consumer pins an
-implementation of the plugin's package when it creates a session.
+Import its interfaces in `wit/world.wit` and run `npm run types`, which
+fetches its WIT into `wit/deps/` — from the registry wkg's config names for its
+namespace — and writes its types. Then import it in `src/policy.ts` by the
+interface name, for example `import * as ocr from "acme:ocr/read@0.1.0"`. The
+consumer pins an implementation of the plugin's package when it creates a
+session.
 
 ## The runtime
 

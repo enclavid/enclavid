@@ -18,7 +18,10 @@ is asked, nor a person other than the one a document shows: matching faces is
 a plugin of its own.
 
 It is built and pushed as the [kyc template](../kyc/README.md) is, which also
-covers props, texts, disclosure fields and the runtime:
+covers props, texts, disclosure fields and the runtime. It needs Node,
+[wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases) 0.16.3 or
+later, and wkg's config mapping `enclavid` and `enclavid-ext` to
+`enclavid.com`, which `npm create enclavid` adds:
 
 ```
 npm install
@@ -37,7 +40,7 @@ npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag>
   no texts of its own — the video's are well-known's — takes no props and
   discloses no field, so it has no slot.
 - `wit/deps/` — the WIT it builds against: the platform's, and each plugin's
-  package.
+  package. `wkg fetch` writes it, at the versions `wkg.lock` pins.
 
 ## Plugins
 

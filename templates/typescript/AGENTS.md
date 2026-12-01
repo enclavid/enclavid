@@ -13,8 +13,8 @@ playground.
 | Its world | `wit/world.wit` | `world.wit` |
 | Its texts | `i18n/<language>.json`, a file per language | `i18n.json`, each language under its tag |
 
-Leave `types/` and `wit/deps/` alone: the build writes the first, and the
-second holds copies of the platform's and the plugins' WIT. The TypeScript
+Leave `types/` and `wit/deps/` alone: the build writes the first, and
+`wkg fetch` the second, the platform's and the plugins' WIT. The TypeScript
 types of the interfaces the world imports are in `types/`; in the playground
 they come with the request.
 
@@ -206,9 +206,9 @@ templates use:
 - `enclavid:face-liveness` — how live the face held in a video looks.
 
 To use one, import its interfaces in `world.wit` and in `policy.ts`. In a
-checkout, also copy its WIT into `wit/deps/` and run `npm run types`; the
-playground has the WIT of every plugin above already, and pins those a build
-imports.
+checkout, also run `npm run types`, which fetches its WIT into `wit/deps/`;
+the playground has the WIT of every plugin above already, and pins those a
+build imports.
 
 A plugin's answer is often an `option` or a `result`: a photo that does not
 decode, no face, a face too small. Check it, and ask again, reject or send to

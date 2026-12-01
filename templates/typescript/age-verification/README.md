@@ -9,7 +9,10 @@ asked for again. Nothing is disclosed and nothing is kept: the consumer learns
 the decision alone.
 
 It is built and pushed as the [kyc template](../kyc/README.md) is, which also
-covers props, texts, disclosure fields and the runtime:
+covers props, texts, disclosure fields and the runtime. It needs Node,
+[wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases) 0.16.3 or
+later, and wkg's config mapping `enclavid` and `enclavid-ext` to
+`enclavid.com`, which `npm create enclavid` adds:
 
 ```
 npm install
@@ -26,7 +29,7 @@ npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag>
   exports. It shows no texts of its own — the selfie's are well-known's — and
   discloses no field, so it has neither `i18n/` nor a list of fields.
 - `wit/deps/` — the WIT it builds against: the platform's, and each plugin's
-  package.
+  package. `wkg fetch` writes it, at the versions `wkg.lock` pins.
 
 ## Plugins
 
