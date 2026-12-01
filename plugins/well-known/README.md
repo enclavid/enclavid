@@ -90,14 +90,14 @@ well-known's texts.
   `plugins/README.md`); `wkg fetch` brings them to a policy's project.
 - `ghcr.io/enclavid/plugins/well-known:0.1.0` — the component, its texts
   embedded, a single `application/wasm` layer, which a session pins by
-  digest; the TEE checks the digest on pull.
+  digest; the TEE checks the digest on pull. The release workflow publishes
+  it when its crate's version has no tag yet (see `plugins/README.md`).
 
-## Build & publish
+## Build
 
 ```bash
 cargo xtask build-plugins target/plugins
 enclavid plugin validate plugins/well-known
-enclavid oci push target/plugins/well-known.wasm ghcr.io/enclavid/plugins/well-known:0.1.0
 ```
 
 `build-plugins` builds it for `wasm32-unknown-unknown`, which keeps it free

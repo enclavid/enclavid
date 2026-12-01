@@ -42,8 +42,10 @@ pub fn build_componentized(crate_dir: &str, module_path: &str) -> Result<Vec<u8>
 
 /// Run the cargo `build` in `crate_dir`, refused unless it succeeds: with the
 /// toolchain the crate's directory names, and with this machine's paths kept
-/// out of what it compiles in, so its sources built elsewhere give the same
-/// bytes.
+/// out of what it compiles in, so its sources built on another machine with
+/// the same host triple give the same bytes. Another host triple may give
+/// others: cargo hashes it into each crate's metadata, which orders the
+/// functions.
 fn built(build: &mut Command, crate_dir: &str) -> Result<()> {
     let status = build
         .current_dir(crate_dir)

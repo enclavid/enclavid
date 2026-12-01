@@ -9,3 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.63"
+
+# Where the plugin is published, at its version.
+[package.metadata.enclavid]
+artifact = "ghcr.io/enclavid/plugins/well-known"

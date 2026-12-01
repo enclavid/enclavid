@@ -9,3 +9,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.63"
+
+# Where the plugin is published, at its version, and the models it carries, as
+# enclavid/models published them.
+[package.metadata.enclavid]
+artifact = "ghcr.io/enclavid/plugins/face-liveness/minifasnet"
+models = "ghcr.io/enclavid/models/minifasnet@sha256:669792942a909f105ae42c14eaf626f6cc947b81d2b478dc6b48c4c81354bb58"
