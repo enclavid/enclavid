@@ -64,7 +64,10 @@ variable `RELEASES` is `on`:
 - The WIT packages — the platform's, each contract and well-known's texts —
   are published with wkg, each after those it depends on; a version the
   registry holds already is left as it is
-  (`cargo xtask publish-wit --registry enclavid.com`).
+  (`cargo xtask publish-wit --registry enclavid.com`). So a change to a
+  package goes out with a new version only: a pull request fails while the
+  registry holds the version its WIT names with other WIT
+  (`cargo xtask check-wit --registry enclavid.com --allow-unpublished`).
 - A plugin is released when its crate's version has no tag yet. The pull
   request that raises it builds the plugins twice on x86_64 Linux — the
   second time in a container, with the checkout and cargo's home elsewhere —
@@ -72,9 +75,11 @@ variable `RELEASES` is `on`:
   artifact its `Cargo.toml` names (`[package.metadata.enclavid] artifact`),
   at that version, with the models it pins; signs it; and tags
   `<crate>-v<version>` with a release that names the digest a session pins.
+  A pull request that changes a released plugin and leaves its version is
+  warned of it: the change goes out with the next version.
 - Then all of it is fetched as anyone fetches it, with no credentials, before
-  any npm package goes out: each WIT package
-  (`cargo xtask check-wit --registry enclavid.com`) and each plugin at its
+  any npm package goes out: each WIT package, which must hold the WIT here
+  (`cargo xtask check-wit --registry enclavid.com`), and each plugin at its
   version.
 
 An implementation goes under its contract's name and then the model it reads
