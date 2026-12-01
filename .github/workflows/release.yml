@@ -181,7 +181,7 @@ jobs:
       - name: wkg
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSfL -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
           echo "$WKG_SHA256  $RUNNER_TEMP/bin/wkg" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/bin/wkg"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -248,7 +248,7 @@ jobs:
       - name: wkg
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSfL -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
           echo "$WKG_SHA256  $RUNNER_TEMP/bin/wkg" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/bin/wkg"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -335,7 +335,7 @@ jobs:
       - name: wkg
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSfL -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
           echo "$WKG_SHA256  $RUNNER_TEMP/bin/wkg" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/bin/wkg"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
