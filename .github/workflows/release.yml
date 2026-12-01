@@ -1,8 +1,8 @@
 # A package is released when the version in its package.json has no tag yet,
 # and a plugin when the version in its Cargo.toml has none. A pull request
 # that raises a version is checked: the version is above its last release, a
-# package builds and packs, and the plugins build to the same bytes on Linux
-# and on macOS. Its merge, while the repository variable RELEASES is `on`,
+# package builds and packs, and the plugins build to the same bytes twice on
+# x86_64 Linux. Its merge, while the repository variable RELEASES is `on`,
 # publishes the WIT packages the registry does not hold yet, and each plugin
 # as the artifact its Cargo.toml names, with the models it pins, signed with
 # Sigstore. Once anyone can fetch all of it, each package goes to npm with
@@ -127,50 +127,39 @@ jobs:
     permissions:
       contents: read
 
-  # The plugins, built on Linux and on macOS, which must give the same bytes:
-  # what anyone builds from the commit is what is published.
+  # The plugins, built on the runner and again in a container of another
+  # distribution, with the checkout and cargo's home elsewhere, which must give
+  # the same bytes: what anyone builds from the commit on x86_64 Linux is what
+  # is published. On another kind of host they may differ: cargo hashes the
+  # host into each crate's metadata, which orders the functions.
   plugins-build:
     needs: plan
     if: needs.plan.outputs.plugins != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
       - run: cargo xtask build-plugins target/plugins
-      - run: cd target/plugins && shasum -a 256 *.wasm > "$RUNNER_TEMP/plugins.sha256"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: plugins-${{ matrix.os }}
-          path: ${{ runner.temp }}/plugins.sha256
-          if-no-files-found: error
-
-  plugins-same:
-    needs: plugins-build
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: plugins-*
-      - name: Linux and macOS built the same bytes
+      - name: Built elsewhere, the same bytes
         run: |
+          git archive -o "$RUNNER_TEMP/source.tar" HEAD
+          docker run --rm -v "$RUNNER_TEMP:/work" rust:1.100.0-slim-trixie bash -c \
+            'mkdir /build && tar -xf /work/source.tar -C /build && cd /build && cargo xtask build-plugins /work/elsewhere'
+          (cd target/plugins && sha256sum *.wasm) > "$RUNNER_TEMP/here.sha256"
+          (cd "$RUNNER_TEMP/elsewhere" && sha256sum *.wasm) > "$RUNNER_TEMP/elsewhere.sha256"
           {
             echo '```'
-            cat plugins-ubuntu-24.04/plugins.sha256
+            cat "$RUNNER_TEMP/here.sha256"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          diff plugins-ubuntu-24.04/plugins.sha256 plugins-macos-15/plugins.sha256
+          diff "$RUNNER_TEMP/here.sha256" "$RUNNER_TEMP/elsewhere.sha256"
 
   # The one check a pull request needs: it passes when there is nothing to
   # release, and fails when the plan, a build of the CLI, or the plugins'
   # building to the same bytes did.
   check:
-    needs: [plan, cli-build, plugins-same]
+    needs: [plan, cli-build, plugins-build]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
@@ -180,7 +169,7 @@ jobs:
     steps:
       - if: needs.plan.result != 'success' || needs.cli-build.result == 'failure'
         run: exit 1
-      - if: needs.plan.outputs.plugins != '[]' && needs.plugins-same.result != 'success'
+      - if: needs.plan.outputs.plugins != '[]' && needs.plugins-build.result != 'success'
         run: exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -236,17 +225,17 @@ jobs:
         run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - run: cargo xtask publish-wit --registry enclavid.com
 
-  # Each plugin a merge releases: built, pushed as the artifact its Cargo.toml
-  # names with the models it pins, signed, tagged and released. A build that
-  # gave other bytes on macOS holds it back; one GitHub never ran does not.
+  # Each plugin a merge releases: built as plugins-build built it, pushed as
+  # the artifact its Cargo.toml names with the models it pins, signed, tagged
+  # and released.
   plugins-publish:
-    needs: [plan, plugins-same]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.plugins != '[]' && needs.plugins-same.result != 'failure' }}
+    needs: [plan, plugins-build]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
         plugin: ${{ fromJSON(needs.plan.outputs.plugins) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       packages: write

@@ -66,11 +66,12 @@ variable `RELEASES` is `on`:
   registry holds already is left as it is
   (`cargo xtask publish-wit --registry enclavid.com`).
 - A plugin is released when its crate's version has no tag yet. The pull
-  request that raises it builds the plugins on Linux and on macOS, which must
-  give the same bytes. Its merge pushes the component as the artifact its
-  `Cargo.toml` names (`[package.metadata.enclavid] artifact`), at that
-  version, with the models it pins; signs it; and tags `<crate>-v<version>`
-  with a release that names the digest a session pins.
+  request that raises it builds the plugins twice on x86_64 Linux — the
+  second time in a container, with the checkout and cargo's home elsewhere —
+  which must give the same bytes. Its merge pushes the component as the
+  artifact its `Cargo.toml` names (`[package.metadata.enclavid] artifact`),
+  at that version, with the models it pins; signs it; and tags
+  `<crate>-v<version>` with a release that names the digest a session pins.
 - Then all of it is fetched as anyone fetches it, with no credentials, before
   any npm package goes out: each WIT package
   (`cargo xtask check-wit --registry enclavid.com`) and each plugin at its
@@ -84,16 +85,23 @@ with, so one on another model goes beside it:
 `build-plugins` builds each plugin as it is published, through the same
 pipeline the engine's tests build them with: with the compiler
 `rust-toolchain.toml` names, and with the paths of the machine it runs on kept
-out of what it compiles in. So a released plugin is checked by building its
-tag, here face-age's:
+out of what it compiles in. The kind of host still counts: cargo hashes it into
+each crate's metadata, which orders the functions, so a plugin built on macOS
+or on arm64 may differ from the one published, which is built on x86_64 Linux.
+So a released plugin is checked by building its tag on x86_64 Linux, or
+elsewhere in a `linux/amd64` container, here face-age's:
 
 ```bash
 git checkout face-age-v0.1.0
-cargo xtask build-plugins target/plugins
+git archive -o source.tar HEAD
+docker run --rm --platform linux/amd64 -v "$PWD:/work" rust:1.100.0-slim-trixie bash -c \
+  'mkdir /build && tar -xf /work/source.tar -C /build && cd /build && cargo xtask build-plugins /work/built'
 oras pull <the models its Cargo.toml pins> -o models
-cargo run -p enclavid-cli -- oci push target/plugins/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:0.1.0 --models models --dry-run
+cargo run -p enclavid-cli -- oci push built/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:0.1.0 --models models --dry-run
 ```
 
-The digest it says is the one the release names, and
+The digest the dry run says is the one the release names, and
 `gh attestation verify oci://<artifact>@<digest> -R enclavid/enclavid` checks
-the release's signature.
+the release's signature. On x86_64 Linux, `cargo xtask build-plugins built`
+builds the same without the container; on Apple silicon, Docker has to run
+amd64 with Rosetta, since rustc crashes under QEMU.

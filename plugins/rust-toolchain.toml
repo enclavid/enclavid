@@ -1,5 +1,5 @@
 # The compiler the plugins are published with, so that their sources built
-# elsewhere give the same bytes.
+# elsewhere on x86_64 Linux give the same bytes.
 [toolchain]
 channel = "1.100.0"
 targets = ["wasm32-unknown-unknown"]
