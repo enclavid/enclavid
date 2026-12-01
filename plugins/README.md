@@ -39,19 +39,16 @@ Each face plugin hands its crop to a model the host runs in a process of its
 own. A model's files are layers pushed beside the component, named for the
 function of the plugin's slot that hands the model out:
 
-- face-detect: `detector.onnx` — MediaPipe's BlazeFace (short range) with its
-  decoding in the graph, as `garavv/blazeface-onnx` exports it (`blaze.onnx`).
-  Apache-2.0, by MediaPipe's model card.
-- face-age: `age.onnx` and `age.onnx.data` — MiVOLO v2
-  (`iitolstykh/mivolo_v2`, Apache-2.0), exported to ONNX with its weights as
-  external data.
-- face-liveness: `minifasnet-v2.onnx` and `minifasnet-v1se.onnx` —
-  MiniFASNetV2 (`2.7_80x80_MiniFASNetV2.pth`) and
-  MiniFASNetV1SE (`4_0_0_80x80_MiniFASNetV1SE.pth`) from
-  `minivision-ai/Silent-Face-Anti-Spoofing` (Apache-2.0), exported to ONNX with
-  `torch.onnx.export` at opset 13, a softmax added after each.
+- face-detect: `detector.onnx`, MediaPipe's BlazeFace (short range).
+- face-age: `age.onnx` and `age.onnx.data`, MiVOLO v2.
+- face-liveness: `minifasnet-v2.onnx` and `minifasnet-v1se.onnx`,
+  MiniFASNetV2 and MiniFASNetV1SE.
 
-The model files are not in this repository.
+The files are made and published by
+[enclavid/models](https://github.com/enclavid/models), which says where each
+comes from, under what license, and how its files are made from it. A face
+plugin's `Cargo.toml` pins the version it carries by digest
+(`[package.metadata.enclavid] models`).
 `enclavid plugin validate <plugin> --models <dir>` checks a directory of them
 against what the slot declares. The engine's tests run where no model is, on
 the face plugins' contracts as `test-faces` implements them, in the
@@ -61,31 +58,42 @@ executor's test fixtures.
 
 A plugin is published twice: its contract, a WIT package a policy is built
 against, and its implementation, the component a session pins, with its
-models. The WIT packages — the platform's, each contract and well-known's
-texts — are published with wkg, each after those it depends on; a version
-the registry holds already is left as it is:
+models. The release workflow does both from main, while the repository
+variable `RELEASES` is `on`:
 
-```bash
-cargo xtask publish-wit --registry enclavid.com
-```
+- The WIT packages — the platform's, each contract and well-known's texts —
+  are published with wkg, each after those it depends on; a version the
+  registry holds already is left as it is
+  (`cargo xtask publish-wit --registry enclavid.com`).
+- A plugin is released when its crate's version has no tag yet. The pull
+  request that raises it builds the plugins on Linux and on macOS, which must
+  give the same bytes. Its merge pushes the component as the artifact its
+  `Cargo.toml` names (`[package.metadata.enclavid] artifact`), at that
+  version, with the models it pins; signs it; and tags `<crate>-v<version>`
+  with a release that names the digest a session pins.
+- Then all of it is fetched as anyone fetches it, with no credentials, before
+  any npm package goes out: each WIT package
+  (`cargo xtask check-wit --registry enclavid.com`) and each plugin at its
+  version.
 
-An implementation is pushed with the files of its models, under its
-contract's name and then the model it reads with, so an implementation on
-another model goes beside it; its tag is its crate's version:
-
-```bash
-cargo xtask build-plugins target/plugins
-enclavid oci push target/plugins/well-known.wasm ghcr.io/enclavid/plugins/well-known:<version>
-enclavid oci push target/plugins/face-detect.wasm ghcr.io/enclavid/plugins/face-detect/blazeface:<version> --models <dir with detector.onnx>
-enclavid oci push target/plugins/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:<version> --models <dir with age.onnx and age.onnx.data>
-enclavid oci push target/plugins/face-liveness.wasm ghcr.io/enclavid/plugins/face-liveness/minifasnet:<version> --models <dir with minifasnet-v2.onnx and minifasnet-v1se.onnx>
-```
-
-A session pins an implementation by the digest `oci push` prints.
+An implementation goes under its contract's name and then the model it reads
+with, so one on another model goes beside it:
+`ghcr.io/enclavid/plugins/face-detect/blazeface`, `…/face-age/mivolo`,
+`…/face-liveness/minifasnet`, and `ghcr.io/enclavid/plugins/well-known`.
 
 `build-plugins` builds each plugin as it is published, through the same
 pipeline the engine's tests build them with: with the compiler
 `rust-toolchain.toml` names, and with the paths of the machine it runs on kept
-out of what it compiles in. So the same commit built elsewhere gives the same
-bytes, and, with the same model files, `enclavid oci push … --dry-run` the
-digest a push of it was pinned by.
+out of what it compiles in. So a released plugin is checked by building its
+tag, here face-age's:
+
+```bash
+git checkout face-age-v0.1.0
+cargo xtask build-plugins target/plugins
+oras pull <the models its Cargo.toml pins> -o models
+cargo run -p enclavid-cli -- oci push target/plugins/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:0.1.0 --models models --dry-run
+```
+
+The digest it says is the one the release names, and
+`gh attestation verify oci://<artifact>@<digest> -R enclavid/enclavid` checks
+the release's signature.

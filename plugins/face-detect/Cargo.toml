@@ -9,3 +9,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.63"
+
+# Where the plugin is published, at its version, and the models it carries, as
+# enclavid/models published them.
+[package.metadata.enclavid]
+artifact = "ghcr.io/enclavid/plugins/face-detect/blazeface"
+models = "ghcr.io/enclavid/models/blazeface@sha256:317f170ce60390c00d3356a3c1ca40763b0486545eb908331eef8f32270244cf"

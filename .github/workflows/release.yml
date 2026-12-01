@@ -1,10 +1,14 @@
-# A package is released when the version in its package.json has no tag yet.
-# A pull request that raises a version is checked: the version is above the
-# package's last release, and the package builds and packs. Its merge
-# publishes the package to npm with provenance — signed with Sigstore, logged
-# in Rekor — then tags that commit `<component>-v<version>` and makes its
-# GitHub release. Only while the repository variable RELEASES is `on`; run by
-# hand, it releases what main has unreleased.
+# A package is released when the version in its package.json has no tag yet,
+# and a plugin when the version in its Cargo.toml has none. A pull request
+# that raises a version is checked: the version is above its last release, a
+# package builds and packs, and the plugins build to the same bytes on Linux
+# and on macOS. Its merge, while the repository variable RELEASES is `on`,
+# publishes the WIT packages the registry does not hold yet, and each plugin
+# as the artifact its Cargo.toml names, with the models it pins, signed with
+# Sigstore. Once anyone can fetch all of it, each package goes to npm with
+# provenance — signed with Sigstore, logged in Rekor. Each is tagged
+# `<component>-v<version>` with its GitHub release. Run by hand, it releases
+# what main has unreleased.
 name: Release
 
 on:
@@ -30,6 +34,9 @@ env:
     policy-quickjs sdk/typescript/policy-quickjs
     create-enclavid sdk/typescript/create-enclavid templates/typescript
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  WKG_VERSION: 0.16.3
+  WKG_SHA256: 6ab856bc447325e3ced12708af76357f31f8d4222208e2ae27371233dcb3a5f1
+  ORAS_VERSION: 1.3.6
 
 jobs:
   plan:
@@ -39,6 +46,7 @@ jobs:
     outputs:
       release: ${{ steps.plan.outputs.release }}
       cli: ${{ steps.plan.outputs.cli }}
+      plugins: ${{ steps.plan.outputs.plugins }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,36 +70,55 @@ jobs:
               process.exit(1);
             }
           '
+      # A plugin is each plugins/*/Cargo.toml that names the artifact it is
+      # published as.
       - id: plan
         name: The versions with no tag yet
         shell: bash
         env:
           RELEASES: ${{ vars.RELEASES }}
         run: |
+          # Whether `$1` at `$2` has no tag yet, setting `tag` and `previous`;
+          # a version below its last release fails the plan.
+          untagged() {
+            tag="$1-v$2"
+            if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              return 1
+            fi
+            previous=$(git -c versionsort.suffix=- tag --list "$1-v*" --sort=-v:refname | head -n 1)
+            if [ -n "$previous" ] && [ "$(printf '%s\n' "${previous#"$1-v"}" "$2" | sort -V | tail -n 1)" != "$2" ]; then
+              echo "::error::$1 $2 is below its last release, $previous"
+              exit 1
+            fi
+            echo "- $tag${previous:+, after $previous}" >> "$GITHUB_STEP_SUMMARY"
+          }
           release='[]'
+          plugins='[]'
           echo "## Released on merge" >> "$GITHUB_STEP_SUMMARY"
           while read -r component path more; do
             [ -n "$component" ] || continue
             version=$(jq -r .version "$path/package.json")
-            tag="$component-v$version"
-            git rev-parse -q --verify "refs/tags/$tag" > /dev/null && continue
-            previous=$(git -c versionsort.suffix=- tag --list "$component-v*" --sort=-v:refname | head -n 1)
-            if [ -n "$previous" ] && [ "$(printf '%s\n' "${previous#"$component-v"}" "$version" | sort -V | tail -n 1)" != "$version" ]; then
-              echo "::error::$component $version is below its last release, $previous"
-              exit 1
-            fi
+            untagged "$component" "$version" || continue
             release=$(jq -c --arg component "$component" --arg path "$path" --arg follows "$path $more" \
               --arg version "$version" --arg tag "$tag" --arg previous "$previous" \
               '. + [{$component, $path, $follows, $version, $tag, $previous}]' <<< "$release")
-            echo "- $tag${previous:+, after $previous}" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$COMPONENTS"
-          [ "$release" != '[]' ] || echo "Nothing." >> "$GITHUB_STEP_SUMMARY"
+          for toml in plugins/*/Cargo.toml; do
+            plugin=$(python3 -c 'import json, sys, tomllib; package = tomllib.load(open(sys.argv[1], "rb"))["package"]; published = package.get("metadata", {}).get("enclavid"); published and print(json.dumps({"component": package["name"], "version": package["version"], "models": "", **published}))' "$toml")
+            [ -n "$plugin" ] || continue
+            untagged "$(jq -r .component <<< "$plugin")" "$(jq -r .version <<< "$plugin")" || continue
+            plugins=$(jq -c --argjson plugin "$plugin" --arg tag "$tag" --arg previous "$previous" \
+              '. + [$plugin + {$tag, $previous}]' <<< "$plugins")
+          done
+          [ "$release" != '[]' ] || [ "$plugins" != '[]' ] || echo "Nothing." >> "$GITHUB_STEP_SUMMARY"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$RELEASES" != on ]; then
             echo "Not now: the repository variable RELEASES is not \`on\`." >> "$GITHUB_STEP_SUMMARY"
             release='[]'
+            plugins='[]'
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "cli=$(jq 'any(.component == "cli")' <<< "$release")" >> "$GITHUB_OUTPUT"
+          echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
 
   cli-build:
     needs: plan
@@ -100,10 +127,50 @@ jobs:
     permissions:
       contents: read
 
+  # The plugins, built on Linux and on macOS, which must give the same bytes:
+  # what anyone builds from the commit is what is published.
+  plugins-build:
+    needs: plan
+    if: needs.plan.outputs.plugins != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo xtask build-plugins target/plugins
+      - run: cd target/plugins && shasum -a 256 *.wasm > "$RUNNER_TEMP/plugins.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugins-${{ matrix.os }}
+          path: ${{ runner.temp }}/plugins.sha256
+          if-no-files-found: error
+
+  plugins-same:
+    needs: plugins-build
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: plugins-*
+      - name: Linux and macOS built the same bytes
+        run: |
+          {
+            echo '```'
+            cat plugins-ubuntu-24.04/plugins.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          diff plugins-ubuntu-24.04/plugins.sha256 plugins-macos-15/plugins.sha256
+
   # The one check a pull request needs: it passes when there is nothing to
-  # release, and fails when the plan or a build of the CLI did.
+  # release, and fails when the plan, a build of the CLI, or the plugins'
+  # building to the same bytes did.
   check:
-    needs: [plan, cli-build]
+    needs: [plan, cli-build, plugins-same]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
@@ -112,6 +179,8 @@ jobs:
       RELEASE: ${{ needs.plan.outputs.release }}
     steps:
       - if: needs.plan.result != 'success' || needs.cli-build.result == 'failure'
+        run: exit 1
+      - if: needs.plan.outputs.plugins != '[]' && needs.plugins-same.result != 'success'
         run: exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -144,9 +213,131 @@ jobs:
             fi
           done < <(jq -r '.[] | "\(.component) \(.path)"' <<< "$RELEASE")
 
+  # Each WIT package the registry does not hold yet, published with its
+  # metadata.
+  wit:
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.RELEASES == 'on' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: wkg
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
+          echo "$WKG_SHA256  $RUNNER_TEMP/bin/wkg" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/bin/wkg"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - run: cargo xtask publish-wit --registry enclavid.com
+
+  # Each plugin a merge releases: built, pushed as the artifact its Cargo.toml
+  # names with the models it pins, signed, tagged and released. A build that
+  # gave other bytes on macOS holds it back; one GitHub never ran does not.
+  plugins-publish:
+    needs: [plan, plugins-same]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.plugins != '[]' && needs.plugins-same.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.plan.outputs.plugins) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      PLUGIN: ${{ matrix.plugin.component }}
+      ARTIFACT: ${{ matrix.plugin.artifact }}
+      VERSION: ${{ matrix.plugin.version }}
+      MODELS: ${{ matrix.plugin.models }}
+      TAG: ${{ matrix.plugin.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo xtask build-plugins target/plugins
+      - run: cargo build --release --locked -p enclavid-cli
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: ${{ env.ORAS_VERSION }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - id: push
+        name: Push the plugin with its models
+        run: |
+          models=()
+          if [ -n "$MODELS" ]; then
+            oras pull "$MODELS" -o "$RUNNER_TEMP/models"
+            models=(--models "$RUNNER_TEMP/models")
+          fi
+          pinned=$(target/release/enclavid oci push "target/plugins/$PLUGIN.wasm" "$ARTIFACT:$VERSION" "${models[@]}" --quiet)
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "digest=${pinned#*@}" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ matrix.plugin.artifact }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Tag the version and release it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED: ${{ steps.push.outputs.pinned }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "$TAG is released already"
+            exit 0
+          fi
+          notes="$PINNED"
+          if [ -n "$MODELS" ]; then
+            notes="$notes"$'\n\n'"With the models of $MODELS."
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$notes"
+
+  # What is published, fetched as anyone fetches it: each WIT package through
+  # enclavid.com, and each plugin at its version. npm waits for it, since the
+  # templates create-enclavid hands out fetch the WIT.
+  public:
+    needs: [plan, wit, plugins-publish]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.RELEASES == 'on' && needs.wit.result == 'success' && needs.plugins-publish.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: wkg
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/bin/wkg" "https://github.com/bytecodealliance/wasm-pkg-tools/releases/download/v$WKG_VERSION/wkg-x86_64-unknown-linux-gnu"
+          echo "$WKG_SHA256  $RUNNER_TEMP/bin/wkg" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/bin/wkg"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: cargo xtask check-wit --registry enclavid.com
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: ${{ env.ORAS_VERSION }}
+      - name: Each plugin at its version
+        run: |
+          echo '{}' > "$RUNNER_TEMP/nobody.json"
+          missing=()
+          for toml in plugins/*/Cargo.toml; do
+            published=$(python3 -c 'import sys, tomllib; package = tomllib.load(open(sys.argv[1], "rb"))["package"]; published = package.get("metadata", {}).get("enclavid"); published and print(published["artifact"] + ":" + package["version"])' "$toml")
+            [ -n "$published" ] || continue
+            oras manifest fetch --registry-config "$RUNNER_TEMP/nobody.json" "$published" > /dev/null || missing+=("$published")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Not public: ${missing[*]}"
+            exit 1
+          fi
+
   publish:
-    needs: [plan, cli-build]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release != '[]' && needs.cli-build.result != 'failure' }}
+    needs: [plan, cli-build, public]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.release != '[]' && needs.cli-build.result != 'failure' && needs.public.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

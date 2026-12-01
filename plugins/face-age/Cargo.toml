@@ -9,3 +9,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.63"
+
+# Where the plugin is published, at its version, and the models it carries, as
+# enclavid/models published them.
+[package.metadata.enclavid]
+artifact = "ghcr.io/enclavid/plugins/face-age/mivolo"
+models = "ghcr.io/enclavid/models/mivolo-v2@sha256:9fa2f3dc42750f8e6e4dde3483a276694f991d496ef9fe61c5dadd4a9b812e49"
