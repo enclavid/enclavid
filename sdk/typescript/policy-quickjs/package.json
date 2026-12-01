@@ -1,11 +1,11 @@
 {
   "name": "@enclavid/policy-quickjs",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "What an enclavid policy built on QuickJS needs of the runtime and QuickJS lacks: TextEncoder and TextDecoder, crypto.getRandomValues, and a Math.random drawn afresh every round.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/enclavid/enclavid",
+    "url": "git+https://github.com/enclavid/enclavid.git",
     "directory": "sdk/typescript/policy-quickjs"
   },
   "type": "module",

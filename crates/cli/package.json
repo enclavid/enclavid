@@ -1,11 +1,11 @@
 {
   "name": "@enclavid/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The enclavid CLI: embed, validate and push policies and plugins, and run them as sessions.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/enclavid/enclavid",
+    "url": "git+https://github.com/enclavid/enclavid.git",
     "directory": "crates/cli"
   },
   "bin": {
@@ -18,10 +18,10 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@enclavid/cli-darwin-arm64": "0.1.0",
-    "@enclavid/cli-darwin-x64": "0.1.0",
-    "@enclavid/cli-linux-arm64": "0.1.0",
-    "@enclavid/cli-linux-x64": "0.1.0"
+    "@enclavid/cli-darwin-arm64": "0.1.1",
+    "@enclavid/cli-darwin-x64": "0.1.1",
+    "@enclavid/cli-linux-arm64": "0.1.1",
+    "@enclavid/cli-linux-x64": "0.1.1"
   },
   "publishConfig": {
     "access": "public"

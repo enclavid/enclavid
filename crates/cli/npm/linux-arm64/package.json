@@ -1,11 +1,11 @@
 {
   "name": "@enclavid/cli-linux-arm64",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The enclavid CLI built for Linux on arm64, linked statically; @enclavid/cli runs it.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/enclavid/enclavid",
+    "url": "git+https://github.com/enclavid/enclavid.git",
     "directory": "crates/cli"
   },
   "os": ["linux"],
