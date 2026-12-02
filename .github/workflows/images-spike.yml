@@ -41,13 +41,23 @@ jobs:
       - uses: oras-project/setup-oras@v2
         with:
           version: ${{ env.ORAS_VERSION }}
+      # An image's launch line carries an ID block, which takes keys. These are
+      # thrown away with the runner: the block is the operator's, signed with
+      # a random nonce, so `qemu-args` differs from build to build and is left
+      # out of what is compared and packed.
+      - name: Throwaway ID-block keys
+        run: |
+          mkdir "$RUNNER_TEMP/keys"
+          for key in id author; do
+            openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out "$RUNNER_TEMP/keys/$key.pem"
+          done
       - name: Build
         run: |
           attrs=(-A ovmf)
           for role in $ROLES; do attrs+=(-A "images.$role" -A "measurements.$role"); done
           mkdir -p "$RUNNER_TEMP/out"
           start=$(date +%s)
-          nix-build image "${attrs[@]}" --keep-going -o "$RUNNER_TEMP/out/r"
+          nix-build image --arg idKeys "$RUNNER_TEMP/keys" "${attrs[@]}" --keep-going -o "$RUNNER_TEMP/out/r"
           echo "seconds=$(( $(date +%s) - start ))" > "$RUNNER_TEMP/took"
           df -h / | tee "$RUNNER_TEMP/disk"
           du -sh /nix/store | tee -a "$RUNNER_TEMP/disk"
@@ -65,7 +75,7 @@ jobs:
             n=$((n + 2))
             stage="$RUNNER_TEMP/stage/$role"
             mkdir -p "$stage"
-            cp -L "$image/bzImage" "$image/initramfs.cpio.gz" "$image/cmdline" "$image/qemu-args" "$ovmf" "$stage/"
+            cp -L "$image/bzImage" "$image/initramfs.cpio.gz" "$image/cmdline" "$ovmf" "$stage/"
             printf '{"role":"%s","measurement":"%s"}' "$role" "$measurement" > "$stage/config.json"
             (
               cd "$stage"
@@ -75,9 +85,8 @@ jobs:
                 bzImage:application/vnd.enclavid.image.kernel.v1 \
                 initramfs.cpio.gz:application/vnd.enclavid.image.initramfs.v1+gzip \
                 cmdline:text/plain \
-                qemu-args:text/plain \
                 OVMF.fd:application/vnd.enclavid.image.firmware.v1 > /dev/null
-              for file in bzImage initramfs.cpio.gz cmdline qemu-args OVMF.fd; do
+              for file in bzImage initramfs.cpio.gz cmdline OVMF.fd; do
                 echo "file $role $file $(sha256sum "$file" | cut -d' ' -f1) $(stat -c %s "$file")" >> "$results"
               done
             )
