@@ -2,11 +2,38 @@
 // imports with `wkg fetch`, and wkg knows a namespace's registry only from its
 // config, so a project is made with enclavid's namespaces mapped in the config
 // wkg reads. What else the file says, it keeps as written.
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse, type TomlTable } from "smol-toml";
+
+/// The oldest wkg a project's `wkg fetch` works with.
+export const WKG_LEAST = [0, 16, 3];
+
+/// Where wkg is got.
+export const WKG_RELEASES = "https://github.com/bytecodealliance/wasm-pkg-tools/releases";
+
+/// What keeps the wkg on the path from fetching a project's WIT: there is
+/// none, or it is older than `WKG_LEAST`. Nothing, when it will do, or when
+/// it names no version to tell.
+export function wkgShortfall(
+  version: () => SpawnSyncReturns<string> = () =>
+    spawnSync("wkg", ["--version"], { encoding: "utf8" }),
+): string | undefined {
+  const least = WKG_LEAST.join(".");
+  const ran = version();
+  if (ran.error || ran.status !== 0) return `no wkg ${least} or later is on the path`;
+  const found = /(\d+)\.(\d+)\.(\d+)/.exec(ran.stdout);
+  if (!found) return undefined;
+  const parts = found.slice(1).map(Number);
+  const first = parts.findIndex((part, i) => part !== WKG_LEAST[i]);
+  if (first >= 0 && parts[first] < WKG_LEAST[first]) {
+    return `wkg ${found[0]} is older than ${least}`;
+  }
+  return undefined;
+}
 
 /// The registry enclavid's packages are found through.
 export const REGISTRY = "enclavid.com";

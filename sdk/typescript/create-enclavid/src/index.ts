@@ -17,7 +17,14 @@ import {
   type CANCEL_SYMBOL,
 } from "@clack/prompts";
 import { create, refusal, templates, type Template } from "./create.js";
-import { configPath, mapNamespaces, NAMESPACES, REGISTRY } from "./wkg.js";
+import {
+  configPath,
+  mapNamespaces,
+  NAMESPACES,
+  REGISTRY,
+  WKG_RELEASES,
+  wkgShortfall,
+} from "./wkg.js";
 
 const TEMPLATES = join(dirname(fileURLToPath(import.meta.url)), "..", "templates");
 
@@ -53,6 +60,7 @@ async function main() {
       (message) => console.log(message),
       (message) => console.warn(message),
     );
+    checkWkg((message) => console.warn(message));
     const steps = nextSteps(dir).replace(/^/gm, "  ");
     console.log(`Made ${dir}. Next:\n\n${steps}\n\n${afterwards()}`);
     return;
@@ -82,6 +90,7 @@ async function main() {
     (message) => log.info(message),
     (message) => log.warn(message),
   );
+  checkWkg((message) => log.warn(message));
   note(nextSteps(dir), "Next");
   outro(afterwards());
 }
@@ -111,6 +120,15 @@ function mapRegistry(info: (message: string) => void, warn: (message: string) =>
     const why = e instanceof Error ? e.message.split("\n")[0] : String(e);
     const lines = NAMESPACES.map((namespace) => `  ${namespace} = "${REGISTRY}"`).join("\n");
     warn(`${path} is left as it is: ${why}. wkg finds enclavid's WIT once it holds, under [namespace_registries]:\n${lines}`);
+  }
+}
+
+/// Say so when the wkg on the path can't fetch the project's WIT. The project
+/// is made all the same: wkg is needed by its install, not to make it.
+function checkWkg(warn: (message: string) => void) {
+  const shortfall = wkgShortfall();
+  if (shortfall) {
+    warn(`${shortfall}, and \`install\` fetches the policy's WIT with it: ${WKG_RELEASES}`);
   }
 }
 

@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "wkg fetch",
+    "postinstall": "command -v wkg > /dev/null || { echo 'The WIT is fetched with wkg 0.16.3 or later: https://github.com/bytecodealliance/wasm-pkg-tools/releases' >&2; exit 1; }; wkg fetch",
     "types": "wkg fetch && jco guest-types wit --world-name policy --variants-inline-cases -q -o types",
     "build": "node -e \"for (const d of ['dist', 'types']) require('node:fs').rmSync(d, { recursive: true, force: true })\" && jco guest-types wit --world-name policy --variants-inline-cases -q -o types && tsc && componentize-qjs --wit wit --world policy --js dist/policy.js --module-root . --sync --opt-size -o dist/policy.component.wasm && enclavid policy embed dist/policy.component.wasm -o dist/policy.wasm",
     "playground": "npm run build && enclavid oci push dist/policy.wasm playground.enclavid.com/policies --quiet | enclavid session create --policy - --props @props.json --api https://playground.enclavid.com --applicants https://verify.enclavid.com",

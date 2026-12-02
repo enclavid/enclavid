@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert";
+import type { SpawnSyncReturns } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { parse } from "smol-toml";
-import { configPath, mapNamespaces, REGISTRY } from "./wkg.js";
+import { configPath, mapNamespaces, REGISTRY, wkgShortfall } from "./wkg.js";
 
 /// Where a config goes, in a directory of its own: holding `text`, or none
 /// yet.
@@ -128,4 +129,31 @@ test("a config the lines cannot go in without changing more is left as it is", (
     assert.throws(() => mapNamespaces(path), before);
     assert.equal(readFileSync(path, "utf8"), before);
   }
+});
+
+/// `wkg --version` as it ran: what it printed and its status, or the error
+/// that kept it from running.
+function ran(stdout: string, status: number | null = 0, error?: Error) {
+  return (): SpawnSyncReturns<string> => ({
+    pid: 0,
+    output: [],
+    stdout,
+    stderr: "",
+    status,
+    signal: null,
+    error,
+  });
+}
+
+test("a wkg recent enough is no shortfall", () => {
+  for (const printed of ["wkg 0.16.3\n", "wkg 0.17.0\n", "wkg 1.0.0\n", "wkg (unknown)\n"]) {
+    assert.equal(wkgShortfall(ran(printed)), undefined, printed);
+  }
+});
+
+test("no wkg, or an older one, is a shortfall", () => {
+  const missing = Object.assign(new Error("spawnSync wkg ENOENT"), { code: "ENOENT" });
+  assert.equal(wkgShortfall(ran("", null, missing)), "no wkg 0.16.3 or later is on the path");
+  assert.equal(wkgShortfall(ran("wkg 0.15.1\n")), "wkg 0.15.1 is older than 0.16.3");
+  assert.equal(wkgShortfall(ran("wkg 0.16.2\n")), "wkg 0.16.2 is older than 0.16.3");
 });

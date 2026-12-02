@@ -1,6 +1,6 @@
 {
   "name": "create-enclavid",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Start an enclavid policy from one of its templates: npm create enclavid.",
   "license": "Apache-2.0",
   "repository": {
