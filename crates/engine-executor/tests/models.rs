@@ -252,6 +252,7 @@ async fn round(
                 fuel: DEFAULT_ROUND_FUEL,
                 picture_bounds: PictureBounds::DEFAULT,
                 state_max_bytes: engine_executor::limits::STATE_MAX_FLOOR_BYTES,
+                resets: 0,
             },
         )
         .await

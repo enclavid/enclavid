@@ -250,6 +250,13 @@ what is under [Not yet](#not-yet) comes first.
   `session.ended` webhook, signed as Standard Webhooks signs and retried for
   about a day. It carries the consumer's own ref and the session id sealed to
   the consumer's key; the consumer reads what the session came to itself.
+- **Retries** — a session its policy ended `rejected-retryable`, with time
+  left and nothing disclosed, can be tried again from the applicant's page:
+  it starts over and runs again, and ends — with another `session.ended` —
+  in a decision of its own. So `rejected-retryable` is final only once the
+  session's `expires_at` has passed. A policy reads how many times its
+  session was started over, after a lost key or as a retry, through
+  `enclavid:host-session`, and decides how many tries it allows.
 - **Tooling** — a command-line client for authoring and pushing policies and
   plugins and for creating and reading sessions, a TypeScript policy SDK with
   templates and `npm create enclavid` to start from one (`sdk/typescript`,

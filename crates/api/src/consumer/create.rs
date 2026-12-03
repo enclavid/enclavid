@@ -590,6 +590,8 @@ async fn create(
         // No applicant holds the session yet: the first `/connect` locks a data
         // key under its key.
         data_key_lock: None,
+        // Not started over yet: each reset adds one.
+        resets: 0,
     };
     // Write ONLY the sealed metadata. The plaintext STATUS byte and PRINCIPAL
     // host hooks are gone: TTL is enforced inside the storage-CVM (its sweeper,

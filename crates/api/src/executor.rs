@@ -44,34 +44,36 @@ use crate::boundary::ExecutionWorker;
 /// (`crate::boundary::ExecutionWorker`); `AuthZ` and `Covert` are answered here,
 /// because the fields answer them differently.
 ///
-/// `AuthZ` is MATCHED, upstream, and the reason covers the five fields:
+/// `AuthZ` is MATCHED, upstream, and the reason covers the six fields:
 ///
 ///   * the event is the reply sent under the bearer that opened this session's
 ///     state (`round::extract`), and it goes to the runner of this session's
 ///     policy, whose prompt it answers;
-///   * the state, the props, the key and the ceiling are the peer's own: the
-///     state is what it wrote on the session's previous round, or the empty one
-///     genesis starts from; the props are what its preparation read; the key
-///     names the composition it is handed on every miss; the ceiling is the
-///     session's terms.
+///   * the state, the props, the key, the ceiling and the resets are the peer's
+///     own: the state is what it wrote on the session's previous round, or the
+///     empty one genesis starts from; the props are what its preparation read;
+///     the key names the composition it is handed on every miss; the ceiling is
+///     the session's terms; the resets are its metadata's count.
 ///
 /// `Covert` is closed by the work for the two fields whose length the policy
 /// chooses — the state, and the props as read against its type: the work's
 /// codomain IS the wire type, so no `RunRequest` exists whose frames skipped the
-/// padding. The other three are not framed, and the reason for each is that
+/// padding. The other four are not framed, and the reason for each is that
 /// nobody with something to hide chose its shape:
 ///
 ///   * the event is `Start`, a consent reply of one bit, or the applicant's own
 ///     capture, whose length the host watched arrive as the request it came in;
 ///   * the key is 64 hex characters api computed before any round ran;
 ///   * the ceiling is the session's terms, which the operator's limits gave at
-///     its creation.
+///     its creation;
+///   * the resets are a count of the resets the host watched arrive.
 pub(crate) fn outbound_round(
     composition_key: &CompositionKey,
     max_cwasm_bytes: u64,
     state: &SessionState,
     props: Option<&str>,
     event: Event,
+    resets: u32,
 ) -> Result<Exposed<RunRequest, (), ExecutionWorker>, ExecError> {
     let props = RoundProps(props.map(str::as_bytes).unwrap_or_default().to_vec());
     Ok(ExecutionWorker::expose_builder::<RunRequest, _>((
@@ -80,23 +82,25 @@ pub(crate) fn outbound_round(
         state,
         props,
         event,
+        resets,
     ))
     .vouch(reason!(
         AuthZ::Matched,
         "the event is the reply sent under the bearer that opened this session's state, \
          to the runner of the policy whose prompt it answers; the rest is this peer's own \
-         prior output, what its preparation read, the key it is handed on every miss, and \
-         the session's terms"
+         prior output, what its preparation read, the key it is handed on every miss, the \
+         session's terms and its count of resets"
     ))
     .vouch_with(
         Covert::Transformed,
-        |(composition_key, max_cwasm_bytes, state, props, event)| {
+        |(composition_key, max_cwasm_bytes, state, props, event, resets)| {
             Ok::<_, engine_rpc::FrameError>(RunRequest {
                 composition_key: composition_key.clone(),
                 max_cwasm_bytes,
                 props: Padded::seal(&props)?,
                 session_state: Padded::seal(state)?,
                 event,
+                resets,
             })
         },
     )?

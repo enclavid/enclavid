@@ -1184,6 +1184,7 @@ async fn reload_by_ref_misses() {
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
         state_max_bytes: STATE_MAX_FLOOR_BYTES,
+        resets: 0,
     };
     let round = |session, event: Event| {
         listener.capture(&event);
@@ -1232,6 +1233,7 @@ async fn from_blob_ref_is_lazy_load_on_bytes() {
             fuel: DEFAULT_ROUND_FUEL,
             picture_bounds: PictureBounds::DEFAULT,
             state_max_bytes: STATE_MAX_FLOOR_BYTES,
+            resets: 0,
         };
         let round = |session, event: Event| {
             listener.capture(&event);
@@ -1424,6 +1426,29 @@ async fn a_round_reads_its_own_time_and_fresh_randomness() {
     assert_ne!(random(&first), random(&again));
 }
 
+/// The session's resets as the policy reads them (the `resets-probe` prop):
+/// the count the round was handed, through `enclavid:host-session/session`.
+#[tokio::test]
+async fn a_round_reads_how_many_times_its_session_was_started_over() {
+    let h = Harness::new();
+    let listener = Arc::new(PersistListener::default());
+    let (_, session) = h
+        .runner
+        .run(
+            &h.primed,
+            Session::default(),
+            Event::Start,
+            b"{resets-probe: some(true)}",
+            RunInputs {
+                resets: 3,
+                ..h.inputs(&listener)
+            },
+        )
+        .await
+        .expect("the round runs");
+    assert_eq!(session.state, 3u32.to_be_bytes());
+}
+
 /// STATIC consumption: fuse the policy and every plugin into one artifact
 /// before the session, as a consumer may with plain `wac` — a fusion that
 /// knows nothing of the slots — then feed it back with NO runtime plugins.
@@ -1482,6 +1507,7 @@ async fn static_fused_artifact_resolves_strictly() {
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
         state_max_bytes: STATE_MAX_FLOOR_BYTES,
+        resets: 0,
     };
     let round = |session, event: Event| {
         listener.capture(&event);
@@ -1635,6 +1661,7 @@ async fn hybrid_core_plus_runtime_plugin_resolves_strictly() {
         fuel: DEFAULT_ROUND_FUEL,
         picture_bounds: PictureBounds::DEFAULT,
         state_max_bytes: STATE_MAX_FLOOR_BYTES,
+        resets: 0,
     };
     // start → media(passport) → media(selfie) → consent-disclosure.
     let round = |session, event: Event| {
@@ -1749,6 +1776,7 @@ impl Harness {
             fuel: DEFAULT_ROUND_FUEL,
             picture_bounds: PictureBounds::DEFAULT,
             state_max_bytes: STATE_MAX_FLOOR_BYTES,
+            resets: 0,
         }
     }
 

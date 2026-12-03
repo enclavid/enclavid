@@ -164,6 +164,7 @@ impl SessionRunCtx {
             &session_state,
             prepared.props.as_deref(),
             event,
+            metadata.resets,
         )
         .map_err(|e| classify_run_error(&session_id, &e))?;
         // Where this round's write leaves the session, once it lands. Held here

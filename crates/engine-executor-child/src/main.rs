@@ -125,6 +125,7 @@ impl RemoteChild for Child {
         session_state: SessionState,
         event: Event,
         props: engine_rpc::ByteBuf,
+        resets: u32,
         limits: RoundLimits,
         callbacks: RemoteChildCallbacksClient<Ciborium>,
     ) -> Result<engine_rpc::RunStatus, ExecError> {
@@ -166,6 +167,7 @@ impl RemoteChild for Child {
             fuel: limits.fuel,
             picture_bounds: limits.picture_bounds,
             state_max_bytes: limits.state_max_bytes,
+            resets,
         };
 
         let (status, _next_state) = self

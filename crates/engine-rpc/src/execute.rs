@@ -303,6 +303,10 @@ pub struct RunRequest {
     /// host process splices this hop byte-for-byte. See [`Padded`].
     pub session_state: Padded<SessionState>,
     pub event: Event,
+    /// How many times the session was started over before this run, which
+    /// `enclavid:host-session/session.resets` serves the policy. Not framed:
+    /// its length tells the host no more than the resets it watched arrive.
+    pub resets: u32,
 }
 
 /// The props the consumer gave the session, as a preparation read them against
@@ -640,7 +644,8 @@ pub trait RemoteChild {
 
     /// Drive one reducer round against the primed composition.
     /// `session_state`/`event`/`props` are the round's already-decrypted inputs
-    /// (the seal key never reaches this process), and `limits` what the round is
+    /// (the seal key never reaches this process), `resets` how many times the
+    /// session was started over before this run, and `limits` what the round is
     /// held to. `callbacks` points at the
     /// SUPERVISOR's relay, which forwards `media_load` / `session_change` on to
     /// api — so this keyless process rehydrates blobs + persists state without
@@ -655,6 +660,7 @@ pub trait RemoteChild {
         session_state: SessionState,
         event: Event,
         props: ByteBuf,
+        resets: u32,
         limits: RoundLimits,
         callbacks: RemoteChildCallbacksClient<remoc::codec::Ciborium>,
     ) -> Result<RunStatus, ExecError>;
@@ -948,6 +954,7 @@ mod execute_tests {
             props: Padded::seal(&RoundProps(b"{age: 30}".to_vec())).expect("fits the frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
             event: Event::Start,
+            resets: 0,
         };
 
         // Phase 1: cache-only run → miss, and NOTHING runs (no callbacks fire).
@@ -994,6 +1001,7 @@ mod execute_tests {
             props: Padded::seal(&RoundProps(Vec::new())).expect("fits the frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
             event: Event::Start,
+            resets: 0,
         }
     }
 
@@ -1394,6 +1402,7 @@ mod request_bound_tests {
         props: &'a Bytes,
         session_state: Padded<SessionState>,
         event: Event,
+        resets: u32,
     }
 
     fn frame() -> Padded<SessionState> {
@@ -1422,6 +1431,7 @@ mod request_bound_tests {
             props: Bytes::new(props),
             session_state: frame(),
             event,
+            resets: 0,
         }
     }
 

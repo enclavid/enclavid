@@ -324,6 +324,7 @@ mod tests {
                     MAX_CAPTURE_STEPS
                 ],
             }),
+            resets: u32::MAX,
         };
         let mut b = Vec::new();
         ciborium::into_writer(&(&req, &widest_header()), &mut b).unwrap();
@@ -400,6 +401,7 @@ mod tests {
                     MAX_CAPTURE_STEPS
                 ],
             }),
+            resets: u32::MAX,
         };
         let mut b = Vec::new();
         ciborium::into_writer(&(&req, &widest_header()), &mut b).unwrap();

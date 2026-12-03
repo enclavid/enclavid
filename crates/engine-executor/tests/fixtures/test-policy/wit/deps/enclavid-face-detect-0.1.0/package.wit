@@ -259,6 +259,9 @@ interface video {
 }
 
 world face-detect {
+  /// Reads the host's `image`s and `video`s and produces `face` geometry; the
+  /// ovals of the guides are as wide for their height as the host says. No
+  /// embedded catalog.
   import enclavid:host/media@0.1.0;
   import enclavid:host-capture/constants@0.1.0;
 

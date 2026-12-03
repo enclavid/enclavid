@@ -2,7 +2,12 @@
 
 What a policy and its plugins are built against, and what the platform serves:
 `enclavid:host`, `enclavid:host-capture`, `enclavid:host-disclosure`,
-`enclavid:host-icons` and `enclavid:policy`.
+`enclavid:host-icons`, `enclavid:host-session` and `enclavid:policy`.
+
+`enclavid:host` is what every other package uses, so it moves as seldom as
+possible: a `use` names an exact version, and a new version of it moves every
+package that uses it. A new capability of the host is a package of its own,
+`enclavid:host-*`, which nothing else needs to move for.
 
 ## Versions
 

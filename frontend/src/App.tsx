@@ -373,6 +373,26 @@ function Session({
       }
       throw e;
     }
+    await claimAnew();
+  }
+
+  // A session its policy ended `rejected_retryable` starts over the same way:
+  // what the attempt brought goes, and the verification runs again in this
+  // browser. Refused (409) where it can no longer be tried again: something
+  // was disclosed, or its time ran out.
+  async function tryAgain(): Promise<"started" | "refused"> {
+    try {
+      await resetState(sessionId);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) return "refused";
+      throw e;
+    }
+    await claimAnew();
+    return "started";
+  }
+
+  // The session handed back: claim it with a key this browser makes now.
+  async function claimAnew() {
     clearKey(sessionId);
     setProgress(null);
     setTerminal(null);
@@ -391,7 +411,10 @@ function Session({
   }
 
   if (terminal === "completed")
-    return wrap("completed", <Completed decision={completedDecision} />);
+    return wrap(
+      "completed",
+      <Completed decision={completedDecision} onTryAgain={tryAgain} />,
+    );
   if (terminal === "terminated")
     return wrap("terminated", <Terminated reason={terminationReason} />);
   if (terminal === "unavailable") return wrap("unavailable", <Unavailable />);

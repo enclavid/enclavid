@@ -375,6 +375,7 @@ impl Supervisor {
         session_state: SessionState,
         event: Event,
         props: Vec<u8>,
+        resets: u32,
         callbacks: Callbacks<AnyCaller>,
     ) -> Result<RunStatus, ExecError> {
         let entry = lease.entry().clone();
@@ -476,6 +477,7 @@ impl Supervisor {
                             session_state,
                             event,
                             ByteBuf::from(props),
+                            resets,
                             limits,
                             relay_client,
                         )
@@ -756,6 +758,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
             props,
             session_state,
             event,
+            resets,
         } = req.into_inner();
         let kept = self.sup.bundles.lease(&self.slot(&composition_key));
         match kept.and_then(|lease| lease.within(max_cwasm_bytes)) {
@@ -771,6 +774,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
                     session_state.open()?,
                     event,
                     props.open()?.0,
+                    resets,
                     callbacks,
                 )
                 .await
@@ -800,6 +804,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
             props,
             session_state,
             event,
+            resets,
         } = req.into_inner();
         let lease = self
             .sup
@@ -818,6 +823,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
                 session_state.open()?,
                 event,
                 props.open()?.0,
+                resets,
                 callbacks,
             )
             .await?;

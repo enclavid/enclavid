@@ -168,6 +168,15 @@ fn wasi_probe() -> bool {
         .unwrap_or(false)
 }
 
+/// The optional `resets-probe` prop. When set, genesis returns how many times
+/// the session was started over, as the platform counts it, as the state:
+/// four bytes, big endian. Absent on every real flow.
+fn resets_probe() -> bool {
+    enclavid_ext::policy::props::get()
+        .resets_probe
+        .unwrap_or(false)
+}
+
 /// What the round's WASI imports read, as a state: the wall clock's second,
 /// the monotonic clock before and after it (8 bytes each, big endian), asking
 /// whether a deadline one nanosecond ahead is ready, then waiting a second, and
@@ -329,6 +338,9 @@ impl Guest for TestPolicy {
                 let state = match bloat_bytes() {
                     Some(n) => vec![0u8; n],
                     None if wasi_probe() => probe_state(),
+                    None if resets_probe() => enclavid::host_session::session::resets()
+                        .to_be_bytes()
+                        .to_vec(),
                     None => state_at(STEP_AWAIT_PASSPORT),
                 };
                 (state, Action::Render(Prompt::Media(passport())))

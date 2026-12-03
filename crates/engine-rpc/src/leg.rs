@@ -1117,6 +1117,7 @@ mod door_tests {
             props: Padded::seal(&crate::execute::RoundProps(Vec::new())).expect("fits the frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
             event,
+            resets: 0,
         })
     }
 
