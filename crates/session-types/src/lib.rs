@@ -175,6 +175,12 @@ pub struct SessionMetadata {
     /// the host is only that an applicant holds the session.
     #[serde(with = "serde_bytes")]
     pub data_key_lock: Option<Vec<u8>>,
+    /// How many times the session was started over: after a lost key, or as a
+    /// retry of `rejected-retryable`. Each reset adds one in the same write that
+    /// drops what the applicant brought, and the policy reads the count through
+    /// `enclavid:host-session/session.resets`. Its size tells the host no more
+    /// than the resets it watched arrive.
+    pub resets: u32,
 }
 
 impl SessionMetadata {

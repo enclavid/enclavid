@@ -68,6 +68,9 @@ pub struct HostState {
     /// The WASI the round is served: its clocks, its random streams, and the
     /// empty rest. See [`crate::round`].
     pub round: Round,
+    /// How many times the session was started over before this run, which
+    /// `enclavid:host-session/session.resets` returns.
+    pub(crate) resets: u32,
 }
 
 /// Per-run inputs handed to [`Executor::run`](crate::Executor::run) once per
@@ -95,9 +98,13 @@ pub struct RunInputs {
     /// [`STATE_MAX_FLOOR_BYTES`](crate::limits::STATE_MAX_FLOOR_BYTES), unless
     /// the host says otherwise.
     pub state_max_bytes: usize,
+    /// How many times the session was started over before this run, as its
+    /// metadata counts it.
+    pub resets: u32,
 }
 
 impl HostState {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         props: Option<Val>,
         embedded: Arc<EmbeddedRegistry>,
@@ -106,6 +113,7 @@ impl HostState {
         media: Arc<dyn MediaStarter>,
         picture_bounds: PictureBounds,
         round: Round,
+        resets: u32,
     ) -> Self {
         Self {
             props,
@@ -118,7 +126,14 @@ impl HostState {
             picture_bounds,
             decodes: Decodes::default(),
             round,
+            resets,
         }
+    }
+}
+
+impl crate::enclavid::host_session::session::Host for HostState {
+    async fn resets(&mut self) -> wasmtime::Result<u32> {
+        Ok(self.resets)
     }
 }
 

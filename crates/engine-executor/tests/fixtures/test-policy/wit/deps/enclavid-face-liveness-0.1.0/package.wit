@@ -79,6 +79,7 @@ interface video {
 }
 
 world face-liveness {
+  /// The host's pictures, which face-liveness reads crops from.
   import enclavid:host/media@0.1.0;
 
   export types;

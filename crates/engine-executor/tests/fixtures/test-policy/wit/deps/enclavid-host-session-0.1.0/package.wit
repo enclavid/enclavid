@@ -1,0 +1,11 @@
+package enclavid:host-session@0.1.0;
+
+/// What the platform counts of the session a round runs in.
+@since(version = 0.1.0)
+interface session {
+  /// How many times the session was started over before this run: after
+  /// a lost key, or as a retry of `rejected-retryable`.
+  @since(version = 0.1.0)
+  resets: func() -> u32;
+}
+

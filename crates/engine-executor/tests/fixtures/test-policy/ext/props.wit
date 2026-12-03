@@ -20,6 +20,10 @@ interface props {
         /// Return how live the face of the selfie is, or the faces of a
         /// video's frames, as the state, for the harness to check.
         liveness-probe: option<bool>,
+        /// Return how many times the session was started over, as the
+        /// platform counts it, as the state from genesis: four bytes, big
+        /// endian.
+        resets-probe: option<bool>,
     }
 
     get: func() -> props;

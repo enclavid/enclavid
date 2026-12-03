@@ -41,5 +41,7 @@ world policy {
     import enclavid-ext:policy/props@0.1.0;
     // The value of its own field, as the host mints it.
     import enclavid:host-disclosure/values@0.1.0;
+    // How many times the session was started over, as the platform counts it.
+    import enclavid:host-session/session@0.1.0;
     export enclavid:policy/policy@0.1.0;
 }

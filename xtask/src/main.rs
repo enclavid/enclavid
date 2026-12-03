@@ -93,8 +93,9 @@ fn build_plugins(dir: &Path) -> Result<()> {
 /// The WIT packages published, by directory and name, each after those it
 /// depends on: the platform's, each plugin's contract, and well-known's texts,
 /// which a policy may show.
-const WIT_PACKAGES: [(&str, &str); 10] = [
+const WIT_PACKAGES: [(&str, &str); 11] = [
     ("wit/host", "enclavid:host"),
+    ("wit/host-session", "enclavid:host-session"),
     ("wit/host-icons", "enclavid:host-icons"),
     ("wit/host-capture", "enclavid:host-capture"),
     ("wit/host-disclosure", "enclavid:host-disclosure"),

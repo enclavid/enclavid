@@ -197,6 +197,7 @@ fn round() -> Exposed<RunRequest, (), Api> {
         props: Padded::seal(&RoundProps(Vec::new())).expect("fits the frame"),
         session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
         event: Event::Start,
+        resets: 0,
     })
 }
 

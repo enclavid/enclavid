@@ -137,6 +137,11 @@ interface video {
 
 world well-known {
   import enclavid:host/refs@0.1.0;
+  /// Every ref the plugin returns comes from the host: its texts through
+  /// the slot of the implementation, and:
+  ///   * `icons` — one of the names the frontend draws.
+  ///   * `values` — a field's value, from the text a helper is given.
+  /// A field's key is the policy's: the helpers take it.
   import enclavid:host-icons/icons@0.1.0;
   import enclavid:host-disclosure/values@0.1.0;
   import enclavid:host-disclosure/disclosure@0.1.0;

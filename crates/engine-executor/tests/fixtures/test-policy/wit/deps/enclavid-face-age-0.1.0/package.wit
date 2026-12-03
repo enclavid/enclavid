@@ -67,6 +67,8 @@ interface image {
 }
 
 world face-age {
+  /// The host's `image` (face-age just reads crops from it). No embedded
+  /// catalog → no strict-routing twin.
   import enclavid:host/media@0.1.0;
 
   export types;

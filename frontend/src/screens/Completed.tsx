@@ -11,8 +11,9 @@
 ///     next steps (appeal, retry, etc.) so we don't promise either.
 ///   * `rejected_retryable` — amber refresh; the engine couldn't
 ///     decide (bad scan, low-quality liveness, ...) and the
-///     applicant CAN retry by starting a new session from the
-///     requesting service.
+///     applicant CAN retry: the session starts over in this browser,
+///     unless something was disclosed or its time ran out, in which
+///     case a new session from the requesting service is the way.
 ///   * `review` — blue clock; case escalated to a human reviewer,
 ///     applicant waits for an external channel to update them.
 ///
@@ -21,12 +22,22 @@
 /// public /status endpoint deliberately omits it (sensitive info
 /// that should not leak via forwarded session URLs).
 
+import { useState } from "react";
 import { Check, Clock, RotateCcw, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { Decision } from "@/types";
 
 type Props = {
   decision?: Decision;
+  /// Starts a `rejected_retryable` session over in this browser. Resolves
+  /// `refused` where it can no longer be tried again, and rejects where the
+  /// attempt could not be made.
+  onTryAgain?: () => Promise<"started" | "refused">;
 };
+
+/// What a `rejected_retryable` session says when it can be tried again here.
+const RETRY_BODY =
+  "Something didn't work out — usually a document or photo that wasn't readable. You can try again.";
 
 type Variant = {
   iconBg: string;
@@ -75,9 +86,29 @@ const FALLBACK: Omit<Variant, "Icon"> & { Icon: typeof Check } = {
   body: "You can close this page. The outcome is determined by the requesting service, which has been notified.",
 };
 
-export function Completed({ decision }: Props) {
+export function Completed({ decision, onTryAgain }: Props) {
+  const [trying, setTrying] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [failed, setFailed] = useState(false);
   const v = decision ? VARIANTS[decision] : FALLBACK;
   const Icon = v.Icon;
+  const retry =
+    decision === "rejected_retryable" && onTryAgain !== undefined && !refused;
+
+  async function tryAgain() {
+    if (!onTryAgain) return;
+    setTrying(true);
+    setFailed(false);
+    try {
+      // On a start the page moves on, and this screen goes with it.
+      if ((await onTryAgain()) === "refused") setRefused(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setTrying(false);
+    }
+  }
+
   return (
     <main
       className="flex min-h-dvh flex-col items-center justify-center px-6 text-center"
@@ -94,8 +125,23 @@ export function Completed({ decision }: Props) {
         </div>
         <h1 className="text-xl font-semibold">{v.title}</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {v.body}
+          {retry ? RETRY_BODY : v.body}
         </p>
+        {retry && (
+          <Button
+            size="lg"
+            className="mt-2 h-12 w-full text-base"
+            onClick={() => void tryAgain()}
+            disabled={trying}
+          >
+            {trying ? "Starting over…" : "Try again"}
+          </Button>
+        )}
+        {failed && (
+          <p className="text-sm text-destructive">
+            Couldn't start over. Try again in a moment.
+          </p>
+        )}
       </div>
     </main>
   );

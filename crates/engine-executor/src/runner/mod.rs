@@ -242,6 +242,7 @@ impl Executor {
         let models = inputs.models;
         let media = inputs.media;
         let state_max = inputs.state_max_bytes;
+        let resets = inputs.resets;
 
         // Instantiate the primed composition and call `handle` ONCE. The Linker
         // (imports) was built + type-checked in `prime`; here we only mint a
@@ -258,6 +259,7 @@ impl Executor {
                 media,
                 inputs.picture_bounds,
                 round,
+                resets,
             ),
         );
         store.set_fuel(inputs.fuel)?;
@@ -558,6 +560,7 @@ mod tests {
             "tests/wit/wasi/sockets.wit",
             "tests/wit/wasi/cli.wit",
             "../../wit/host",
+            "../../wit/host-session",
             "../../wit/host-icons",
             "../../wit/host-capture",
             "../../wit/host-disclosure",
