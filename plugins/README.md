@@ -22,12 +22,19 @@ hands a face over as it is.
 
 - `wit-public/` — its package, what it exports, which a policy imports: the
   contract, in `world.wit`. It is what is published, and what a policy's
-  project fetches.
+  project fetches. Its world imports only what the types of its interfaces
+  come from, which WIT imports for them anyway: every package the contract
+  names, a policy that fetches it takes at that version, and wkg fetches one
+  version of a package.
 - `wit/` — how this implementation is built: its slot, `enclavid-ext:<plugin>`
   — the keys of its texts, or the models the host runs for it — and the world
-  it is built as, the contract with its slot. It is the implementation's own,
-  and is not published, but for well-known's: its texts are for a policy to
-  show too.
+  it is built as: the contract, its slot, and whatever else of the host this
+  implementation uses, such as face-detect's oval proportion. It is the
+  implementation's own, and is not published.
+- `wit-texts/` — well-known's alone: its slot, `enclavid-ext:well-known`, the
+  keys of its texts, which a policy may show too, so it is published, and on
+  its own. The world well-known is built as is in `wit/`, `local:well-known`,
+  whose name, `well-known`, names the slot.
 - `i18n/` — its texts, one JSON file per language.
 - `src/` — its code.
 - `wkg.toml` — where its WIT dependencies come from, the contract from

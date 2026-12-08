@@ -1,17 +1,15 @@
-package enclavid:policy@0.1.0;
+package enclavid:policy@0.2.0;
 
 /// Value shapes the policy handles: the inbound `event`, the outbound
-/// `action` batch, and the records they carry. Kept separate from the
-/// behavioural `policy` interface (WASI-style types-vs-behaviour split)
-/// so helper plugins can `use` the records without importing the `handle`
-/// export.
-@since(version = 0.1.0)
+/// `action`, and the records they carry. Kept separate from the behavioural
+/// `policy` interface (WASI-style types-vs-behaviour split) so helper plugins
+/// can `use` the records without importing the `handle` export.
+@since(version = 0.2.0)
 interface types {
-    use enclavid:host-capture/capture@0.1.0.{media-spec};
-    use enclavid:host-capture/photo@0.1.0.{guide as photo-guide};
-    use enclavid:host-capture/video@0.1.0.{guide as video-guide};
-    use enclavid:host-disclosure/disclosure@0.1.0.{display-field};
-    use enclavid:host/refs@0.1.0.{localized-ref};
+    use enclavid:host-capture/photo@0.2.0.{guide as photo-guide};
+    use enclavid:host-capture/video@0.2.0.{guide as video-guide};
+    use enclavid:host-disclosure/disclosure@0.2.0.{disclosure};
+    use enclavid:host-prompt/prompt@0.1.0.{field-value, prompt};
     use enclavid:host/media@0.1.0.{photo, video};
 
     /// Terminal outcome carried by `action::finish`. The platform renders
@@ -19,7 +17,7 @@ interface types {
     /// reads it from the session unconditionally: no consent screen stands
     /// before it, so it is the one thing the policy hands the consumer
     /// without the applicant's accept.
-    @since(version = 0.1.0)
+    @since(version = 0.2.0)
     enum decision {
         approved,
         rejected,
@@ -27,38 +25,11 @@ interface types {
         review,
     }
 
-    /// One consent-and-disclosure: the consent screen the applicant is
-    /// shown, and what leaves to the consumer if they accept.
-    @since(version = 0.1.0)
-    record disclosure {
-        /// BOTH what the applicant is shown on the consent screen AND — if
-        /// they accept — the exact set the runtime seals to the consumer.
-        /// Show == seal, structurally: the applicant audits precisely what
-        /// leaves.
-        fields: list<display-field>,
-        /// Shown on the screen, and bound to the consent record.
-        reason: localized-ref,
-        /// Shown on the screen to the applicant alone: never sealed to the
-        /// consumer.
-        requester: localized-ref,
-    }
-
-    /// What the runtime renders to the applicant. Its reply comes back as
-    /// the matching `event` on a later turn.
-    @since(version = 0.1.0)
-    variant prompt {
-        /// Capture one artifact; the reply is `event::media`.
-        media(media-spec),
-        /// The consent-to-disclose screen; ON ACCEPT the runtime seals it to
-        /// the consumer.
-        consent-disclosure(disclosure),
-    }
-
-    /// Where the page saw one guide of a video step held, by frame index into
-    /// the video.
-    @since(version = 0.1.0)
+    /// Where the page saw one guide of a video held, by frame index into the
+    /// video.
+    @since(version = 0.2.0)
     record frame-range {
-        /// The guide the step asked for, copied by the runtime from the
+        /// The guide the capture asked for, copied by the runtime from the
         /// prompt.
         guide: video-guide,
         /// The first frame the guide was held in: the page's word, which a
@@ -69,33 +40,34 @@ interface types {
         last: u32,
     }
 
-    /// A photo step's capture.
-    @since(version = 0.1.0)
+    /// A photo capture.
+    @since(version = 0.2.0)
     record photo-capture {
         /// The applicant's photo: the one they kept on the review screen,
-        /// where the step has one.
+        /// where the capture has one.
         photo: photo,
-        /// The guide the step drew, copied by the runtime from the prompt;
+        /// The guide the capture drew, copied by the runtime from the prompt;
         /// none where it drew none.
         guide: option<photo-guide>,
     }
 
-    /// A video step's capture.
-    @since(version = 0.1.0)
+    /// A video capture.
+    @since(version = 0.2.0)
     record video-capture {
         /// The applicant's video.
         video: video,
-        /// One range for each guide of the step, in the step's order: the
-        /// page's account of the video. A message of the platform, not the
-        /// applicant's material, so it is not stored with the video: a policy
-        /// that needs it in a later round keeps it in its `state`.
+        /// One range for each guide of the capture, in the prompt's order:
+        /// the page's account of the video. A message of the platform, not
+        /// the applicant's material, so it is not stored with the video: a
+        /// policy that needs it in a later round keeps it in its `state`.
         guides: list<frame-range>,
     }
 
-    /// One capture step's capture, of the kind the step asked for, held by
-    /// the host: the policy is a pure router, forwarding it to a verification
-    /// plugin, which reads what it needs.
-    @since(version = 0.1.0)
+    /// The capture, of the kind the prompt asked for, held by the host: the
+    /// policy is a pure router, forwarding it to a verification plugin, which
+    /// reads what it needs. A capture of an earlier round is opened again by
+    /// its hash, which the policy keeps in its `state`.
+    @since(version = 0.2.0)
     variant capture {
         /// The photo, and the guide it was taken to.
         photo(photo-capture),
@@ -103,40 +75,64 @@ interface types {
         video(video-capture),
     }
 
-    /// Why a `prompt::media` was answered with no captures.
-    @since(version = 0.1.0)
+    /// Why a media prompt was answered with no capture.
+    @since(version = 0.2.0)
     enum media-error {
-        /// Its time limit ran out before every step was captured; none of its
-        /// captures is kept.
+        /// Its time limit ran out before the capture was sent, or the
+        /// applicant left it once it was started.
         timed-out,
+    }
+
+    /// A form, as the applicant sent it.
+    @since(version = 0.2.0)
+    record form-submission {
+        /// The key of the action that sent it.
+        action: string,
+        /// The answers, each with its field's key, in the form's order. A
+        /// checkbox always has one; any other field left empty has none, and
+        /// an action that does not `validate` sends none at all.
+        values: list<tuple<string, field-value>>,
     }
 
     /// INBOUND: the result of a prior `action`, fed by the runtime to
     /// `handle`, one per call.
-    @since(version = 0.1.0)
+    @since(version = 0.2.0)
     variant event {
-        /// Genesis: the session opened (props via `enclavid-ext:policy/props`).
+        /// Genesis: a run of the session begins. Its props come through
+        /// `enclavid-ext:policy/props`, and how many runs came before through
+        /// `enclavid:host-session/session`.
         start,
-        /// The reply to `prompt::consent-disclosure`: accepted? `true` means
-        /// the disclosure is already sealed.
+        /// The reply to `action::disclose`: accepted? `true` means the
+        /// disclosure is already sealed.
         consent-disclosure(bool),
-        /// The reply to `prompt::media`: one capture for each step, in the
-        /// order of the spec's `captures`, or why there are none.
-        media(result<list<capture>, media-error>),
+        /// The reply to a media prompt: the capture, or why there is none.
+        media(result<capture, media-error>),
+        /// The reply to a form: what the applicant sent.
+        form(form-submission),
+        /// The applicant pressed the `back` button: given only for a prompt
+        /// or a consent screen that has one. On the consent screen it seals
+        /// nothing.
+        back,
+        /// The applicant pressed the `forward` button, as `back`.
+        forward,
     }
 
     /// OUTBOUND: the action the policy returns from `handle`. The round ends
-    /// in exactly one of these two outward states: awaiting applicant input,
-    /// or done. Disclosure to the consumer is NOT a separate action — it IS
-    /// `render(prompt::consent-disclosure(disclosure))`, sealed by the
-    /// runtime only on accept, so what the applicant audits is exactly what
-    /// leaves. The `decision` in `finish` is the exception: the consumer
+    /// in exactly one of two outward states: awaiting applicant input, or
+    /// done. Data leaves to the consumer only through `disclose`, sealed by
+    /// the runtime only on accept, so what the applicant audits is exactly
+    /// what leaves. The `decision` in `finish` is the exception: the consumer
     /// learns it whatever the applicant accepted.
-    @since(version = 0.1.0)
+    @since(version = 0.2.0)
     variant action {
-        /// Result-producing: shown to the applicant, whose reply arrives as a
-        /// future `event`.
+        /// A prompt made in this round's `init`, as made or filled in with
+        /// the applicant's answers, shown to the applicant; its reply arrives
+        /// as a future `event`.
         render(prompt),
+        /// A consent screen made in this round by `enclavid:host-disclosure`'s
+        /// `create`; ON ACCEPT the runtime seals it to the consumer. The reply
+        /// is `event::consent-disclosure`.
+        disclose(disclosure),
         /// Terminal; the decision reaches the consumer unconditionally.
         finish(decision),
     }

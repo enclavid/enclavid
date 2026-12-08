@@ -1,4 +1,4 @@
-package enclavid-ext:well-known@0.1.0;
+package enclavid-ext:well-known@0.1.1;
 
 /// The plugin's texts, a case of `key` for each; `i18n/en.json` holds
 /// them. Applicant-facing: the host picks a text's language inside the
@@ -59,6 +59,17 @@ interface i18n {
         liveness-title,
         liveness-instructions,
         liveness-step,
+
+        // The buttons.
+        back-button,
+        cancel-button,
+        skip-button,
+
+        // The question of the document, and its answers.
+        document-question,
+        passport-answer,
+        id-card-answer,
+        drivers-license-answer,
     }
 
     localized: func(key: key) -> localized-ref;

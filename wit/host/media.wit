@@ -115,7 +115,8 @@ interface media {
         /// first `bytes()`. TRAPS on a miss (an unknown or malformed hash): a
         /// correct policy only stashes hashes it got from a real `hash()`, so
         /// a fabricated one fails loud rather than handing it a recoverable
-        /// branch.
+        /// branch. In the policy's `init`, which reads nothing of the session,
+        /// it traps too.
         @since(version = 0.1.0)
         constructor(hash: media-hash);
         /// Pull the photo's bytes into the caller's linear memory: for a

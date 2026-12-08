@@ -1,0 +1,115 @@
+package enclavid:host-prompt@0.1.0;
+
+/// What a policy asks the applicant. Prompts are made in the policy's `init`,
+/// before anything of the session reaches it, so what they ask cannot depend
+/// on the applicant; `handle` then picks the one to render. Each capability
+/// makes its own — a capture's `enclavid:host-capture`, a form's
+/// `enclavid:host-form` — and this package depends on neither. The consent
+/// screen is not a prompt: `handle` makes it with the session's values, by
+/// `enclavid:host-disclosure`'s `create`, for `enclavid:policy`'s
+/// `action::disclose`.
+@since(version = 0.1.0)
+interface prompt {
+    use enclavid:host/refs@0.1.0.{localized-ref};
+
+    /// The buttons that leave a prompt unanswered. What each does is the
+    /// policy's: the runtime only hands it the reply. A media prompt with a
+    /// time limit shows them only until it is started. Its labels are
+    /// borrowed: the policy keeps them for its other prompts.
+    @since(version = 0.1.0)
+    record navigation {
+        /// The label of the button that leaves the prompt backward; the reply
+        /// is `event::back`. None for no such button.
+        back: option<borrow<localized-ref>>,
+        /// The label of the button that leaves the prompt forward, its answer
+        /// skipped; the reply is `event::forward`. None for no such button.
+        forward: option<borrow<localized-ref>>,
+    }
+
+    /// A day of the calendar. Traps where it is given for a day that does not
+    /// exist.
+    @since(version = 0.1.0)
+    record calendar-date {
+        year: u16,
+        /// 1 to 12.
+        month: u8,
+        /// 1 to the month's last day.
+        day: u8,
+    }
+
+    /// An answer's address in the session's sealed record: the hex of the
+    /// BLAKE3 of its field's key, its kind and its value. It never leaves the
+    /// TEE. A serializable value, as a `media-hash` is: the policy stashes it
+    /// in its `state` and hands it to `field-value`'s constructor in a later
+    /// round.
+    @since(version = 0.1.0)
+    type value-hash = string;
+
+    /// What the runtime asks the applicant when `handle` returns it, in the
+    /// round it was made in. The page shows it on as many screens as it
+    /// takes: a capture's instructions, its camera, its review. Its
+    /// capability's `create` makes it, only while `init` runs: after it, the
+    /// call traps. A round's `init` makes at most 64, `with-errors` variants
+    /// included, and the 65th traps: so which one `handle` renders tells at
+    /// most 6 bits. `init` knows no step, so the 64 are every prompt the policy
+    /// may render: for a check of its own, a form with that one error, and
+    /// `handle` shows the first check that fails. `handle` renders one as
+    /// `init` made it, or filled in with the applicant's answers by
+    /// `with-values`.
+    @since(version = 0.1.0)
+    resource prompt {
+        /// The same form with an error under some of its fields, each by its
+        /// key: a text of the policy's catalog, borrowed. Only while `init`
+        /// runs, as every text of a prompt is: `handle` picks among the forms
+        /// `init` made, errors and all, once it has found the answers wrong.
+        /// On a form with errors already, these replace them. Traps after
+        /// `init`, on a key the form lacks or named twice, and on a prompt
+        /// that is not a form.
+        @since(version = 0.1.0)
+        with-errors: func(errors: list<tuple<string, borrow<localized-ref>>>) -> prompt;
+        /// The same form filled in with these answers, each in the field of
+        /// its key: the applicant's own, from this form or another of the
+        /// session. For `handle`: the policy picks which answers come back; it
+        /// cannot write one. Traps on a key the form lacks, on two answers for
+        /// one key, on an answer of another kind than its field, and on a
+        /// prompt that is not a form.
+        @since(version = 0.1.0)
+        with-values: func(values: list<borrow<field-value>>) -> prompt;
+    }
+
+    /// One field's answer, as the applicant gave it and the platform checked
+    /// it against its field. It is read with the method of its field's kind:
+    /// asking it for another kind of value traps. The host keeps it inside the
+    /// session's sealed record, which has one size whatever it holds, for this
+    /// session alone; resetting the session drops it.
+    @since(version = 0.1.0)
+    resource field-value {
+        /// The answer with this hash, from the session's record. TRAPS on a
+        /// miss: a correct policy only stashes hashes it got from `hash()`.
+        /// In `init`, which reads nothing of the session, it traps too.
+        @since(version = 0.1.0)
+        constructor(hash: value-hash);
+        /// The answer's hash: stash it in `state` to rehydrate the answer in a
+        /// later round.
+        @since(version = 0.1.0)
+        hash: func() -> value-hash;
+        /// Of a text input, an email or phone input, or a textarea.
+        @since(version = 0.1.0)
+        text: func() -> string;
+        /// Of a number input.
+        @since(version = 0.1.0)
+        number: func() -> f64;
+        /// Of a date picker.
+        @since(version = 0.1.0)
+        date: func() -> calendar-date;
+        /// Of a radio group or a dropdown: the picked option's `value`.
+        @since(version = 0.1.0)
+        selected: func() -> string;
+        /// Of a checkbox group: the picked options' values, in their order.
+        @since(version = 0.1.0)
+        selected-list: func() -> list<string>;
+        /// Of a checkbox: whether it is ticked.
+        @since(version = 0.1.0)
+        checked: func() -> bool;
+    }
+}

@@ -3,51 +3,71 @@
 Canonical KYC field labels, standard guides and pre-baked captures for
 Enclavid policies. Drop-in helpers so policy authors don't hand-roll
 text-refs for standard data shapes. Icons are not this plugin's: a
-capture step names one of the host's own (`enclavid:host-icons/icons`).
+capture names one of the host's own (`enclavid:host-icons/icons`).
 
 ## What it provides
 
-- **`disclosure-fields`** — `DisplayField` constructors for 17 common
-  KYC fields. Each takes one of the policy's disclosure fields and a
-  value, and returns a `display-field` of that field whose `label` is
-  the plugin's text for it.
+- **`disclosure-fields`** — labels for 17 common KYC fields, for the
+  `display-field`s a policy builds: its own key, this label, and the
+  value it mints with `enclavid:host-disclosure/values`.
 - **`shapes`** — the shapes a document or a selfie is photographed
   in: a passport's page, an ID-1 card, and a selfie's oval for a
   selfie taken with the shutter, the page reading no face.
 - **`video-guides`** — ready sets of video guides for a check, their
-  values drawn from a seed the policy picks at random: `liveness`.
-  The plugin draws nothing at random itself.
-- **`photo`** — `MediaSpec`/`CaptureStep` constructors for the four
-  standard photo captures: passport, ID card, driver's license,
-  selfie. Each returns a complete `media-spec` ready for
-  `action::render(prompt::media)`; multi-side documents include
-  front+back as separate steps.
-- **`video`** — the liveness video: one step asking the guides it is
-  given, with a time limit.
-- **Its texts**, in its slot `enclavid-ext:well-known/i18n`: the
-  labels and the captures' texts. A policy may import them to label
-  fields of its own.
+  values drawn from a seed the policy picks at random in `init`:
+  `liveness-turns`, `liveness-colors`. The plugin draws nothing at
+  random itself.
+- **`photo`** — `media-spec` constructors for the standard photo
+  captures: passport, the front and the back of an ID card and of a
+  driver's license, selfie. Each returns a complete `media-spec` for
+  `enclavid:host-capture`'s `create`, in `init`; a two-sided document
+  is two of them, each a prompt of its own.
+- **`video`** — the liveness video, asking the guides it is given, with
+  a time limit.
+- **`buttons`** — ready labels for a screen's buttons: back, cancel,
+  skip, continue.
+- **`form-fields`** — ready fields for the policy's own forms: the
+  document question, names, date of birth, nationality and country of
+  residence, address, email, phone. Each is read by the key it names;
+  the policy says whether it is required, which documents and which
+  countries it offers.
+- **`forms`** — ready forms of those fields: the document question,
+  personal details, address, contacts; each sent by "Continue".
+
+Its texts are its own, in its slot `enclavid-ext:well-known/i18n`. A
+policy takes them through the functions above, never by importing the
+slot: the slot grows with every text the plugin adds.
 
 ## Usage from a policy
 
 ```rust
-use enclavid::well_known::{disclosure_fields, photo};
+use enclavid::host_capture::capture;
+use enclavid::host_disclosure::{disclosure, values};
+use enclavid::well_known::{buttons, disclosure_fields, forms, photo};
 use enclavid_ext::policy::disclosure_fields::{Key as Field, disclosure_field};
 
-// One-line passport capture (single step, rear camera, ICAO TD3 aspect):
-let action = Action::Render(Prompt::Media(photo::passport()));
+// In `init`, before anything of the session: a passport capture (rear
+// camera, ICAO TD3 aspect) and the document question, both with a
+// "Back" button.
+let back = buttons::back();
+let nav = Navigation { back: Some(&back), forward: None };
+let passport = capture::create(photo::passport(), Some(&nav));
+let document = forms::document_type(&[Document::Passport, Document::IdCard], OptionStyle::Cards, Some(&nav));
 
-// One-line consent screen:
-let action = Action::Render(Prompt::ConsentDisclosure(Disclosure {
-    fields: vec![
-        disclosure_fields::passport_number(disclosure_field(Field::PassportNumber), "P12345678"),
-        disclosure_fields::given_name(disclosure_field(Field::GivenName), "John"),
-        disclosure_fields::family_name(disclosure_field(Field::FamilyName), "Smith"),
-        disclosure_fields::date_of_birth(disclosure_field(Field::DateOfBirth), "1990-01-15"),
-    ],
-    reason,
-    requester,
-}));
+// In `handle`: the consent screen, with the session's values. Its parts
+// are borrowed, so `back` serves the prompts and the screen alike.
+let (key, label, value) = (
+    disclosure_field(Field::PassportNumber),
+    disclosure_fields::passport_number(),
+    values::text("P12345678"),
+);
+let screen = disclosure::create(&DisclosureSpec {
+    fields: &[DisplayField { key: &key, label: &label, value: &value }],
+    reason: Some(&reason),
+    requester: &requester,
+    back: Some(&back),
+});
+let action = Action::Disclose(screen);
 ```
 
 ## What a policy declares
@@ -58,8 +78,9 @@ policy declares none of them.
 
 A field's key reaches the consumer, so it is the policy's: a case of
 the `key` in its `enclavid-ext:policy/disclosure-fields`, which it
-mints the field from and hands the helper. List the fields you
-disclose, by convention named as the helpers are:
+mints the key from and puts in its `display-field` beside this
+plugin's label. List the fields you disclose, by convention named as
+the labels are:
 
 ```wit
 package enclavid-ext:policy@0.1.0 {
@@ -78,17 +99,17 @@ package enclavid-ext:policy@0.1.0 {
 }
 ```
 
-Its WIT is two packages: `enclavid:well-known` (`wit-public/`), the
-helpers, and `enclavid-ext:well-known` (`wit/`), its texts and the world
-it is built as. A policy fetches the first, and the second when it shows
-well-known's texts.
+Its WIT is three packages: `enclavid:well-known` (`wit-public/`), the
+helpers; `enclavid-ext:well-known` (`wit-texts/`), the keys of its texts;
+and `local:well-known` (`wit/`), the world it is built as. A policy fetches
+the first; the second is the plugin's own; the third is not published.
 
 ## Published
 
-- `enclavid:well-known@0.1.0` and `enclavid-ext:well-known@0.1.0` — the WIT
+- `enclavid:well-known@0.2.0` and `enclavid-ext:well-known@0.1.1` — the WIT
   packages, published with the platform's (`cargo xtask publish-wit`, see
   `plugins/README.md`); `wkg fetch` brings them to a policy's project.
-- `ghcr.io/enclavid/plugins/well-known:0.1.0` — the component, its texts
+- `ghcr.io/enclavid/plugins/well-known:0.2.0` — the component, its texts
   embedded, a single `application/wasm` layer, which a session pins by
   digest; the TEE checks the digest on pull. The release workflow publishes
   it when its crate's version has no tag yet (see `plugins/README.md`).
@@ -106,13 +127,13 @@ checked against the keys of its slot's `i18n`.
 
 ## Capture settings (baked in by each helper)
 
-| Helper                            | Camera | Guides                                       |
-| --------------------------------- | ------ | -------------------------------------------- |
-| `photo.passport()`                | rear   | rect(1.42) — ICAO TD3; review screen         |
-| `photo.id-card()` (front + back)  | rear   | rect(1.585) — ICAO TD1 (ID-1); review screen |
-| `photo.drivers-license()` (f+b)   | rear   | rect(1.585) — ID-1; review screen            |
-| `photo.selfie()`                  | front  | face(0.5), taken by the page; review screen  |
-| `video.liveness(guides)`          | front  | `guides`; 60 s for all of them               |
+| Helper                                     | Camera | Guides                                       |
+| ------------------------------------------ | ------ | -------------------------------------------- |
+| `photo.passport()`                         | rear   | rect(1.42) — ICAO TD3; review screen         |
+| `photo.id-card-front()`, `-back()`         | rear   | rect(1.585) — ICAO TD1 (ID-1); review screen |
+| `photo.drivers-license-front()`, `-back()` | rear   | rect(1.585) — ID-1; review screen            |
+| `photo.selfie()`                           | front  | face(0.5), taken by the page; review screen  |
+| `video.liveness(guides)`                   | front  | `guides`; 60 s for all of them               |
 
 `video-guides` holds two sets, each drawn from a seed and starting with
 the face in an oval 0.40–0.55 wide, held 0.8 s. The same seed gives both
@@ -124,5 +145,5 @@ the same oval.
   0.3 s each.
 
 If your KYC flow needs different settings (e.g., non-standard
-document aspect), construct `CaptureStep` manually instead of using
+document aspect), construct the `media-spec` manually instead of using
 the helper — the helper is opinionated for the common case.

@@ -1,0 +1,162 @@
+package enclavid:host-form@0.1.0;
+
+/// One line of text. Its answer reads with `field-value.text`. A format of its
+/// own — a postal code, a tax number — is the policy's to check, with forms
+/// `with-errors` made in `init`. Characters are counted as Unicode code
+/// points, by the page and the platform alike.
+@since(version = 0.1.0)
+interface text-input {
+    use form.{field, field-base};
+
+    /// What the text has to be.
+    @since(version = 0.1.0)
+    record rules {
+        /// The fewest characters; none for no bound.
+        min-length: option<u32>,
+        /// The most characters, at most 256; none for 256.
+        max-length: option<u32>,
+    }
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, rules: rules) -> field;
+}
+
+/// Text of several lines. Its answer reads with `field-value.text`. Characters
+/// are counted as `text-input`'s are.
+@since(version = 0.1.0)
+interface textarea {
+    use form.{field, field-base};
+
+    /// What the text has to be.
+    @since(version = 0.1.0)
+    record rules {
+        /// The fewest characters; none for no bound.
+        min-length: option<u32>,
+        /// The most characters, at most 4096; none for 4096.
+        max-length: option<u32>,
+    }
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, rules: rules) -> field;
+}
+
+/// An email address: a valid one as the HTML standard defines it, of at most
+/// 256 characters. Its answer reads with `field-value.text`.
+@since(version = 0.1.0)
+interface email-input {
+    use form.{field, field-base};
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base) -> field;
+}
+
+/// A phone number, picked as a country and typed as the rest. Its answer reads
+/// with `field-value.text`, in E.164: `+` and its digits, 8 to 15 of them,
+/// which is all the platform checks.
+@since(version = 0.1.0)
+interface phone-input {
+    use form.{field, field-base};
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base) -> field;
+}
+
+/// A number. Its answer reads with `field-value.number`.
+@since(version = 0.1.0)
+interface number-input {
+    use form.{field, field-base};
+
+    /// What the number has to be.
+    @since(version = 0.1.0)
+    record rules {
+        /// The smallest number; none for no bound.
+        min: option<f64>,
+        /// The largest number; none for no bound.
+        max: option<f64>,
+        /// The step numbers go by from `min`, or from 0, above zero: a number
+        /// is on it when its distance from `min` is a whole number of steps,
+        /// within a billionth of a step. None for any number.
+        step: option<f64>,
+    }
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, rules: rules) -> field;
+}
+
+/// A day, picked on a calendar. Its answer reads with `field-value.date`.
+@since(version = 0.1.0)
+interface date-picker {
+    use enclavid:host-prompt/prompt@0.1.0.{calendar-date};
+    use form.{field, field-base};
+
+    /// What the day has to be. A bound relative to today — "18 or older" —
+    /// is reckoned in `init` from the round's time and the consumer's props.
+    @since(version = 0.1.0)
+    record rules {
+        /// The earliest day; none for no bound.
+        earliest: option<calendar-date>,
+        /// The latest day; none for no bound.
+        latest: option<calendar-date>,
+    }
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, rules: rules) -> field;
+}
+
+/// One box to tick. Its answer reads with `field-value.checked`.
+@since(version = 0.1.0)
+interface checkbox {
+    use form.{field, field-base};
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base) -> field;
+}
+
+/// One of its options, all shown. Its answer reads with
+/// `field-value.selected`.
+@since(version = 0.1.0)
+interface radio-group {
+    use form.{field, field-base, option-item, option-style};
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, options: list<option-item>, style: option-style) -> field;
+}
+
+/// Any of its options, all shown. Its answer reads with
+/// `field-value.selected-list`.
+@since(version = 0.1.0)
+interface checkbox-group {
+    use form.{field, field-base, option-item, option-style};
+
+    /// How many options may be picked.
+    @since(version = 0.1.0)
+    record rules {
+        /// The fewest; none for no bound.
+        min-selected: option<u32>,
+        /// The most; none for no bound.
+        max-selected: option<u32>,
+    }
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, options: list<option-item>, rules: rules, style: option-style) -> field;
+}
+
+/// One of its options, from a list that opens. Its answer reads with
+/// `field-value.selected`.
+@since(version = 0.1.0)
+interface dropdown {
+    use form.{field, field-base, option-item};
+
+    /// Only while `init` runs: after it, the call traps.
+    @since(version = 0.1.0)
+    create: func(base: field-base, options: list<option-item>) -> field;
+}

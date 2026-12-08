@@ -49,7 +49,7 @@ package enclavid:host@0.1.0;
 /// shared interface) rather than inside each interface that mints them, so
 /// every slot's `i18n` mints the SAME resource type that the records a prompt
 /// is made of carry, and every version of `enclavid:host-icons` mints the one
-/// `icon-ref` that `capture-step` carries.
+/// `icon-ref` that `media-spec` carries.
 @since(version = 0.1.0)
 interface refs {
     /// One of a component's texts, in every language its catalog has it in —

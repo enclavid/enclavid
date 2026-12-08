@@ -8,12 +8,14 @@ use std::path::Path;
 use wit_parser::{Resolve, Stability, Type, TypeDefKind, TypeOwner};
 
 /// The platform's packages, each before those that use it.
-const PACKAGES: [&str; 6] = [
+const PACKAGES: [&str; 8] = [
     "host",
     "host-session",
     "host-icons",
+    "host-prompt",
     "host-capture",
     "host-disclosure",
+    "host-form",
     "policy",
 ];
 
