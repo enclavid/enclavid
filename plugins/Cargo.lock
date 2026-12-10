@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "face-detect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wit-bindgen",
 ]
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "well-known"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wit-bindgen",
 ]

@@ -48,7 +48,7 @@ use enclavid_ext::policy::disclosure_fields::{Key as Field, disclosure_field};
 
 // In `init(token)`, before anything of the session: a passport capture
 // (rear camera, ICAO TD3 aspect) and the document question, both with a
-// "Back" button, each made with the token `init` is handed.
+// "Back" button, each made with the token `init` is lent.
 let back = buttons::back();
 let nav = Navigation { back: Some(&back), forward: None };
 let passport = capture::create(&token, photo::passport(), Some(&nav));

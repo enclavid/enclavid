@@ -2,7 +2,7 @@ package enclavid:host-form@0.1.0;
 
 /// A form: fields the applicant fills in, and the actions that send it. Its
 /// fields are made, and its prompt, with the token the policy's `init` is
-/// handed, so what the form asks cannot depend on the applicant: once `init`
+/// lent, so what the form asks cannot depend on the applicant: once `init`
 /// has returned, every `create` traps. The platform checks
 /// every answer against its field before the policy sees it. `enclavid:policy`
 /// does not refer to this package: a new line of it moves the policies that

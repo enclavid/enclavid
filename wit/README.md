@@ -69,10 +69,10 @@ a prompt, a disclosure — never a record itself.
 A policy makes the prompts a round may render in `init`, the round's first
 call, before anything of the session reaches it: a capture's by
 `enclavid:host-capture`'s `create`, a form's by `enclavid:host-form`'s. `init`
-knows no step, so it makes every prompt the policy may render. It is handed an
-`on-init-token`, which every function that makes a prompt, a field of one or an
-error under a field takes: no other call holds one, and it is spent when
-`init` returns, so such a call given it after traps. `init` may draw the
+knows no step, so it makes every prompt the policy may render. It is lent an
+`on-init-token` for the call, which every function that makes a prompt, a field
+of one or an error under a field takes: no other call holds one, and once
+`init` returns, such a call given it traps. `init` may draw the
 round's random values — a liveness check's guides — read the round's time and
 the consumer's props, mint texts and icons, and call plugins, a plugin that
 makes prompts taking the token too; what reads the session or the applicant's

@@ -1,6 +1,9 @@
 [overrides]
 "enclavid:host" = { path = "../../wit/host" }
 "enclavid:host-capture" = { path = "../../wit/host-capture" }
+"enclavid:host-form" = { path = "../../wit/host-form" }
+"enclavid:host-prompt" = { path = "../../wit/host-prompt" }
 "enclavid:host-disclosure" = { path = "../../wit/host-disclosure" }
 "enclavid:host-icons" = { path = "../../wit/host-icons" }
 "enclavid:well-known" = { path = "wit-public" }
+"enclavid-ext:well-known" = { path = "wit-texts" }

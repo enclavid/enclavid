@@ -285,14 +285,15 @@ impl Executor {
 
         // `init` makes the round's prompts before anything of the session
         // reaches the policy: neither its state nor its event is minted yet.
-        // It owns the round's token, which is spent when it returns.
+        // It is lent the round's token, which goes when it returns.
         let token = store.data_mut().table.push(OnInitTokenRep)?;
         store.data_mut().phase = Phase::Init;
         bindings
             .enclavid_policy_lifecycle()
-            .call_init(&mut store, token)
+            .call_init(&mut store, Resource::new_borrow(token.rep()))
             .await?;
         store.data_mut().phase = Phase::Handle;
+        store.data_mut().table.delete(token)?;
 
         // Mint the frame handles for this round. Nothing is staged for the
         // listener: the orchestrator sent these frames and keeps them.

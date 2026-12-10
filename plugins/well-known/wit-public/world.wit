@@ -134,7 +134,7 @@ interface buttons {
 /// policy's own forms. Each takes the browser's autocomplete where it has a
 /// name for it, is required as `required` says, and is read by the key it
 /// names: the names of `disclosure-fields`' helpers where one fits. Like any
-/// field, made with the token the policy's `init` is handed.
+/// field, made with the token the policy's `init` is lent.
 interface form-fields {
     use enclavid:host-prompt/prompt@0.1.0.{calendar-date, on-init-token};
     use enclavid:host-form/form@0.1.0.{field, option-style};
@@ -190,7 +190,7 @@ interface form-fields {
 /// Ready forms of `form-fields`' fields, with this plugin's texts, each sent
 /// by one primary action, "Continue", its key `continue`. Every field is
 /// required but `given-name`. Made with the token the policy's `init` is
-/// handed; the errors they show under their fields are the policy's own
+/// lent; the errors they show under their fields are the policy's own
 /// `field-error`s, made for the form one returns, by the keys these functions
 /// name.
 interface forms {

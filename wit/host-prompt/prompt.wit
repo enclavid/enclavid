@@ -21,10 +21,10 @@ package enclavid:host-prompt@0.1.0;
 interface prompt {
     use enclavid:host/refs@0.1.0.{localized-ref};
 
-    /// What `init` is handed to make the round's prompts with: every function
+    /// What `init` is lent to make the round's prompts with: every function
     /// that makes a prompt, or a field of one, takes it. It has no
-    /// constructor, so only `init` holds one. It is spent when `init` returns:
-    /// a call given it after traps.
+    /// constructor, so only `init` holds one, for as long as it runs: a call
+    /// given it after traps.
     @since(version = 0.1.0)
     resource on-init-token;
 

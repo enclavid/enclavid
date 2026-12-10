@@ -1,8 +1,24 @@
-package enclavid-ext:well-known@0.1.0;
+package local:well-known@0.2.0;
 
-/// The plugin as it is built: its texts come through its slot, which the
-/// host serves from the catalog its embedding writes in.
+/// The plugin as it is built: its texts come through its slot,
+/// `enclavid-ext:well-known` (`wit-texts/`), which the host serves from the
+/// catalog its embedding writes in. This package is the implementation's own
+/// and is not published; its name, `well-known`, names the slot.
 world with-texts {
-    include enclavid:well-known/well-known@0.1.0;
-    import i18n;
+    include enclavid:well-known/well-known@0.2.0;
+
+    // Every ref the plugin returns comes from the host: its texts through its
+    // slot, and:
+    //   * `icons` — one of the names the frontend draws.
+    //   * `host-form` — the fields and the forms it makes, in the policy's
+    //     `init`.
+    import enclavid-ext:well-known/i18n@0.1.1;
+    import enclavid:host-icons/icons@0.1.0;
+    import enclavid:host-form/form@0.1.0;
+    import enclavid:host-form/text-input@0.1.0;
+    import enclavid:host-form/email-input@0.1.0;
+    import enclavid:host-form/phone-input@0.1.0;
+    import enclavid:host-form/date-picker@0.1.0;
+    import enclavid:host-form/radio-group@0.1.0;
+    import enclavid:host-form/dropdown@0.1.0;
 }

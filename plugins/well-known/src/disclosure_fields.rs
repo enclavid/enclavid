@@ -1,78 +1,67 @@
-//! `disclosure-fields`: the policy's fields, labelled with this plugin's texts.
+//! `disclosure-fields`: labels for the policy's fields, this plugin's texts.
 
 use crate::WellKnown;
-use crate::enclavid::host::refs::DisclosureFieldKeyRef;
-use crate::enclavid::host_disclosure::disclosure::DisplayField;
-use crate::enclavid::host_disclosure::values::text;
+use crate::enclavid::host::refs::LocalizedRef;
 use crate::enclavid_ext::well_known::i18n::{Key, localized};
 use crate::exports::enclavid::well_known::disclosure_fields::Guest;
 
-/// A `DisplayField` of the policy's `field`, shown by the text `label`.
-fn labelled(field: DisclosureFieldKeyRef, label: Key, value: String) -> DisplayField {
-    DisplayField {
-        key: field,
-        label: localized(label),
-        value: text(&value),
-    }
-}
-
 impl Guest for WellKnown {
     // Document identifiers
-    fn passport_number(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::PassportNumberLabel, value)
+    fn passport_number() -> LocalizedRef {
+        localized(Key::PassportNumberLabel)
     }
-    fn id_card_number(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::IdCardNumberLabel, value)
+    fn id_card_number() -> LocalizedRef {
+        localized(Key::IdCardNumberLabel)
     }
-    fn drivers_license_number(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::DriversLicenseNumberLabel, value)
+    fn drivers_license_number() -> LocalizedRef {
+        localized(Key::DriversLicenseNumberLabel)
     }
-    fn document_issuing_country(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::DocumentIssuingCountryLabel, value)
+    fn document_issuing_country() -> LocalizedRef {
+        localized(Key::DocumentIssuingCountryLabel)
     }
-    fn document_expiry(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::DocumentExpiryLabel, value)
+    fn document_expiry() -> LocalizedRef {
+        localized(Key::DocumentExpiryLabel)
     }
-    fn document_issued(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::DocumentIssuedLabel, value)
+    fn document_issued() -> LocalizedRef {
+        localized(Key::DocumentIssuedLabel)
     }
 
     // Identity
-    fn given_name(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::GivenNameLabel, value)
+    fn given_name() -> LocalizedRef {
+        localized(Key::GivenNameLabel)
     }
-    fn family_name(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::FamilyNameLabel, value)
+    fn family_name() -> LocalizedRef {
+        localized(Key::FamilyNameLabel)
     }
-    fn full_name(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::FullNameLabel, value)
+    fn full_name() -> LocalizedRef {
+        localized(Key::FullNameLabel)
     }
-    fn date_of_birth(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::DateOfBirthLabel, value)
+    fn date_of_birth() -> LocalizedRef {
+        localized(Key::DateOfBirthLabel)
     }
-    fn sex(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::SexLabel, value)
+    fn sex() -> LocalizedRef {
+        localized(Key::SexLabel)
     }
-    fn nationality(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::NationalityLabel, value)
+    fn nationality() -> LocalizedRef {
+        localized(Key::NationalityLabel)
     }
 
     // Contact / location
-    fn residence_country(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::ResidenceCountryLabel, value)
+    fn residence_country() -> LocalizedRef {
+        localized(Key::ResidenceCountryLabel)
     }
-    fn address(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::AddressLabel, value)
+    fn address() -> LocalizedRef {
+        localized(Key::AddressLabel)
     }
-    fn email(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::EmailLabel, value)
+    fn email() -> LocalizedRef {
+        localized(Key::EmailLabel)
     }
-    fn phone(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::PhoneLabel, value)
+    fn phone() -> LocalizedRef {
+        localized(Key::PhoneLabel)
     }
 
     // Other
-    fn tax_id(field: DisclosureFieldKeyRef, value: String) -> DisplayField {
-        labelled(field, Key::TaxIdLabel, value)
+    fn tax_id() -> LocalizedRef {
+        localized(Key::TaxIdLabel)
     }
 }
