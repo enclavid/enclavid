@@ -35,6 +35,7 @@ mod auth;
 mod callbacks;
 mod connect;
 mod consent;
+mod form;
 mod handoff;
 mod input;
 pub(crate) mod media_store;

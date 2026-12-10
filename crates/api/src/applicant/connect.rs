@@ -8,7 +8,7 @@ use session_types::{Event, SessionState};
 use crate::state::AppState;
 
 use super::round::SessionRunCtx;
-use super::views::{SessionProgress, prompt_view};
+use super::views::{SessionProgress, awaiting};
 
 /// Route factory: bare `post(handler)` MethodRouter. Auth attached at
 /// router level via `.layer(auth())` — see `applicant::router`.
@@ -30,12 +30,9 @@ async fn connect(ctx: SessionRunCtx) -> Result<SessionProgress, StatusCode> {
     // link carries on where the applicant was instead of starting over. One that
     // has ended never reaches here: the extractor answers it (`round::extract`).
     if let Some(state) = ctx.session_state.as_ref()
-        && let Some(prompt) = state.current_prompt.as_ref()
+        && let Some(progress) = awaiting(state, &ctx.locale)
     {
-        return Ok(SessionProgress::AwaitingInput {
-            awaiting_seq: state.awaiting_seq,
-            request: prompt_view(prompt, &state.sent, state.started_at_ms, &ctx.locale),
-        });
+        return Ok(progress);
     }
     ctx.run(SessionState::default(), Event::Start).await
 }

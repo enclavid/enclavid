@@ -503,7 +503,7 @@ mod tests {
     fn disclosure() -> PromptDisclosure {
         PromptDisclosure {
             fields: vec![field("first_name", "Alice"), field("dob", "1990-01-01")],
-            reason: loc("To open an account"),
+            reason: Some(loc("To open an account")),
             requester: loc("Acme Trading"),
             total_declared: 12,
         }

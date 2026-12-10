@@ -64,7 +64,8 @@ interface disclosure {
         /// consumer.
         requester: borrow<localized-ref>,
         /// The label of the button that leaves the screen backward, sealing
-        /// nothing; the reply is `event::back`. None for no such button.
+        /// nothing; the reply is `event::navigation-back`. None for no such
+        /// button.
         back: option<borrow<localized-ref>>,
     }
 
@@ -85,8 +86,8 @@ interface values {
     use enclavid:host/refs@0.1.0.{disclosure-field-value-ref};
 
     /// A text, as the policy writes it. Sanitised host-side (control chars,
-    /// BIDI overrides, zero-width and Unicode-tag chars stripped) and held to
-    /// 4096 bytes; its format is the policy's call.
+    /// BIDI overrides, zero-width and Unicode-tag chars stripped); its format
+    /// is the policy's call.
     @since(version = 0.2.0)
     text: func(value: string) -> disclosure-field-value-ref;
 }

@@ -5,8 +5,8 @@
 //! Each is one stored capture — a photo's JPEG, a video's WebM — held the
 //! same way and told apart by its type alone. The runtime mints a handle per
 //! capture when it builds `event::media` from the applicant's `/input` bytes
-//! (see [`runner::convert::event_to_wit`]); the policy receives one capture per
-//! step of the spec, forwards it to a verification plugin (fused into the same
+//! (see [`runner::convert::event_to_wit`]); the policy receives the capture of
+//! the spec, forwards it to a verification plugin (fused into the same
 //! store), which pulls the bytes via `bytes`. The bytes therefore enter a
 //! component's linear memory only at the point of use — never the policy's,
 //! which is a pure router.
@@ -132,6 +132,7 @@ impl HostState {
         &mut self,
         hash: MediaHash,
     ) -> wasmtime::Result<Resource<Held<K>>> {
+        self.in_handle("a capture's constructor")?;
         // Decode the hex token back to the 32-byte content hash; malformed hex /
         // wrong length can't be a real hash → trap (a fabricated hash is never a
         // legitimate outcome). Everything downstream is `[u8;32]`.

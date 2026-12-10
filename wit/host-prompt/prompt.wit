@@ -12,6 +12,13 @@ package enclavid:host-prompt@0.1.0;
 interface prompt {
     use enclavid:host/refs@0.1.0.{localized-ref};
 
+    /// What `init` is handed to make the round's prompts with: every function
+    /// that makes a prompt, or a field of one, takes it. It has no
+    /// constructor, so only `init` holds one. It is spent when `init` returns:
+    /// a call given it after traps.
+    @since(version = 0.1.0)
+    resource on-init-token;
+
     /// The buttons that leave a prompt unanswered. What each does is the
     /// policy's: the runtime only hands it the reply. A media prompt with a
     /// time limit shows them only until it is started. Its labels are
@@ -19,10 +26,11 @@ interface prompt {
     @since(version = 0.1.0)
     record navigation {
         /// The label of the button that leaves the prompt backward; the reply
-        /// is `event::back`. None for no such button.
+        /// is `event::navigation-back`. None for no such button.
         back: option<borrow<localized-ref>>,
         /// The label of the button that leaves the prompt forward, its answer
-        /// skipped; the reply is `event::forward`. None for no such button.
+        /// skipped; the reply is `event::navigation-forward`. None for no such
+        /// button.
         forward: option<borrow<localized-ref>>,
     }
 
@@ -48,25 +56,21 @@ interface prompt {
     /// What the runtime asks the applicant when `handle` returns it, in the
     /// round it was made in. The page shows it on as many screens as it
     /// takes: a capture's instructions, its camera, its review. Its
-    /// capability's `create` makes it, only while `init` runs: after it, the
-    /// call traps. A round's `init` makes at most 64, `with-errors` variants
-    /// included, and the 65th traps: so which one `handle` renders tells at
-    /// most 6 bits. `init` knows no step, so the 64 are every prompt the policy
-    /// may render: for a check of its own, a form with that one error, and
-    /// `handle` shows the first check that fails. `handle` renders one as
-    /// `init` made it, or filled in with the applicant's answers by
+    /// capability's `create` makes it, with `init`'s `on-init-token`. `init`
+    /// knows no step, so it makes every prompt the policy may render. `handle`
+    /// renders one as `init` made it, or with errors under its fields by
+    /// `with-errors` and filled in with the applicant's answers by
     /// `with-values`.
     @since(version = 0.1.0)
     resource prompt {
-        /// The same form with an error under some of its fields, each by its
-        /// key: a text of the policy's catalog, borrowed. Only while `init`
-        /// runs, as every text of a prompt is: `handle` picks among the forms
-        /// `init` made, errors and all, once it has found the answers wrong.
-        /// On a form with errors already, these replace them. Traps after
-        /// `init`, on a key the form lacks or named twice, and on a prompt
-        /// that is not a form.
+        /// The same form with these errors under their fields: `handle` picks
+        /// the ones of the checks it found failing, among those `init` made for
+        /// this form. A form `with-errors` or `with-values` makes is the form
+        /// it was made from. On a form with errors already, these replace
+        /// them. Traps on an error made for another form, on two for one field,
+        /// and on a prompt that is not a form.
         @since(version = 0.1.0)
-        with-errors: func(errors: list<tuple<string, borrow<localized-ref>>>) -> prompt;
+        with-errors: func(errors: list<borrow<field-error>>) -> prompt;
         /// The same form filled in with these answers, each in the field of
         /// its key: the applicant's own, from this form or another of the
         /// session. For `handle`: the policy picks which answers come back; it
@@ -75,6 +79,17 @@ interface prompt {
         /// prompt that is not a form.
         @since(version = 0.1.0)
         with-values: func(values: list<borrow<field-value>>) -> prompt;
+    }
+
+    /// An error `form` may show under its field of `key`: a text of the
+    /// policy's catalog, borrowed. Made with `init`'s token, as every text of a
+    /// prompt is, so which errors `handle` shows is all it picks, never what
+    /// they say. A form shows only the errors made for it. Traps on a prompt
+    /// that is not a form and on a key the form lacks.
+    @since(version = 0.1.0)
+    resource field-error {
+        @since(version = 0.1.0)
+        constructor(token: borrow<on-init-token>, form: borrow<prompt>, key: string, text: borrow<localized-ref>);
     }
 
     /// One field's answer, as the applicant gave it and the platform checked

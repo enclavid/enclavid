@@ -19,10 +19,11 @@ pub(super) fn post_start() -> MethodRouter<Arc<AppState>> {
 }
 
 /// POST /api/v1/sessions/{id}/start/{awaiting_seq} — the page starts the media
-/// prompt the session awaits, as it opens the camera for its steps. The first
-/// start of a wait writes its time before it answers; a later one, after a
-/// reload, keeps it. The answer is the wait as `/connect` gives it: a prompt
-/// with a time limit now with its steps whole and the time left.
+/// prompt the session awaits, as it opens the camera. The first start of a
+/// wait writes its time before it answers; a later one, after a reload or
+/// after the camera was cancelled, keeps it. The answer is the wait as
+/// `/connect` gives it: a prompt with a time limit now with what its capture
+/// asks and the time left.
 ///
 /// The page starts every media prompt, with a limit or not, so whether a
 /// prompt is timed, which its policy chose, is not told by whether a start is

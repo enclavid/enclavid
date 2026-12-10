@@ -9,8 +9,7 @@ interface photo {
     /// A rectangle at the centre of the frame, as large as fits.
     @since(version = 0.2.0)
     record rect-shape {
-        /// Its width:height aspect, held to 0.5–2.0 (1.42 passport, 1.585
-        /// ID-1).
+        /// Its width:height aspect (1.42 passport, 1.585 ID-1).
         aspect: f32,
     }
 
@@ -19,14 +18,11 @@ interface photo {
     @since(version = 0.2.0)
     record oval-shape {
         /// As a fraction of the frame's shorter side, so the oval keeps its
-        /// size on a frame of either orientation; held to 0.1–0.6, where its
-        /// height still fits that side.
+        /// size on a frame of either orientation.
         width: f32,
     }
 
-    /// A shape drawn over the camera. Every guide's numbers are held to their
-    /// ranges where the prompt is built: past those, a guide no longer fits
-    /// the screen or a face.
+    /// A shape drawn over the camera.
     @since(version = 0.2.0)
     variant shape {
         rect(rect-shape),
@@ -49,9 +45,7 @@ interface photo {
     /// fills the oval.
     @since(version = 0.2.0)
     record face-guide {
-        /// The face's width as a fraction of the frame's shorter side; held to
-        /// 0.25–0.6: smaller, the page does not find a face reliably; larger,
-        /// the oval no longer fits.
+        /// The face's width as a fraction of the frame's shorter side.
         width: f32,
     }
 

@@ -19,13 +19,28 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// toolchains' runtimes import beside them, served empty: the environment,
 /// stdio, the filesystem with nothing opened. Nothing of `wasi:sockets` or
 /// `wasi:http`, so a composition importing them is refused.
-pub const HOST_INTERFACES: [&str; 29] = [
+pub const HOST_INTERFACES: [&str; 44] = [
     "enclavid:host/refs@0.1.0",
     "enclavid:host/media@0.1.0",
     TENSORS,
     "enclavid:host-session/session@0.1.0",
-    "enclavid:host-capture/constants@0.1.0",
-    "enclavid:host-disclosure/values@0.1.0",
+    "enclavid:host-prompt/prompt@0.1.0",
+    "enclavid:host-capture/capture@0.2.0",
+    "enclavid:host-capture/constants@0.2.0",
+    EARLIER_CONSTANTS[0],
+    "enclavid:host-form/form@0.1.0",
+    "enclavid:host-form/text-input@0.1.0",
+    "enclavid:host-form/textarea@0.1.0",
+    "enclavid:host-form/email-input@0.1.0",
+    "enclavid:host-form/phone-input@0.1.0",
+    "enclavid:host-form/number-input@0.1.0",
+    "enclavid:host-form/date-picker@0.1.0",
+    "enclavid:host-form/checkbox@0.1.0",
+    "enclavid:host-form/radio-group@0.1.0",
+    "enclavid:host-form/checkbox-group@0.1.0",
+    "enclavid:host-form/dropdown@0.1.0",
+    "enclavid:host-disclosure/disclosure@0.2.0",
+    "enclavid:host-disclosure/values@0.2.0",
     crate::icons::INTERFACE,
     POLICY_PROPS,
     POLICY_DISCLOSURE_FIELDS,
@@ -50,6 +65,11 @@ pub const HOST_INTERFACES: [&str; 29] = [
     "wasi:cli/terminal-stdout@0.2.12",
     "wasi:cli/terminal-stderr@0.2.12",
 ];
+
+/// `enclavid:host-capture/constants` at host-capture's earlier lines, which the
+/// host serves beside the current one: functions alone, the same in each line,
+/// so a plugin built against one of them runs without being built again.
+pub const EARLIER_CONSTANTS: [&str; 1] = ["enclavid:host-capture/constants@0.1.0"];
 
 /// The version the host serves the extension interfaces at, those of every
 /// `enclavid-ext:<slot>` package: one number for them all, so every slot's

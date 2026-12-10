@@ -1,8 +1,9 @@
 package enclavid:host-form@0.1.0;
 
 /// A form: fields the applicant fills in, and the actions that send it. Its
-/// fields are made, and its prompt, only while the policy's `init` runs, so
-/// what the form asks cannot depend on the applicant. The platform checks
+/// fields are made, and its prompt, with the token the policy's `init` is
+/// handed, so what the form asks cannot depend on the applicant: once `init`
+/// has returned, every `create` traps. The platform checks
 /// every answer against its field before the policy sees it. `enclavid:policy`
 /// does not refer to this package: a new line of it moves the policies that
 /// make forms and the plugins that use it, never the policy's contract.
@@ -16,7 +17,7 @@ package enclavid:host-form@0.1.0;
 @since(version = 0.1.0)
 interface form {
     use enclavid:host/refs@0.1.0.{localized-ref, icon-ref};
-    use enclavid:host-prompt/prompt@0.1.0.{navigation, prompt};
+    use enclavid:host-prompt/prompt@0.1.0.{navigation, on-init-token, prompt};
 
     /// One field of a form, made by the `create` of its kind's interface.
     @since(version = 0.1.0)
@@ -151,8 +152,7 @@ interface form {
         actions: list<form-action>,
     }
 
-    /// The form's prompt; its reply is `event::form`. Only while `init` runs:
-    /// after it, the call traps.
+    /// The form's prompt; its reply is `event::form`.
     @since(version = 0.1.0)
-    create: func(spec: form-spec, navigation: option<navigation>) -> prompt;
+    create: func(token: borrow<on-init-token>, spec: form-spec, navigation: option<navigation>) -> prompt;
 }

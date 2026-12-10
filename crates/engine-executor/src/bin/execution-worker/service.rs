@@ -892,6 +892,7 @@ mod tests {
     use engine_executor::{Decision, Prompt};
     use engine_rpc::{ExecError, RunStatus};
     use engine_supervisor::{Exit, ExitCause, SpawnError, SupervisorError};
+    use session_types::Screen;
 
     use super::{round_place, runner_failure};
 
@@ -1006,7 +1007,10 @@ mod tests {
             Ok(RunStatus::Completed(Decision::Approved))
         ));
         let awaiting = child_reply(Ok((
-            Ok(RunStatus::AwaitingInput(Prompt::Media(Default::default()))),
+            Ok(RunStatus::AwaitingInput(Screen {
+                prompt: Prompt::Media(Default::default()),
+                navigation: None,
+            })),
             Exit::known(ExitCause::OutgrewItsMax),
         )))
         .await;

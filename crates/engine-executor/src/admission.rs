@@ -132,9 +132,9 @@ const FD_HEADROOM: u64 = 128;
 /// frame, reasoned from the code rather than measured: the round's own request
 /// until its handler returns — the captures until they are sent, the state frame,
 /// the state opened from it and the guides the event copies from its prompt,
-/// about 16 MiB — a relayed `media_load` blob in both its encodings, the metadata
-/// as `prime` encodes it, and the framed state. About 46 MiB, rounded up. A
-/// larger frame adds to it ([`supervisor_round`]).
+/// about 16.5 MiB — a relayed `media_load` blob in both its encodings, the
+/// metadata as `prime` encodes it, and the framed state. About 47 MiB, rounded
+/// up. A larger frame adds to it ([`supervisor_round`]).
 ///
 /// Reserved rather than held by the kernel. It sits in the supervisor's own
 /// memory group, the root, and a limit there would put the kill on the worker
@@ -277,9 +277,9 @@ const _: () = assert!(DEFAULT_ROUND_HEADROOM_BYTES <= DEFAULT_COMPOSITION_MAX_BY
 /// another round's fill of the same composition, or for a child: its request as
 /// decoded, under the floor's state frame. Captures at their bound, the state
 /// frame, the state opened from it, the guides the event copies from its
-/// prompt, and the props; about 15.8 MiB, rounded up. A larger frame adds to it
+/// prompt, and the props; about 16.5 MiB, rounded up. A larger frame adds to it
 /// ([`queued_round`]).
-const QUEUED_ROUND_BYTES: u64 = 16 * 1024 * 1024;
+const QUEUED_ROUND_BYTES: u64 = 17 * 1024 * 1024;
 
 // A waiting round's reserve holds its request's bulk: the captures, and the
 // state's frame three times — framed, opened from the frame, and as big again

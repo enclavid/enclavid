@@ -134,9 +134,9 @@ interface buttons {
 /// policy's own forms. Each takes the browser's autocomplete where it has a
 /// name for it, is required as `required` says, and is read by the key it
 /// names: the names of `disclosure-fields`' helpers where one fits. Like any
-/// field, made only while the policy's `init` runs: after it, the calls trap.
+/// field, made with the token the policy's `init` is handed.
 interface form-fields {
-    use enclavid:host-prompt/prompt@0.1.0.{calendar-date};
+    use enclavid:host-prompt/prompt@0.1.0.{calendar-date, on-init-token};
     use enclavid:host-form/form@0.1.0.{field, option-style};
 
     /// A document this plugin reads.
@@ -160,51 +160,53 @@ interface form-fields {
     /// "Which document do you have with you?": a radio group, key
     /// `document-type`, of these documents in this order, each with its icon;
     /// its value is the document's name (`id-card`).
-    document-type: func(documents: list<document>, style: option-style, required: bool) -> field;
+    document-type: func(token: borrow<on-init-token>, documents: list<document>, style: option-style, required: bool) -> field;
     /// The given names, as the document writes them; key `given-name`. A
     /// document may have none.
-    given-name: func(required: bool) -> field;
+    given-name: func(token: borrow<on-init-token>, required: bool) -> field;
     /// The family name, as the document writes it; key `family-name`.
-    family-name: func(required: bool) -> field;
+    family-name: func(token: borrow<on-init-token>, required: bool) -> field;
     /// A date picker, key `date-of-birth`, of days no later than `latest`:
     /// for "18 or older", the day 18 years before the round's.
-    date-of-birth: func(latest: option<calendar-date>, required: bool) -> field;
+    date-of-birth: func(token: borrow<on-init-token>, latest: option<calendar-date>, required: bool) -> field;
     /// The country of citizenship: a dropdown of these countries by their
     /// names, its value the code (`DE`); key `nationality`.
-    nationality: func(countries: countries, required: bool) -> field;
+    nationality: func(token: borrow<on-init-token>, countries: countries, required: bool) -> field;
     /// The country of residence, as `nationality`'s; key `residence-country`.
-    residence-country: func(countries: countries, required: bool) -> field;
+    residence-country: func(token: borrow<on-init-token>, countries: countries, required: bool) -> field;
     /// The street and the house, in one line; key `street-address`.
-    street-address: func(required: bool) -> field;
+    street-address: func(token: borrow<on-init-token>, required: bool) -> field;
     /// Key `city`.
-    city: func(required: bool) -> field;
+    city: func(token: borrow<on-init-token>, required: bool) -> field;
     /// Key `postal-code`.
-    postal-code: func(required: bool) -> field;
+    postal-code: func(token: borrow<on-init-token>, required: bool) -> field;
     /// Key `email`.
-    email: func(required: bool) -> field;
+    email: func(token: borrow<on-init-token>, required: bool) -> field;
     /// Key `phone`.
-    phone: func(required: bool) -> field;
+    phone: func(token: borrow<on-init-token>, required: bool) -> field;
 }
 
 /// Ready forms of `form-fields`' fields, with this plugin's texts, each sent
 /// by one primary action, "Continue", its key `continue`. Every field is
-/// required but `given-name`. Made only while the policy's `init` runs, as are
-/// the variants with errors the policy derives from them.
+/// required but `given-name`. Made with the token the policy's `init` is
+/// handed; the errors they show under their fields are the policy's own
+/// `field-error`s, made for the form one returns, by the keys these functions
+/// name.
 interface forms {
-    use enclavid:host-prompt/prompt@0.1.0.{calendar-date, navigation, prompt};
+    use enclavid:host-prompt/prompt@0.1.0.{calendar-date, navigation, on-init-token, prompt};
     use enclavid:host-form/form@0.1.0.{option-style};
     use form-fields.{countries, document};
 
     /// The document question: `document-type` alone, of these documents.
-    document-type: func(documents: list<document>, style: option-style, navigation: option<navigation>) -> prompt;
+    document-type: func(token: borrow<on-init-token>, documents: list<document>, style: option-style, navigation: option<navigation>) -> prompt;
     /// `given-name`, `family-name`, `date-of-birth` no later than `latest`,
     /// and `nationality` of these countries.
-    personal-details: func(countries: countries, latest: option<calendar-date>, navigation: option<navigation>) -> prompt;
+    personal-details: func(token: borrow<on-init-token>, countries: countries, latest: option<calendar-date>, navigation: option<navigation>) -> prompt;
     /// `street-address`, `city`, `postal-code` and `residence-country` of
     /// these countries.
-    address: func(countries: countries, navigation: option<navigation>) -> prompt;
+    address: func(token: borrow<on-init-token>, countries: countries, navigation: option<navigation>) -> prompt;
     /// `email` and `phone`.
-    contacts: func(navigation: option<navigation>) -> prompt;
+    contacts: func(token: borrow<on-init-token>, navigation: option<navigation>) -> prompt;
 }
 
 world well-known {

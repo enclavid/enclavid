@@ -68,16 +68,18 @@ a prompt, a disclosure — never a record itself.
 
 A policy makes the prompts a round may render in `init`, the round's first
 call, before anything of the session reaches it: a capture's by
-`enclavid:host-capture`'s `create`, a form's by `enclavid:host-form`'s, at most
-64 in a round. `init` knows no step, so the 64 are every prompt the policy may
-render: for a check of its own, a form with that one error, and `handle` shows
-the first check that fails. Made outside `init`, a prompt traps. `init` may
-draw the round's random values — a liveness check's guides — read the round's
-time and the consumer's props, mint texts and icons, and call plugins; what
-reads the session or the applicant's material traps there. `handle` then
-returns one of the prompts in `action::render`, as `init` made it or filled in
-with the applicant's answers. The page shows a prompt on as many screens as it
-takes: a capture's instructions, its camera, its review.
+`enclavid:host-capture`'s `create`, a form's by `enclavid:host-form`'s. `init`
+knows no step, so it makes every prompt the policy may render. It is handed an
+`on-init-token`, which every function that makes a prompt, a field of one or an
+error under a field takes: no other call holds one, and it is spent when
+`init` returns, so such a call given it after traps. `init` may draw the
+round's random values — a liveness check's guides — read the round's time and
+the consumer's props, mint texts and icons, and call plugins, a plugin that
+makes prompts taking the token too; what reads the session or the applicant's
+material traps there. `handle` then returns one of the prompts in
+`action::render`, as `init` made it or filled in with the applicant's answers.
+The page shows a prompt on as many screens as it takes: a capture's
+instructions, its camera, its review.
 
 A form's fields are made by the `create` of their kind's interface, one
 interface for each kind, with the rules the kind takes. Its actions are the
@@ -87,14 +89,13 @@ phone's shape — before the policy sees it; a field left empty is checked only
 for being required, and any format of its own is the policy's. A form's reply
 is `event::form`, a `form-submission`: the key of the action that sent it, and
 a `field-value` for each field answered, read with a method for each kind of
-value. A
-`field-value`'s hash, kept in the policy's `state`, brings the answer back in a
-later round. What a prompt says is fixed in `init`, its errors too:
-`with-errors` makes the same form with an error under the fields it names, for
-`handle` to pick when it finds the answers wrong on its own terms. In `handle`,
-`with-values` fills a form in with answers the applicant gave, in it or in
-another form of the session: the policy picks the answers, it never writes
-them.
+value. A `field-value`'s hash, kept in the policy's `state`, brings the answer
+back in a later round. What a prompt says is fixed in `init`, its errors too:
+for each check of its own that a field may fail, `init` makes a `field-error`
+for the form, and `handle`'s `with-errors` shows under the fields the ones it
+found failing. `with-values` fills a form in with answers the applicant gave,
+in it or in another form of the session. The policy picks the errors and the
+answers; it writes neither.
 
 `enclavid:policy` takes its prompts and their answers from
 `enclavid:host-prompt`, a capture's reply from `enclavid:host-capture`, and its

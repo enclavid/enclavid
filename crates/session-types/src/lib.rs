@@ -23,6 +23,12 @@ use serde::{Deserialize, Serialize};
 
 pub use engine_types::compile::{Artifact, CompileFault, InterfaceName, is_wit_name};
 pub use engine_types::props::PropsProblem;
+pub use form::{
+    ActionStyle, Answer, AnswersFull, Autocomplete, CalendarDate, Field, FieldKind, FieldValue,
+    FormAction, FormSpec, FormSubmission, OptionItem, OptionStyle, with_answers,
+};
+
+mod form;
 
 // ---------------------------------------------------------------------
 // CBOR codec for sealed domain blobs
@@ -450,8 +456,9 @@ mod decision_byte {
 }
 
 /// What the frame an encoded `SessionState` is padded to holds above the
-/// policy's state cap: the largest resolved prompt, and CBOR's heads.
-pub const STATE_FRAME_HEADROOM_BYTES: usize = 256 * 1024;
+/// policy's state cap: the largest resolved prompt, the answers the session
+/// keeps, and CBOR's heads.
+pub const STATE_FRAME_HEADROOM_BYTES: usize = 512 * 1024;
 
 /// The plaintext size an encoded `SessionState` is padded to under a state cap
 /// of `state_max` bytes, so the ciphertext the host sees is the same size every
@@ -594,6 +601,15 @@ pub struct SessionState {
     /// The prompt the runtime is currently awaiting input for, if any.
     /// `None` before the first render and after a `finish`.
     pub current_prompt: Option<Prompt>,
+    /// The ways out of the screen the session waits on, beside its prompt:
+    /// the buttons the page shows, and what `/input` takes a `back` or a
+    /// `forward` for. `None` for none.
+    pub navigation: Option<Navigation>,
+    /// The answers the applicant has sent in the session's forms, each once:
+    /// what `field-value`'s constructor finds by its hash in a later round.
+    /// Held to [`MAX_ANSWERS_BYTES`](engine_types::limits::MAX_ANSWERS_BYTES)
+    /// by [`with_answers`].
+    pub answers: Vec<Answer>,
     /// How many times the session has stopped to wait for the applicant's
     /// page, this wait included — `0` before the first. An answer names the
     /// wait it answers by this number, so one composed for an earlier wait —
@@ -604,14 +620,6 @@ pub struct SessionState {
     /// it persists it, whatever the runtime that wrote the rest of this value
     /// put here. Only a wait moves it, so no other write to the session does.
     pub awaiting_seq: u64,
-    /// The steps of the awaited media prompt the page has sent so far, in the
-    /// spec's order: each step's capture already stored as a media blob, kept
-    /// until the last step's arrives and the round runs with them all. Empty
-    /// in any other wait.
-    ///
-    /// api's own, as `awaiting_seq` is: it adds a step as it stores it, and a
-    /// round's write leaves the list empty, whatever the runtime put here.
-    pub sent: Vec<SentStep>,
     /// When the page started the awaited media prompt, in milliseconds since
     /// the Unix epoch by api's clock: set once, by its start, for a prompt
     /// with a time limit; none before, and in any other wait.
@@ -619,20 +627,6 @@ pub struct SessionState {
     /// api's own, as `awaiting_seq` is: a round's write leaves it none,
     /// whatever the runtime put here.
     pub started_at_ms: Option<u64>,
-}
-
-/// One step of the awaited media prompt the page has sent: where its capture's
-/// blob is, and what api read beside it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SentStep {
-    /// The BLAKE3 of the step's blob, which the media store keeps it by.
-    #[serde(with = "serde_bytes")]
-    pub hash: [u8; 32],
-    /// The blob's length, which the media budget counts.
-    pub len: u64,
-    /// Where the page saw each guide held, for a video step; empty for a
-    /// photo.
-    pub guides: Vec<FrameRange>,
 }
 
 // ---------------------------------------------------------------------
@@ -776,32 +770,53 @@ pub enum Decision {
     Review = 3,
 }
 
-/// What the runtime renders to the applicant — the sealed mirror of the
-/// WIT `prompt` variant. Stored as [`SessionState::current_prompt`] so the
-/// next `/input` round can build the matching [`Event`], and so the
+/// What the runtime renders to the applicant: a prompt `init` made, or the
+/// consent screen `handle` made. Stored as [`SessionState::current_prompt`]
+/// so the next `/input` round can build the matching [`Event`], and so the
 /// orchestrator has the fields to seal on an accept without asking the
 /// runtime what they were.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Prompt {
-    /// Capture one artifact; reply arrives as [`Event::Media`].
+    /// One photo or one video; reply arrives as [`Event::Media`].
     Media(MediaSpec),
     /// Consent-to-disclose screen. ON ACCEPT the runtime seals the
     /// carried `fields` to the consumer.
     ConsentDisclosure(Disclosure),
+    /// A form; reply arrives as [`Event::Form`].
+    Form(FormSpec),
 }
 
-/// One consent-and-disclosure — sealed mirror of the WIT `disclosure`
-/// record, with every ref already RESOLVED by the engine at the action
-/// boundary (the WIT refs are store-bound resource handles that can't
-/// cross to the api). `fields` are BOTH what the applicant sees AND, on
-/// accept, the exact set sealed to the consumer. `reason` is bound to
-/// the consent record; `requester` is applicant-facing only. Self-
-/// contained: rendering a read needs no registry / policy component.
+/// The buttons that leave a screen unanswered — sealed mirror of the WIT
+/// `navigation` record, each label resolved.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Navigation {
+    /// The label of the button that leaves backward: [`Event::NavigationBack`].
+    pub back: Option<Localized>,
+    /// The label of the button that leaves forward: [`Event::NavigationForward`].
+    pub forward: Option<Localized>,
+}
+
+/// What the runtime renders — sealed mirror of the WIT `screen` record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Screen {
+    pub prompt: Prompt,
+    pub navigation: Option<Navigation>,
+}
+
+/// One consent-and-disclosure — sealed mirror of the WIT `disclosure-spec`
+/// record, with every ref already RESOLVED by the engine when `create` made
+/// it (the WIT refs are store-bound resource handles that can't cross to the
+/// api). `fields` are BOTH what the applicant sees AND, on accept, the exact
+/// set sealed to the consumer. `reason` is bound to the consent record;
+/// `requester` is applicant-facing only. Self-contained: rendering a read
+/// needs no registry / policy component.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Disclosure {
     pub fields: Vec<DisplayField>,
-    pub reason: Localized,
+    /// None for a screen that gives no reason.
+    pub reason: Option<Localized>,
     pub requester: Localized,
     /// Distinct `disclosure-field` keys the whole composition can
     /// resolve (deduped). The consent screen's covert-channel bound:
@@ -820,39 +835,44 @@ pub enum Event {
     Start,
     /// Reply to [`Prompt::ConsentDisclosure`] — accepted?
     ConsentDisclosure(bool),
-    /// Reply to [`Prompt::Media`] — every step of the spec captured.
+    /// Reply to [`Prompt::Media`] — the capture.
     Media(MediaResult),
-    /// Reply to a [`Prompt::Media`] with a time limit whose steps were not all
-    /// captured within it.
+    /// Reply to a [`Prompt::Media`] with a time limit whose capture was not
+    /// sent within it, or that the applicant left once it was started.
     TimedOut,
+    /// Reply to [`Prompt::Form`] — what the applicant sent.
+    Form(FormSubmission),
+    /// The applicant pressed the screen's back button.
+    NavigationBack,
+    /// The applicant pressed the screen's forward button.
+    NavigationForward,
 }
 
 /// OUTBOUND from the policy reducer — sealed mirror of the WIT `action`
 /// variant.
+// One a round: not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     /// Result-producing → applicant; reply is a future [`Event`].
-    Render(Prompt),
+    Render(Screen),
     /// Terminal.
     Finish(Decision),
 }
 
-/// The captures of one `media-spec` — sealed mirror of the WIT
-/// `media-result` record.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// The capture of one `media-spec`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MediaResult {
-    /// One capture for each step of the spec, in its order. Bounded on the
-    /// way in, by count and by bytes: a `Vec` decoded with no bound is a
-    /// peer's choice of how much this side allocates.
-    #[serde(deserialize_with = "captures::deserialize")]
-    pub captures: Vec<Capture>,
+    /// Bounded on the way in, by bytes: a blob decoded with no bound is a
+    /// peer's choice of how much this side holds.
+    #[serde(deserialize_with = "capture::deserialize")]
+    pub capture: Capture,
 }
 
 impl MediaResult {
-    /// The applicant's material, one blob for each capture, in order.
-    pub fn blobs(&self) -> impl Iterator<Item = &[u8]> {
-        self.captures.iter().map(Capture::bytes)
+    /// The applicant's material: the capture's blob.
+    pub fn blob(&self) -> &[u8] {
+        self.capture.bytes()
     }
 }
 
@@ -860,25 +880,19 @@ impl MediaResult {
 // Capture / media
 // ---------------------------------------------------------------------
 
-/// Bytes one [`MediaResult`] may carry in all, its captures' blobs summed.
+/// Bytes one [`MediaResult`] may carry: its capture's blob.
 ///
 /// Derived from what api will accept at ingress, not chosen: the applicant's
 /// multipart body is capped at `enclavid_api::limits::APPLICANT_INPUT_BODY_LIMIT`,
-/// and this is that limit, counted the way it is counted at ingress. A per-blob
-/// cap is deliberately not a second number: api admits a body of this size
-/// whatever shape it has, so a tighter per-blob rule would be one this side
-/// invented and the other side does not enforce.
+/// and this is that limit, counted the way it is counted at ingress.
 ///
 /// It is restated here, away from api, because the party that must enforce it is
 /// the execution-worker, which accepts any attested guest: "api already capped
-/// the body" is a claim about a peer the worker cannot identify. So is the count,
-/// [`MAX_CAPTURE_STEPS`](engine_types::limits::MAX_CAPTURE_STEPS): a body of this
-/// size made of empty parts would otherwise be hundreds of thousands of captures,
-/// each a blob write and a WIT resource in the round.
+/// the body" is a claim about a peer the worker cannot identify.
 pub const MAX_MEDIA_BYTES: usize = 12 * 1024 * 1024;
 
-/// One step's capture, of the kind the step asked for — sealed mirror of the
-/// WIT `capture` variant.
+/// A capture, of the kind its spec asked for — sealed mirror of the WIT
+/// `capture` variant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Capture {
     Photo(PhotoCapture),
@@ -895,7 +909,7 @@ impl Capture {
     }
 }
 
-/// A photo step's capture — sealed mirror of the WIT `photo-capture` record.
+/// A photo's capture — sealed mirror of the WIT `photo-capture` record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhotoCapture {
@@ -903,11 +917,11 @@ pub struct PhotoCapture {
     /// [`SessionState::state`].
     #[serde(with = "serde_bytes")]
     pub photo: Vec<u8>,
-    /// The step's own guide, which api copies from the prompt.
+    /// The prompt's own guide, which api copies from it.
     pub guide: Option<PhotoGuide>,
 }
 
-/// A video step's capture — sealed mirror of the WIT `video-capture` record.
+/// A video's capture — sealed mirror of the WIT `video-capture` record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoCapture {
@@ -915,17 +929,17 @@ pub struct VideoCapture {
     /// string — see [`SessionState::state`].
     #[serde(with = "serde_bytes")]
     pub video: Vec<u8>,
-    /// One range for each guide of the step, in its order. Bounded on the way
-    /// in.
+    /// One range for each guide of the prompt, in its order. Bounded on the
+    /// way in.
     #[serde(deserialize_with = "guides::deserialize")]
     pub guides: Vec<FrameRange>,
 }
 
-/// Where the page saw one guide of a video step held, by frame index into the
+/// Where the page saw one guide of a video held, by frame index into the
 /// video — sealed mirror of the WIT `frame-range` record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrameRange {
-    /// The step's own guide, which api copies from the prompt.
+    /// The prompt's own guide, which api copies from it.
     pub guide: VideoGuide,
     /// The first frame the guide was held in: the page's word.
     pub first: u32,
@@ -933,52 +947,22 @@ pub struct FrameRange {
     pub last: u32,
 }
 
-/// The decoder for [`MediaResult::captures`]: at most
-/// [`MAX_CAPTURE_STEPS`](engine_types::limits::MAX_CAPTURE_STEPS) captures, of
-/// at most [`MAX_MEDIA_BYTES`] together.
-mod captures {
-    use engine_types::limits::MAX_CAPTURE_STEPS;
-    use serde::de::{self, SeqAccess, Visitor};
+/// The decoder for [`MediaResult::capture`]: a blob of at most
+/// [`MAX_MEDIA_BYTES`].
+mod capture {
+    use serde::Deserialize;
+    use serde::de;
 
     use super::{Capture, MAX_MEDIA_BYTES};
 
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
-        d: D,
-    ) -> Result<Vec<Capture>, D::Error> {
-        struct Captures;
-
-        impl<'de> Visitor<'de> for Captures {
-            type Value = Vec<Capture>;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(f, "at most {MAX_CAPTURE_STEPS} captures")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                // NOT `with_capacity(seq.size_hint())`: the hint is the sender's
-                // claim, and reserving against it is the allocation this bound
-                // exists to refuse. It grows into what actually arrives.
-                let mut out: Vec<Capture> = Vec::new();
-                let mut total = 0usize;
-                while let Some(capture) = seq.next_element::<Capture>()? {
-                    if out.len() == MAX_CAPTURE_STEPS {
-                        return Err(de::Error::custom(format!(
-                            "more than {MAX_CAPTURE_STEPS} captures"
-                        )));
-                    }
-                    total = total.saturating_add(capture.bytes().len());
-                    if total > MAX_MEDIA_BYTES {
-                        return Err(de::Error::custom(format!(
-                            "captures over {MAX_MEDIA_BYTES} bytes"
-                        )));
-                    }
-                    out.push(capture);
-                }
-                Ok(out)
-            }
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Capture, D::Error> {
+        let capture = Capture::deserialize(d)?;
+        if capture.bytes().len() > MAX_MEDIA_BYTES {
+            return Err(de::Error::custom(format!(
+                "a capture over {MAX_MEDIA_BYTES} bytes"
+            )));
         }
-
-        d.deserialize_seq(Captures)
+        Ok(capture)
     }
 }
 
@@ -1021,38 +1005,41 @@ mod guides {
     }
 }
 
-/// Spec for one media render — sealed mirror of the WIT `media-spec` record.
+/// Spec for one media render, one capture — sealed mirror of the WIT
+/// `media-spec` record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MediaSpec {
+    /// The title on every screen of the capture.
     pub label: Localized,
-    pub captures: Vec<CaptureStep>,
-    /// The seconds the applicant has for every step together, from when the
-    /// page starts them; none for no limit.
+    /// Resolved icon NAME (locale-agnostic) the applicant frontend
+    /// dispatches; `None` when the spec declared no icon.
+    pub icon: Option<String>,
+    /// What the applicant is about to do, shown before the camera turns on.
+    pub instructions: Localized,
+    /// The short text over the camera.
+    pub camera_label: Localized,
+    pub camera: CameraFacing,
+    pub kind: CaptureKind,
+    /// The seconds the applicant has for the capture, from when the page
+    /// starts it; none for no limit.
     pub time_limit_secs: Option<u16>,
 }
 
-/// One step of a capture — sealed mirror of the WIT `capture-step` record.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CaptureStep {
-    /// Resolved icon NAME (locale-agnostic) the applicant frontend
-    /// dispatches; `None` when the step declared no icon.
-    pub icon: Option<String>,
-    pub instructions: Localized,
-    pub label: Localized,
-    pub camera: CameraFacing,
-    pub kind: CaptureKind,
-}
-
-/// What one capture step records — sealed mirror of the WIT `capture-kind`
-/// variant.
+/// What a capture records — sealed mirror of the WIT `capture-kind` variant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CaptureKind {
     Photo(PhotoSpec),
     Video(VideoSpec),
 }
 
-/// A photo step — sealed mirror of the WIT `photo-spec` record.
+impl Default for CaptureKind {
+    fn default() -> Self {
+        CaptureKind::Photo(PhotoSpec::default())
+    }
+}
+
+/// A photo asked — sealed mirror of the WIT `photo-spec` record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhotoSpec {
@@ -1061,7 +1048,7 @@ pub struct PhotoSpec {
     pub review_hint: Option<Localized>,
 }
 
-/// A video step — sealed mirror of the WIT `video-spec` record.
+/// A video asked — sealed mirror of the WIT `video-spec` record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoSpec {
@@ -1249,12 +1236,12 @@ pub use engine_types::text::{Localized, Translation};
 
 #[cfg(test)]
 mod media_tests {
-    use engine_types::limits::{MAX_CAPTURE_STEPS, MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
+    use engine_types::limits::{MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
 
     use super::*;
 
-    fn media(captures: Vec<Capture>) -> Vec<u8> {
-        encode(&MediaResult { captures }).expect("a media result encodes")
+    fn media(capture: Capture) -> Vec<u8> {
+        encode(&MediaResult { capture }).expect("a media result encodes")
     }
 
     /// A capture of `photo`, taken to the face guide.
@@ -1282,22 +1269,22 @@ mod media_tests {
         })
     }
 
-    /// The ordinary shape survives the codec unchanged — captures keep their
-    /// order, their kinds and their bytes.
+    /// The ordinary shape survives the codec unchanged — the capture keeps its
+    /// kind and its bytes.
     #[test]
     fn a_media_result_round_trips() {
-        let captures = vec![
-            photo(vec![0xFF, 0xD8, 0xFF]),
-            Capture::Photo(PhotoCapture::default()),
-            video(vec![0x1A, 0x45, 0xDF, 0xA3], 2),
-        ];
-        let back: MediaResult = decode(&media(captures.clone())).expect("it decodes");
-        assert_eq!(back.captures, captures);
-        let blobs: Vec<&[u8]> = back.blobs().collect();
-        assert_eq!(
-            blobs,
-            [&[0xFF, 0xD8, 0xFF][..], &[], &[0x1A, 0x45, 0xDF, 0xA3]]
-        );
+        for (capture, blob) in [
+            (photo(vec![0xFF, 0xD8, 0xFF]), &[0xFF, 0xD8, 0xFF][..]),
+            (Capture::Photo(PhotoCapture::default()), &[][..]),
+            (
+                video(vec![0x1A, 0x45, 0xDF, 0xA3], 2),
+                &[0x1A, 0x45, 0xDF, 0xA3][..],
+            ),
+        ] {
+            let back: MediaResult = decode(&media(capture.clone())).expect("it decodes");
+            assert_eq!(back.capture, capture);
+            assert_eq!(back.blob(), blob);
+        }
     }
 
     /// Each blob crosses as ONE CBOR byte string, so a capture costs its own
@@ -1307,7 +1294,7 @@ mod media_tests {
     #[test]
     fn a_capture_costs_its_own_length_on_the_wire() {
         for capture in [photo(vec![0x80u8; 1024]), video(vec![0x80u8; 1024], 0)] {
-            let encoded = media(vec![capture]);
+            let encoded = media(capture);
             assert!(
                 encoded.len() < 1024 + 64,
                 "a 1 KiB capture encoded to {} bytes — not a byte string",
@@ -1316,34 +1303,22 @@ mod media_tests {
         }
     }
 
-    /// The count bound, refused at the decoder rather than trusted upstream.
+    /// The byte bound, refused at the decoder rather than trusted upstream, for
+    /// both kinds.
     #[test]
-    fn more_captures_than_a_spec_has_steps_are_refused() {
-        let captures = vec![photo(vec![7u8]); MAX_CAPTURE_STEPS + 1];
-        assert!(decode::<MediaResult>(&media(captures)).is_err());
-        // And the boundary itself still decodes, so the cap is a ceiling and not
-        // an off-by-one.
-        let captures = vec![photo(vec![7u8]); MAX_CAPTURE_STEPS];
-        assert!(decode::<MediaResult>(&media(captures)).is_ok());
+    fn a_capture_over_the_ingress_budget_is_refused() {
+        for kind in [photo as fn(Vec<u8>) -> Capture, |v| video(v, 1)] {
+            assert!(decode::<MediaResult>(&media(kind(vec![0u8; MAX_MEDIA_BYTES]))).is_ok());
+            assert!(decode::<MediaResult>(&media(kind(vec![0u8; MAX_MEDIA_BYTES + 1]))).is_err());
+        }
     }
 
-    /// The aggregate bound. Split across several captures, and across both
-    /// kinds, because a sender that wants the allocation will not put it in one.
+    /// A video's ranges are bounded too, at as many as a video has guides.
     #[test]
-    fn captures_over_the_ingress_budget_are_refused() {
-        let chunk = MAX_MEDIA_BYTES / 4;
-        let mut captures = vec![photo(vec![0u8; chunk]); 4];
-        assert!(decode::<MediaResult>(&media(captures.clone())).is_ok());
-        captures.push(video(vec![0u8; 1], 1));
-        assert!(decode::<MediaResult>(&media(captures)).is_err());
-    }
-
-    /// A video's ranges are bounded too, at as many as a step has guides.
-    #[test]
-    fn more_ranges_than_a_step_has_guides_are_refused() {
-        let over = media(vec![video(vec![], MAX_VIDEO_GUIDES + 1)]);
+    fn more_ranges_than_a_video_has_guides_are_refused() {
+        let over = media(video(vec![], MAX_VIDEO_GUIDES + 1));
         assert!(decode::<MediaResult>(&over).is_err());
-        let at = media(vec![video(vec![], MAX_VIDEO_GUIDES)]);
+        let at = media(video(vec![], MAX_VIDEO_GUIDES));
         assert!(decode::<MediaResult>(&at).is_ok());
     }
 
@@ -1361,10 +1336,10 @@ mod media_tests {
                 first: 3,
                 last: 9,
             };
-            media(vec![Capture::Video(VideoCapture {
+            media(Capture::Video(VideoCapture {
                 video: vec![],
                 guides: vec![range],
-            })])
+            }))
         };
         assert!(decode::<MediaResult>(&flashes(MAX_FLASH_COLORS + 1)).is_err());
         assert!(decode::<MediaResult>(&flashes(MAX_FLASH_COLORS)).is_ok());

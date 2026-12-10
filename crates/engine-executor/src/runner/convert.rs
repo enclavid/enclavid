@@ -1,50 +1,47 @@
-//! WIT ⇄ sealed-domain conversions for the reducer boundary.
+//! WIT ⇄ sealed-domain conversions.
 //!
 //! Direction map:
 //!   * inbound  — domain [`Event`] → WIT `event` (fed to `handle`).
-//!   * outbound — WIT `prompt` → domain [`Prompt`], WIT `decision` →
-//!     domain [`Decision`].
+//!   * outbound — WIT `media-spec` → domain [`MediaSpec`](DMediaSpec), as
+//!     `capture.create` makes a prompt of it; WIT `navigation` → domain
+//!     [`Navigation`](DNavigation); WIT `decision` → domain [`Decision`](DDecision).
 //!
-//! Every embedded ref a rendered prompt carries (consent field
-//! key/label, reason / requester, media labels / instructions / icons)
-//! is an unforgeable WIT `resource` handle into the run's
-//! [`ResourceTable`]. The policy can't fabricate one, so there is
-//! nothing to validate here — instead the engine DEREFERENCES each
-//! handle to the resolved data the host minted (translations / icon
-//! name / DF key) and builds the self-contained sealed [`Prompt`]. The
-//! store-bound handles can't cross the engine→api seam, so this deref is
-//! the single point resolution happens; the api later only picks a
-//! locale from the carried translation sets. Disclosure field-count and
-//! value-length limits are enforced here, at the build seam.
+//! Every embedded ref a prompt carries (media labels / instructions / icons,
+//! a form's texts, a consent screen's keys and labels) is an unforgeable WIT
+//! `resource` handle into the run's [`ResourceTable`]. The policy can't
+//! fabricate one, so there is nothing to validate here — instead the engine
+//! DEREFERENCES each handle to the resolved data the host minted
+//! (translations / icon name / DF key) when the prompt is made, and the
+//! prompt's own handle carries it resolved. The store-bound handles can't
+//! cross the engine→api seam, so this deref is where resolution happens; the
+//! api later only picks a locale from the carried translation sets.
 
 use wasmtime::component::{Resource, ResourceTable};
 
 use session_types::{
-    CameraFacing as DCameraFacing, Capture, CaptureKind as DCaptureKind,
-    CaptureStep as DCaptureStep, Color as DColor, Decision as DDecision, Disclosure as DDisclosure,
-    DisplayField as DDisplayField, Event, FaceFlashesGuide as DFaceFlashesGuide,
-    FaceGuide as DFaceGuide, FrameRange, HeadTurnGuide as DHeadTurnGuide, Localized as DLocalized,
-    MediaSpec as DMediaSpec, OvalShape as DOvalShape, PhotoFaceGuide as DPhotoFaceGuide,
+    CameraFacing as DCameraFacing, Capture, CaptureKind as DCaptureKind, Color as DColor,
+    Decision as DDecision, Event, FaceFlashesGuide as DFaceFlashesGuide, FaceGuide as DFaceGuide,
+    FrameRange, HeadTurnGuide as DHeadTurnGuide, Localized as DLocalized, MediaSpec as DMediaSpec,
+    Navigation as DNavigation, OvalShape as DOvalShape, PhotoFaceGuide as DPhotoFaceGuide,
     PhotoGuide as DPhotoGuide, PhotoShapeGuide as DPhotoShapeGuide, PhotoSpec as DPhotoSpec,
-    Prompt, RectShape as DRectShape, Shape as DShape, VideoGuide as DVideoGuide,
+    RectShape as DRectShape, Shape as DShape, VideoGuide as DVideoGuide,
     VideoShapeGuide as DVideoShapeGuide, VideoSpec as DVideoSpec,
 };
 
-use crate::embedded::{
-    DisclosureFieldKeyRef, DisclosureFieldValueRef, EmbeddedRegistry, IconRef, LocalizedRef,
-};
+use crate::embedded::{DisclosureFieldKeyRef, DisclosureFieldValueRef, IconRef, LocalizedRef};
 use crate::enclavid::host_capture::{
     capture as wit_capture, photo as wit_photo, video as wit_video,
 };
+use crate::enclavid::host_prompt::prompt as wit_prompt;
 use crate::enclavid::policy::types as wit_policy;
 use crate::limits::{
     GUIDE_ASPECT_MAX, GUIDE_ASPECT_MIN, GUIDE_FACE_WIDTH_MAX, GUIDE_FACE_WIDTH_MIN,
     GUIDE_FLASH_MS_MAX, GUIDE_FLASH_MS_MIN, GUIDE_GRACE_MS_MAX, GUIDE_HEAD_TURN_DEGREES_MAX,
-    GUIDE_HOLD_MS_MAX, GUIDE_OVAL_WIDTH_MAX, GUIDE_OVAL_WIDTH_MIN, MAX_CAPTURE_STEPS,
-    MAX_CONSENT_FIELDS, MAX_FLASH_COLORS, MAX_VALUE_LENGTH, MAX_VIDEO_GUIDES,
+    GUIDE_HOLD_MS_MAX, GUIDE_OVAL_WIDTH_MAX, GUIDE_OVAL_WIDTH_MIN, MAX_FLASH_COLORS,
+    MAX_VIDEO_GUIDES,
 };
 use crate::media::{PhotoRep, VideoRep};
-use crate::sanitize;
+use crate::prompt::FieldValueRep;
 
 // ---------------------------------------------------------------------
 // Inbound: domain Event → WIT event (a shape's text minted anew)
@@ -55,8 +52,8 @@ use crate::sanitize;
 /// each capture is content-addressed (BLAKE3) and pushed into the run's
 /// [`ResourceTable`] host-side as an unforgeable `photo` or `video` handle,
 /// minted "warm": the bytes are in hand from `/input`, so no lazy pull is
-/// needed. The policy receives one capture per step and forwards it to a
-/// plugin. Minting handles needs `&mut table`, so this runs before the `handle`
+/// needed. The policy receives the capture and forwards it to a plugin.
+/// Minting handles needs `&mut table`, so this runs before the `handle`
 /// call while the store is otherwise idle.
 ///
 /// The `(hash, bytes)` pairs are NOT reported back. The orchestrator sent these
@@ -70,32 +67,37 @@ pub fn event_to_wit(
     Ok(match event {
         Event::Start => wit_policy::Event::Start,
         Event::ConsentDisclosure(accepted) => wit_policy::Event::ConsentDisclosure(accepted),
-        Event::Media(result) => {
-            let mut captures = Vec::with_capacity(result.captures.len());
-            for capture in result.captures {
-                captures.push(match capture {
-                    Capture::Photo(capture) => {
-                        let photo = table.push(PhotoRep::warm(capture.photo))?;
-                        let guide = match capture.guide {
-                            Some(guide) => Some(photo_guide_to_wit(guide, table)?),
-                            None => None,
-                        };
-                        wit_policy::Capture::Photo(wit_policy::PhotoCapture { photo, guide })
-                    }
-                    Capture::Video(capture) => {
-                        let video = table.push(VideoRep::warm(capture.video))?;
-                        let guides = capture
-                            .guides
-                            .into_iter()
-                            .map(|range| frame_range_to_wit(range, table))
-                            .collect::<wasmtime::Result<_>>()?;
-                        wit_policy::Capture::Video(wit_policy::VideoCapture { video, guides })
-                    }
-                });
+        Event::Media(result) => wit_policy::Event::Media(Ok(match result.capture {
+            Capture::Photo(capture) => {
+                let photo = table.push(PhotoRep::warm(capture.photo))?;
+                let guide = match capture.guide {
+                    Some(guide) => Some(photo_guide_to_wit(guide, table)?),
+                    None => None,
+                };
+                wit_policy::Capture::Photo(wit_policy::PhotoCapture { photo, guide })
             }
-            wit_policy::Event::Media(Ok(captures))
-        }
+            Capture::Video(capture) => {
+                let video = table.push(VideoRep::warm(capture.video))?;
+                let guides = capture
+                    .guides
+                    .into_iter()
+                    .map(|range| frame_range_to_wit(range, table))
+                    .collect::<wasmtime::Result<_>>()?;
+                wit_policy::Capture::Video(wit_policy::VideoCapture { video, guides })
+            }
+        })),
         Event::TimedOut => wit_policy::Event::Media(Err(wit_policy::MediaError::TimedOut)),
+        // Each answer a handle of its own, holding it as the applicant sent it.
+        Event::Form(submission) => wit_policy::Event::Form(wit_policy::FormSubmission {
+            action: submission.action,
+            values: submission
+                .values
+                .into_iter()
+                .map(|answer| Ok((answer.key.clone(), table.push(FieldValueRep(answer))?)))
+                .collect::<wasmtime::Result<_>>()?,
+        }),
+        Event::NavigationBack => wit_policy::Event::NavigationBack,
+        Event::NavigationForward => wit_policy::Event::NavigationForward,
     })
 }
 
@@ -175,47 +177,55 @@ fn shape_to_wit(shape: DShape) -> wit_photo::Shape {
 // ---------------------------------------------------------------------
 
 /// Read a `localized-ref` handle into the text it resolved to.
-fn localized(table: &ResourceTable, r: &Resource<LocalizedRef>) -> wasmtime::Result<DLocalized> {
+pub(crate) fn localized(
+    table: &ResourceTable,
+    r: &Resource<LocalizedRef>,
+) -> wasmtime::Result<DLocalized> {
     Ok(table.get(r)?.0.clone())
 }
 
+/// Read an optional `localized-ref` handle into the text it resolved to.
+pub(crate) fn localized_opt(
+    table: &ResourceTable,
+    r: &Option<Resource<LocalizedRef>>,
+) -> wasmtime::Result<Option<DLocalized>> {
+    r.as_ref().map(|r| localized(table, r)).transpose()
+}
+
 /// Read an `icon-ref` handle into the resolved icon name.
-fn icon_name(table: &ResourceTable, r: &Resource<IconRef>) -> wasmtime::Result<String> {
+pub(crate) fn icon_name(table: &ResourceTable, r: &Resource<IconRef>) -> wasmtime::Result<String> {
     Ok(table.get(r)?.0.clone())
 }
 
 /// Read a `disclosure-field-key-ref` handle into the resolved machine key.
-fn df_key(table: &ResourceTable, r: &Resource<DisclosureFieldKeyRef>) -> wasmtime::Result<String> {
+pub(crate) fn df_key(
+    table: &ResourceTable,
+    r: &Resource<DisclosureFieldKeyRef>,
+) -> wasmtime::Result<String> {
     Ok(table.get(r)?.0.clone())
 }
 
 /// Read a `disclosure-field-value-ref` handle into the value it was minted
 /// with.
-fn df_value(
+pub(crate) fn df_value(
     table: &ResourceTable,
     r: &Resource<DisclosureFieldValueRef>,
 ) -> wasmtime::Result<String> {
     Ok(table.get(r)?.0.clone())
 }
 
-// ---------------------------------------------------------------------
-// Outbound: WIT prompt → domain Prompt (resolved)
-// ---------------------------------------------------------------------
-
-/// Lift a rendered WIT `prompt` into the domain [`Prompt`] persisted as
-/// `current_prompt`, resolving every ref handle it carries. `embedded`
-/// is consulted only for the disclosure's `total_declared` count.
-pub fn prompt_to_domain(
-    prompt: wit_policy::Prompt,
+/// A prompt's buttons out, their labels resolved.
+pub(crate) fn navigation_to_domain(
+    navigation: &Option<wit_prompt::Navigation>,
     table: &ResourceTable,
-    embedded: &EmbeddedRegistry,
-) -> wasmtime::Result<Prompt> {
-    match prompt {
-        wit_policy::Prompt::Media(spec) => Ok(Prompt::Media(media_spec_to_domain(spec, table)?)),
-        wit_policy::Prompt::ConsentDisclosure(d) => Ok(Prompt::ConsentDisclosure(
-            disclosure_to_domain(d, table, embedded)?,
-        )),
-    }
+) -> wasmtime::Result<Option<DNavigation>> {
+    let Some(navigation) = navigation else {
+        return Ok(None);
+    };
+    Ok(Some(DNavigation {
+        back: localized_opt(table, &navigation.back)?,
+        forward: localized_opt(table, &navigation.forward)?,
+    }))
 }
 
 pub fn decision_to_domain(d: wit_policy::Decision) -> DDecision {
@@ -228,91 +238,22 @@ pub fn decision_to_domain(d: wit_policy::Decision) -> DDecision {
 }
 
 // ---------------------------------------------------------------------
-// Consent disclosure — resolve + sanitise + lower
-// ---------------------------------------------------------------------
-
-/// Resolve refs on a consent-disclosure render and lower it. Enforces the
-/// field-count and value-length limits (a breach is a covert-channel
-/// attempt or a policy bug, not user input, so it traps). `value` is
-/// sanitised; `key` / `label` / `reason` / `requester` are resolved from
-/// their ref handles.
-fn disclosure_to_domain(
-    d: wit_policy::Disclosure,
-    table: &ResourceTable,
-    embedded: &EmbeddedRegistry,
-) -> wasmtime::Result<DDisclosure> {
-    if d.fields.len() > MAX_CONSENT_FIELDS {
-        return Err(wasmtime::Error::msg(format!(
-            "consent-disclosure exceeds {MAX_CONSENT_FIELDS} fields"
-        )));
-    }
-    let mut fields = Vec::with_capacity(d.fields.len());
-    for f in d.fields {
-        let value = df_value(table, &f.value)?;
-        if value.len() > MAX_VALUE_LENGTH {
-            return Err(wasmtime::Error::msg(format!(
-                "consent-disclosure value exceeds {MAX_VALUE_LENGTH} bytes"
-            )));
-        }
-        fields.push(DDisplayField {
-            key: df_key(table, &f.key)?,
-            label: localized(table, &f.label)?,
-            value: sanitize::sanitize_string(&value),
-        });
-    }
-    Ok(DDisclosure {
-        fields,
-        reason: localized(table, &d.reason)?,
-        requester: localized(table, &d.requester)?,
-        total_declared: embedded.disclosure_fields.distinct_declared_count(),
-    })
-}
-
-// ---------------------------------------------------------------------
 // Media spec — resolve + lower
 // ---------------------------------------------------------------------
 
-/// Resolve refs on a media render and lower it. A spec of no steps, or of
-/// more than [`MAX_CAPTURE_STEPS`], a time limit of no seconds, a video step
-/// of no guides, or of more than [`MAX_VIDEO_GUIDES`], and flashes of no
+/// Resolve refs on a media spec and lower it. A time limit of no seconds, a
+/// video of no guides, or of more than [`MAX_VIDEO_GUIDES`], and flashes of no
 /// colours, or of more than [`MAX_FLASH_COLORS`], trap: none is an applicant's
 /// doing.
-fn media_spec_to_domain(
-    spec: wit_capture::MediaSpec,
+pub(crate) fn media_spec_to_domain(
+    s: wit_capture::MediaSpec,
     table: &ResourceTable,
 ) -> wasmtime::Result<DMediaSpec> {
-    if spec.captures.is_empty() {
-        return Err(wasmtime::Error::msg(
-            "media render spec has no capture steps",
-        ));
-    }
-    if spec.captures.len() > MAX_CAPTURE_STEPS {
-        return Err(wasmtime::Error::msg(format!(
-            "media render spec exceeds {MAX_CAPTURE_STEPS} capture steps"
-        )));
-    }
-    if spec.time_limit_secs == Some(0) {
+    if s.time_limit_secs == Some(0) {
         return Err(wasmtime::Error::msg(
             "media render spec has a time limit of no seconds",
         ));
     }
-    let label = localized(table, &spec.label)?;
-    let captures = spec
-        .captures
-        .into_iter()
-        .map(|c| capture_step_to_domain(c, table))
-        .collect::<wasmtime::Result<Vec<_>>>()?;
-    Ok(DMediaSpec {
-        label,
-        captures,
-        time_limit_secs: spec.time_limit_secs,
-    })
-}
-
-fn capture_step_to_domain(
-    s: wit_capture::CaptureStep,
-    table: &ResourceTable,
-) -> wasmtime::Result<DCaptureStep> {
     let icon = match &s.icon {
         Some(r) => Some(icon_name(table, r)?),
         None => None,
@@ -330,11 +271,11 @@ fn capture_step_to_domain(
         }),
         wit_capture::CaptureKind::Video(video) => {
             if video.guides.is_empty() {
-                return Err(wasmtime::Error::msg("a video capture step has no guides"));
+                return Err(wasmtime::Error::msg("a video capture has no guides"));
             }
             if video.guides.len() > MAX_VIDEO_GUIDES {
                 return Err(wasmtime::Error::msg(format!(
-                    "a video capture step exceeds {MAX_VIDEO_GUIDES} guides"
+                    "a video capture exceeds {MAX_VIDEO_GUIDES} guides"
                 )));
             }
             DCaptureKind::Video(DVideoSpec {
@@ -346,12 +287,14 @@ fn capture_step_to_domain(
             })
         }
     };
-    Ok(DCaptureStep {
+    Ok(DMediaSpec {
+        label: localized(table, &s.label)?,
         icon,
         instructions: localized(table, &s.instructions)?,
-        label: localized(table, &s.label)?,
+        camera_label: localized(table, &s.camera_label)?,
         camera: camera_to_domain(s.camera),
         kind,
+        time_limit_secs: s.time_limit_secs,
     })
 }
 
@@ -743,20 +686,15 @@ mod tests {
             shape: DShape::Oval(DOvalShape { width: 0.5 }),
             label: text("Your face"),
         });
-        let event = Event::Media(session_types::MediaResult {
-            captures: vec![photo(Some(shape)), photo(None)],
-        });
-        let wit_policy::Event::Media(Ok(captures)) = event_to_wit(&mut table, event).unwrap()
-        else {
-            panic!("not the media reply");
+        let mut reply = |capture| {
+            let event = Event::Media(session_types::MediaResult { capture });
+            match event_to_wit(&mut table, event).unwrap() {
+                wit_policy::Event::Media(Ok(wit_policy::Capture::Photo(photo))) => photo,
+                _ => panic!("not the photo's reply"),
+            }
         };
-        let [
-            wit_policy::Capture::Photo(shaped),
-            wit_policy::Capture::Photo(bare),
-        ] = captures.as_slice()
-        else {
-            panic!("not the two photos");
-        };
+        let shaped = reply(photo(Some(shape)));
+        let bare = reply(photo(None));
         let Some(wit_photo::Guide::Shape(guide)) = &shaped.guide else {
             panic!("the guide is not the prompt's");
         };

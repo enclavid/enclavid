@@ -17,11 +17,13 @@ use serde::Serialize;
 
 use engine_types::limits::GUIDE_OVAL_ASPECT;
 use session_types::{
-    CameraFacing, CaptureKind, CaptureStep, Disclosure as PromptDisclosure, MAX_MEDIA_BYTES,
-    MediaSpec, PhotoGuide, Prompt, SentStep, Shape, VideoGuide,
+    ActionStyle, Autocomplete, CalendarDate, CameraFacing, CaptureKind,
+    Disclosure as PromptDisclosure, Field, FieldKind, FieldValue, FormSpec, Localized,
+    MAX_MEDIA_BYTES, MediaSpec, Navigation, OptionItem, OptionStyle, PhotoGuide, Prompt,
+    SessionState, Shape, VideoGuide,
 };
 // The run outcome comes back from the execution-worker as the `engine_rpc::RunStatus`
-// wire mirror (it wraps the same session_types `Prompt` / `Decision`).
+// wire mirror (it wraps the same session_types `Screen` / `Decision`).
 use engine_rpc::RunStatus;
 
 use crate::dto::{self, DecisionView};
@@ -30,6 +32,8 @@ use crate::locale::Locale;
 /// Response for run-triggering endpoints (`init`, `input`). Internally-tagged
 /// enum — the `status` field carries the variant discriminator, other fields
 /// carry variant-specific payload.
+// One a request: not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SessionProgress {
@@ -42,7 +46,17 @@ pub enum SessionProgress {
         /// an answer to an earlier wait is refused with the one that is current.
         awaiting_seq: u64,
         request: RequestView,
+        navigation: NavigationView,
     },
+}
+
+/// The buttons that leave the screen unanswered, each as its label in the
+/// request's locale; none where the screen has no such button. A press is
+/// sent to `input/{awaiting_seq}/back` or `.../forward`.
+#[derive(Serialize)]
+pub struct NavigationView {
+    pub back: Option<String>,
+    pub forward: Option<String>,
 }
 
 /// As JSON, as long whichever the verdict — see
@@ -63,43 +77,55 @@ impl IntoResponse for SessionProgress {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RequestView {
-    /// All capture flows (passport, ID card, driver's license,
-    /// selfie / passive liveness, multi-page documents) collapse
-    /// into this one variant. UI shape is driven by `captures`; the
-    /// frontend walks the steps in order and POSTs each step's capture
-    /// to `input/media-<step>` as it is taken. The last one's request
-    /// runs the round, which hands the policy every step's capture in
-    /// one `event::media`.
-    ///
-    /// Per-step instructions + icon live on `CaptureStepView` — the
-    /// frontend renders an intro screen before each step (gates the
-    /// camera permission prompt behind a deliberate "Start" tap
-    /// for step 0, and surfaces "now flip / now next page" context
-    /// between subsequent steps of a multi-step capture).
+    /// One capture, a photo or a video. The page shows `instructions` with
+    /// `icon` and the screen's buttons first, and opens the camera on the
+    /// applicant's tap — `start/{awaiting_seq}`, which gates the camera
+    /// permission prompt behind a deliberate tap — then sends the capture to
+    /// `input/{awaiting_seq}/media`. The camera's own cancel goes back to the
+    /// instructions, and the policy hears nothing of it.
     Media {
+        /// The title on every screen of the capture.
         label: String,
-        captures: Vec<CaptureStepView>,
-        /// The step to show: the first whose capture is not sent yet. A
-        /// reload carries on from it.
-        next_step: usize,
-        /// The most bytes the captures of the steps not sent yet may be
-        /// together; past it a step's upload is refused with 413. The
-        /// frontend fits each capture under its share of this rather than
-        /// under a number of its own, so the two cannot drift apart. The
-        /// build's media budget, less what the steps sent already hold.
+        /// Icon name, one of the host's own (`enclavid:host-icons/icons`)
+        /// — the frontend draws it from its bundled SVG library. Icon
+        /// names never reach the consumer envelope.
+        icon: Option<String>,
+        /// What the applicant is about to do, shown before the camera.
+        instructions: String,
+        /// The short text over the camera.
+        camera_label: String,
+        camera: CameraFacingView,
+        /// What the capture records; none in a prompt with a time limit the
+        /// page has not started: the page starts the prompt to be given it.
+        capture: Option<CaptureKindView>,
+        /// The most bytes the capture may be; past it the upload is refused
+        /// with 413. The frontend fits the capture under this rather than
+        /// under a number of its own, so the two cannot drift apart.
         max_upload_bytes: usize,
-        /// The seconds the applicant has for the steps together, from when
-        /// the page starts them; none where the prompt has no limit.
+        /// The seconds the applicant has for the capture, from when the page
+        /// starts it; none where the prompt has no limit.
         time_limit_secs: Option<u16>,
-        /// What is left of that limit since the page started the steps, in
+        /// What is left of that limit since the page started the capture, in
         /// milliseconds by api's clock; none before the start, and where there
-        /// is no limit. While a limit is not started, the steps carry no
-        /// `kind`: the page starts the prompt to be given them.
+        /// is no limit.
         remaining_ms: Option<u64>,
+    },
+    /// A form: fields the applicant fills in, and the actions that send it.
+    /// The answers go to `input/{awaiting_seq}/form` as the key of the action
+    /// pressed, then each field's answer by its key; answers the fields refuse
+    /// come back as 422, with each field's fault.
+    Form {
+        title: String,
+        description: Option<String>,
+        /// In the order the page shows them.
+        fields: Vec<FieldView>,
+        /// Under the fields, in this order.
+        actions: Vec<ActionView>,
     },
     Consent {
         fields: Vec<dto::ConsentFieldView>,
-        reason: String,
+        /// None for a screen that gives no reason.
+        reason: Option<String>,
         /// Human-readable name of the party that requested this
         /// verification, resolved from the disclosure's `requester`
         /// via the policy's text registry. Surfaced in the consent
@@ -143,22 +169,112 @@ pub struct DisclosureSchema {
     pub used_in_call: usize,
 }
 
+/// One field of a form, in the request's locale.
 #[derive(Serialize)]
-pub struct CaptureStepView {
-    /// Icon name, one of the host's own (`enclavid:host-icons/icons`)
-    /// — the frontend draws it from its bundled SVG library. Icon
-    /// names never reach the consumer envelope.
-    pub icon: Option<String>,
-    /// Pre-capture intro body, paired with `icon` on the intro
-    /// screen for this step.
-    pub instructions: String,
-    /// Short on-camera overlay during capture.
+pub struct FieldView {
+    /// The name its answer is sent by.
+    pub key: String,
     pub label: String,
-    pub camera: CameraFacingView,
-    /// What the step records, its `kind` tagged beside the fields above; none
-    /// in a prompt with a time limit the page has not started.
+    pub description: Option<String>,
+    pub placeholder: Option<String>,
+    pub required: bool,
+    /// The HTML `autocomplete` token; none for none.
+    pub autocomplete: Option<Autocomplete>,
+    /// The error under the field; none for none.
+    pub error: Option<String>,
     #[serde(flatten)]
-    pub kind: Option<CaptureKindView>,
+    pub kind: FieldKindView,
+}
+
+/// What a field takes, its rules, and the answer it is filled in with. A day
+/// is written `YYYY-MM-DD`, as an HTML date input writes it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FieldKindView {
+    TextInput {
+        min_length: Option<u32>,
+        max_length: u32,
+        value: Option<String>,
+    },
+    Textarea {
+        min_length: Option<u32>,
+        max_length: u32,
+        value: Option<String>,
+    },
+    EmailInput {
+        value: Option<String>,
+    },
+    PhoneInput {
+        value: Option<String>,
+    },
+    NumberInput {
+        min: Option<f64>,
+        max: Option<f64>,
+        step: Option<f64>,
+        value: Option<f64>,
+    },
+    DatePicker {
+        earliest: Option<String>,
+        latest: Option<String>,
+        value: Option<String>,
+    },
+    Checkbox {
+        value: Option<bool>,
+    },
+    RadioGroup {
+        options: Vec<OptionView>,
+        style: OptionStyleView,
+        value: Option<String>,
+    },
+    CheckboxGroup {
+        options: Vec<OptionView>,
+        min_selected: Option<u32>,
+        max_selected: Option<u32>,
+        style: OptionStyleView,
+        value: Option<Vec<String>>,
+    },
+    Dropdown {
+        options: Vec<OptionView>,
+        value: Option<String>,
+    },
+}
+
+/// One option of a field.
+#[derive(Serialize)]
+pub struct OptionView {
+    /// What the answer gives when it is picked.
+    pub value: String,
+    pub label: String,
+    /// Icon name, one of the host's own; none for the text alone.
+    pub icon: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionStyleView {
+    Rows,
+    Cards,
+}
+
+/// One way to send a form: a button under its fields.
+#[derive(Serialize)]
+pub struct ActionView {
+    /// What the answers are sent with as the action pressed.
+    pub key: String,
+    pub label: String,
+    /// Icon name, one of the host's own; none for the text alone.
+    pub icon: Option<String>,
+    /// Whether it checks the fields and sends the answers.
+    pub validate: bool,
+    pub style: ActionStyleView,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionStyleView {
+    Primary,
+    Secondary,
+    Tertiary,
 }
 
 /// Mirrors `session_types::CaptureKind`.
@@ -290,25 +406,54 @@ pub(super) fn progress_from(
         RunStatus::Completed(decision) => SessionProgress::Completed {
             decision: decision.into(),
         },
-        // A round's wait starts with none of its steps sent, nor started.
-        RunStatus::AwaitingInput(prompt) => SessionProgress::AwaitingInput {
+        // A round's wait is not started yet.
+        RunStatus::AwaitingInput(screen) => awaiting_view(
             awaiting_seq,
-            request: prompt_view(&prompt, &[], None, locale),
-        },
+            &screen.prompt,
+            screen.navigation.as_ref(),
+            None,
+            locale,
+        ),
     }
 }
 
-/// The prompt the session awaits, with `sent` the steps of a media prompt the
-/// page has sent already, and `started_at_ms` when it started them.
-pub(super) fn prompt_view(
+/// The wait `state` is in, as the page is given it; `None` when it awaits
+/// nothing.
+pub(super) fn awaiting(state: &SessionState, locale: &Locale) -> Option<SessionProgress> {
+    let prompt = state.current_prompt.as_ref()?;
+    Some(awaiting_view(
+        state.awaiting_seq,
+        prompt,
+        state.navigation.as_ref(),
+        state.started_at_ms,
+        locale,
+    ))
+}
+
+/// The wait numbered `awaiting_seq` on the screen of `prompt` and
+/// `navigation`, with `started_at_ms` when the page started a media prompt.
+fn awaiting_view(
+    awaiting_seq: u64,
     prompt: &Prompt,
-    sent: &[SentStep],
+    navigation: Option<&Navigation>,
     started_at_ms: Option<u64>,
     locale: &Locale,
-) -> RequestView {
-    match prompt {
-        Prompt::Media(spec) => media_view(spec, sent, started_at_ms, locale),
-        Prompt::ConsentDisclosure(d) => consent_view(d, locale),
+) -> SessionProgress {
+    SessionProgress::AwaitingInput {
+        awaiting_seq,
+        request: match prompt {
+            Prompt::Media(spec) => media_view(spec, started_at_ms, locale),
+            Prompt::ConsentDisclosure(d) => consent_view(d, locale),
+            Prompt::Form(spec) => form_view(spec, locale),
+        },
+        navigation: NavigationView {
+            back: navigation
+                .and_then(|n| n.back.as_ref())
+                .map(|text| dto::pick_localized(text, locale)),
+            forward: navigation
+                .and_then(|n| n.forward.as_ref())
+                .map(|text| dto::pick_localized(text, locale)),
+        },
     }
 }
 
@@ -319,7 +464,10 @@ pub(super) fn consent_view(d: &PromptDisclosure, locale: &Locale) -> RequestView
             .iter()
             .map(|f| dto::consent_field_view_from_proto(f, locale))
             .collect(),
-        reason: dto::pick_localized(&d.reason, locale),
+        reason: d
+            .reason
+            .as_ref()
+            .map(|reason| dto::pick_localized(reason, locale)),
         requester: dto::pick_localized(&d.requester, locale),
         disclosure_schema: DisclosureSchema {
             // Distinct declared-key count, resolved + sealed engine-side.
@@ -332,28 +480,20 @@ pub(super) fn consent_view(d: &PromptDisclosure, locale: &Locale) -> RequestView
     }
 }
 
-fn media_view(
-    spec: &MediaSpec,
-    sent: &[SentStep],
-    started_at_ms: Option<u64>,
-    locale: &Locale,
-) -> RequestView {
-    // What the steps ask is given only once a limit's time runs, so it is not
-    // known before.
+fn media_view(spec: &MediaSpec, started_at_ms: Option<u64>, locale: &Locale) -> RequestView {
+    // What the capture asks is given only once a limit's time runs, so it is
+    // not known before.
     let shown = spec.time_limit_secs.is_none() || started_at_ms.is_some();
-    let captures: Vec<CaptureStepView> = spec
-        .captures
-        .iter()
-        .map(|c| capture_step_view(c, shown, locale))
-        .collect();
-    let held: u64 = sent.iter().map(|step| step.len).sum();
-    let left = (MAX_MEDIA_BYTES as u64).saturating_sub(held);
     RequestView::Media {
         label: dto::pick_localized(&spec.label, locale),
-        captures,
-        next_step: sent.len(),
-        max_upload_bytes: crate::limits::APPLICANT_INPUT_BODY_LIMIT
-            .min(usize::try_from(left).unwrap_or(usize::MAX)),
+        // Already the icon name (engine deref'd the ref); the frontend draws
+        // it from its bundled library.
+        icon: spec.icon.clone(),
+        instructions: dto::pick_localized(&spec.instructions, locale),
+        camera_label: dto::pick_localized(&spec.camera_label, locale),
+        camera: camera_view(spec.camera),
+        capture: shown.then(|| capture_kind_view(&spec.kind, locale)),
+        max_upload_bytes: crate::limits::APPLICANT_INPUT_BODY_LIMIT.min(MAX_MEDIA_BYTES),
         time_limit_secs: spec.time_limit_secs,
         remaining_ms: spec
             .time_limit_secs
@@ -362,36 +502,164 @@ fn media_view(
     }
 }
 
+fn form_view(spec: &FormSpec, locale: &Locale) -> RequestView {
+    let pick = |text: &Localized| dto::pick_localized(text, locale);
+    RequestView::Form {
+        title: pick(&spec.title),
+        description: spec.description.as_ref().map(pick),
+        fields: spec.fields.iter().map(|f| field_view(f, locale)).collect(),
+        actions: spec
+            .actions
+            .iter()
+            .map(|a| ActionView {
+                key: a.key.clone(),
+                label: pick(&a.label),
+                icon: a.icon.clone(),
+                validate: a.validate,
+                style: match a.style {
+                    ActionStyle::Primary => ActionStyleView::Primary,
+                    ActionStyle::Secondary => ActionStyleView::Secondary,
+                    ActionStyle::Tertiary => ActionStyleView::Tertiary,
+                },
+            })
+            .collect(),
+    }
+}
+
+fn field_view(field: &Field, locale: &Locale) -> FieldView {
+    let pick = |text: &Localized| dto::pick_localized(text, locale);
+    let value = field.value.as_ref();
+    let text = || match value {
+        Some(FieldValue::Text(text)) => Some(text.clone()),
+        _ => None,
+    };
+    let selected = || match value {
+        Some(FieldValue::Selected(picked)) => Some(picked.clone()),
+        _ => None,
+    };
+    let options = |options: &[OptionItem]| {
+        options
+            .iter()
+            .map(|o| OptionView {
+                value: o.value.clone(),
+                label: pick(&o.label),
+                icon: o.icon.clone(),
+            })
+            .collect()
+    };
+    let style = |style: OptionStyle| match style {
+        OptionStyle::Rows => OptionStyleView::Rows,
+        OptionStyle::Cards => OptionStyleView::Cards,
+    };
+    let kind = match &field.kind {
+        FieldKind::TextInput {
+            min_length,
+            max_length,
+        } => FieldKindView::TextInput {
+            min_length: *min_length,
+            max_length: *max_length,
+            value: text(),
+        },
+        FieldKind::Textarea {
+            min_length,
+            max_length,
+        } => FieldKindView::Textarea {
+            min_length: *min_length,
+            max_length: *max_length,
+            value: text(),
+        },
+        FieldKind::EmailInput => FieldKindView::EmailInput { value: text() },
+        FieldKind::PhoneInput => FieldKindView::PhoneInput { value: text() },
+        FieldKind::NumberInput { min, max, step } => FieldKindView::NumberInput {
+            min: *min,
+            max: *max,
+            step: *step,
+            value: match value {
+                Some(FieldValue::Number(number)) => Some(*number),
+                _ => None,
+            },
+        },
+        FieldKind::DatePicker { earliest, latest } => FieldKindView::DatePicker {
+            earliest: earliest.map(day),
+            latest: latest.map(day),
+            value: match value {
+                Some(FieldValue::Date(date)) => Some(day(*date)),
+                _ => None,
+            },
+        },
+        FieldKind::Checkbox => FieldKindView::Checkbox {
+            value: match value {
+                Some(FieldValue::Checked(checked)) => Some(*checked),
+                _ => None,
+            },
+        },
+        FieldKind::RadioGroup {
+            options: items,
+            style: look,
+        } => FieldKindView::RadioGroup {
+            options: options(items),
+            style: style(*look),
+            value: selected(),
+        },
+        FieldKind::CheckboxGroup {
+            options: items,
+            min_selected,
+            max_selected,
+            style: look,
+        } => FieldKindView::CheckboxGroup {
+            options: options(items),
+            min_selected: *min_selected,
+            max_selected: *max_selected,
+            style: style(*look),
+            value: match value {
+                Some(FieldValue::SelectedList(picked)) => Some(picked.clone()),
+                _ => None,
+            },
+        },
+        FieldKind::Dropdown { options: items } => FieldKindView::Dropdown {
+            options: options(items),
+            value: selected(),
+        },
+    };
+    FieldView {
+        key: field.key.clone(),
+        label: pick(&field.label),
+        description: field.description.as_ref().map(pick),
+        placeholder: field.placeholder.as_ref().map(pick),
+        required: field.required,
+        autocomplete: field.autocomplete,
+        error: field.error.as_ref().map(pick),
+        kind,
+    }
+}
+
+/// A day as an HTML date input writes it: `YYYY-MM-DD`.
+fn day(date: CalendarDate) -> String {
+    format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
 /// What is left at `now_ms` of a limit of `limit_secs` started at
 /// `started_at_ms`, in milliseconds.
 pub(super) fn remaining_ms(limit_secs: u16, started_at_ms: u64, now_ms: u64) -> u64 {
     (u64::from(limit_secs) * 1000).saturating_sub(now_ms.saturating_sub(started_at_ms))
 }
 
-fn capture_step_view(s: &CaptureStep, with_kind: bool, locale: &Locale) -> CaptureStepView {
-    CaptureStepView {
-        // Already the icon name (engine deref'd the ref); the frontend
-        // draws it from its bundled library.
-        icon: s.icon.clone(),
-        instructions: dto::pick_localized(&s.instructions, locale),
-        label: dto::pick_localized(&s.label, locale),
-        camera: camera_view(s.camera),
-        kind: with_kind.then(|| match &s.kind {
-            CaptureKind::Photo(photo) => CaptureKindView::Photo {
-                guide: photo.guide.as_ref().map(|g| photo_guide_view(g, locale)),
-                review_hint: photo
-                    .review_hint
-                    .as_ref()
-                    .map(|hint| dto::pick_localized(hint, locale)),
-            },
-            CaptureKind::Video(video) => CaptureKindView::Video {
-                guides: video
-                    .guides
-                    .iter()
-                    .map(|g| video_guide_view(g, locale))
-                    .collect(),
-            },
-        }),
+fn capture_kind_view(kind: &CaptureKind, locale: &Locale) -> CaptureKindView {
+    match kind {
+        CaptureKind::Photo(photo) => CaptureKindView::Photo {
+            guide: photo.guide.as_ref().map(|g| photo_guide_view(g, locale)),
+            review_hint: photo
+                .review_hint
+                .as_ref()
+                .map(|hint| dto::pick_localized(hint, locale)),
+        },
+        CaptureKind::Video(video) => CaptureKindView::Video {
+            guides: video
+                .guides
+                .iter()
+                .map(|g| video_guide_view(g, locale))
+                .collect(),
+        },
     }
 }
 
@@ -462,7 +730,7 @@ fn video_guide_view(g: &VideoGuide, locale: &Locale) -> VideoGuideView {
 mod tests {
     use session_types::{
         Color, FaceFlashesGuide, FaceGuide, HeadTurnGuide, Localized, PhotoFaceGuide,
-        PhotoShapeGuide, PhotoSpec, RectShape, VideoShapeGuide, VideoSpec,
+        PhotoShapeGuide, PhotoSpec, RectShape, Screen, VideoShapeGuide, VideoSpec,
     };
 
     use super::*;
@@ -477,12 +745,26 @@ mod tests {
         }
     }
 
+    /// The request of a session awaiting `prompt`, started at `started_at_ms`.
+    fn request(prompt: Prompt, started_at_ms: Option<u64>) -> serde_json::Value {
+        let state = SessionState {
+            current_prompt: Some(prompt),
+            started_at_ms,
+            ..Default::default()
+        };
+        let progress = awaiting(&state, &Locale::default()).unwrap();
+        serde_json::to_value(&progress).unwrap()["request"].take()
+    }
+
     /// The wait's number travels beside the request, not inside it, so any kind
-    /// of wait carries one.
+    /// of wait carries one, as it does the screen's buttons.
     #[test]
     fn a_wait_names_its_number_beside_its_request() {
         let progress = progress_from(
-            RunStatus::AwaitingInput(Prompt::Media(MediaSpec::default())),
+            RunStatus::AwaitingInput(Screen {
+                prompt: Prompt::Media(MediaSpec::default()),
+                navigation: None,
+            }),
             &Locale::default(),
             3,
         );
@@ -490,77 +772,135 @@ mod tests {
         assert_eq!(json["status"], "awaiting_input");
         assert_eq!(json["awaiting_seq"], 3);
         assert_eq!(json["request"]["kind"], "media");
-        assert_eq!(json["request"]["next_step"], 0);
+        assert_eq!(json["request"]["max_upload_bytes"], MAX_MEDIA_BYTES);
+        assert!(json["navigation"]["back"].is_null());
+        assert!(json["navigation"]["forward"].is_null());
     }
 
-    /// A wait whose first steps were sent carries on from the next, with what
-    /// those steps hold taken off the budget.
+    /// The screen's buttons come as their labels, each where the screen has
+    /// it.
     #[test]
-    fn a_media_wait_carries_on_from_the_first_step_not_sent() {
-        let sent = [1_000_u64, 2_000].map(|len| SentStep {
-            hash: [7; 32],
-            len,
-            guides: Vec::new(),
-        });
-        let json = serde_json::to_value(prompt_view(
-            &Prompt::Media(MediaSpec::default()),
-            &sent,
-            None,
-            &Locale::default(),
-        ))
-        .unwrap();
-        assert_eq!(json["next_step"], 2);
-        assert_eq!(json["max_upload_bytes"], MAX_MEDIA_BYTES - 3_000);
-    }
-
-    /// A prompt with a time limit gives its steps' kinds only once started,
-    /// then with the time left; one without a limit gives them whole, started
-    /// or not.
-    #[test]
-    fn a_timed_prompt_gives_its_steps_once_started() {
-        let step = CaptureStep {
-            icon: None,
-            instructions: Localized::default(),
-            label: Localized::default(),
-            camera: CameraFacing::Front,
-            kind: CaptureKind::Video(VideoSpec {
-                guides: vec![VideoGuide::Face(FaceGuide {
-                    width: 0.5,
-                    hold_ms: 1000,
-                    grace_ms: 300,
-                })],
+    fn a_wait_names_the_buttons_of_its_screen() {
+        let state = SessionState {
+            current_prompt: Some(Prompt::Media(MediaSpec::default())),
+            navigation: Some(Navigation {
+                back: Some(text("Back")),
+                forward: None,
             }),
+            awaiting_seq: 2,
+            ..Default::default()
         };
-        let spec = |time_limit_secs| MediaSpec {
-            label: Localized::default(),
-            captures: vec![step.clone()],
-            time_limit_secs,
-        };
-        let view = |spec, started_at_ms| {
-            serde_json::to_value(prompt_view(
-                &Prompt::Media(spec),
-                &[],
-                started_at_ms,
-                &Locale::default(),
-            ))
-            .unwrap()
+        let json = serde_json::to_value(awaiting(&state, &Locale::default()).unwrap()).unwrap();
+        assert_eq!(json["awaiting_seq"], 2);
+        assert_eq!(json["navigation"]["back"], "Back");
+        assert!(json["navigation"]["forward"].is_null());
+        assert!(awaiting(&SessionState::default(), &Locale::default()).is_none());
+    }
+
+    /// A form gives its fields in its order, each tagged by its kind with its
+    /// rules, its error and the answer it is filled in with, then its actions.
+    #[test]
+    fn a_form_gives_its_fields_and_actions() {
+        let json = request(
+            Prompt::Form(FormSpec {
+                title: text("Your details"),
+                description: None,
+                fields: vec![
+                    Field {
+                        key: "document".into(),
+                        label: text("Which document?"),
+                        required: true,
+                        kind: FieldKind::RadioGroup {
+                            options: vec![OptionItem {
+                                value: "passport".into(),
+                                label: text("Passport"),
+                                icon: Some("passport".into()),
+                            }],
+                            style: OptionStyle::Cards,
+                        },
+                        value: Some(FieldValue::Selected("passport".into())),
+                        ..Default::default()
+                    },
+                    Field {
+                        key: "birthday".into(),
+                        label: text("Date of birth"),
+                        autocomplete: Some(Autocomplete::Bday),
+                        kind: FieldKind::DatePicker {
+                            earliest: None,
+                            latest: Some(CalendarDate {
+                                year: 2008,
+                                month: 1,
+                                day: 9,
+                            }),
+                        },
+                        error: Some(text("Too young")),
+                        ..Default::default()
+                    },
+                ],
+                actions: vec![session_types::FormAction {
+                    key: "continue".into(),
+                    label: text("Continue"),
+                    icon: None,
+                    validate: true,
+                    style: ActionStyle::Primary,
+                }],
+            }),
+            None,
+        );
+        assert_eq!(json["kind"], "form");
+        assert_eq!(json["title"], "Your details");
+        let document = &json["fields"][0];
+        assert_eq!(document["kind"], "radio_group");
+        assert_eq!(document["style"], "cards");
+        assert_eq!(document["options"][0]["label"], "Passport");
+        assert_eq!(document["options"][0]["icon"], "passport");
+        assert_eq!(document["value"], "passport");
+        let birthday = &json["fields"][1];
+        assert_eq!(birthday["kind"], "date_picker");
+        assert_eq!(birthday["autocomplete"], "bday");
+        assert_eq!(birthday["latest"], "2008-01-09");
+        assert_eq!(birthday["error"], "Too young");
+        assert!(birthday["value"].is_null());
+        assert_eq!(json["actions"][0]["key"], "continue");
+        assert_eq!(json["actions"][0]["style"], "primary");
+    }
+
+    /// A prompt with a time limit gives what its capture asks only once
+    /// started, then with the time left; one without a limit gives it whole,
+    /// started or not.
+    #[test]
+    fn a_timed_prompt_gives_its_capture_once_started() {
+        let spec = |time_limit_secs| {
+            Prompt::Media(MediaSpec {
+                camera_label: text("Look at the camera"),
+                camera: CameraFacing::Front,
+                kind: CaptureKind::Video(VideoSpec {
+                    guides: vec![VideoGuide::Face(FaceGuide {
+                        width: 0.5,
+                        hold_ms: 1000,
+                        grace_ms: 300,
+                    })],
+                }),
+                time_limit_secs,
+                ..Default::default()
+            })
         };
 
-        let waiting = view(spec(Some(30)), None);
+        let waiting = request(spec(Some(30)), None);
         assert_eq!(waiting["time_limit_secs"], 30);
         assert!(waiting["remaining_ms"].is_null());
-        assert!(waiting["captures"][0].get("kind").is_none());
-        assert!(waiting["captures"][0].get("guides").is_none());
-        assert!(waiting["captures"][0].get("label").is_some());
+        assert!(waiting["capture"].is_null());
+        assert_eq!(waiting["camera_label"], "Look at the camera");
+        assert_eq!(waiting["camera"], "front");
 
-        let started = view(spec(Some(30)), Some(crate::applicant::now_ms()));
-        assert_eq!(started["captures"][0]["kind"], "video");
+        let started = request(spec(Some(30)), Some(crate::applicant::now_ms()));
+        assert_eq!(started["capture"]["kind"], "video");
         let left = started["remaining_ms"].as_u64().unwrap();
         assert!(left <= 30_000 && left > 25_000, "{left}");
 
         for started_at_ms in [None, Some(1)] {
-            let whole = view(spec(None), started_at_ms);
-            assert_eq!(whole["captures"][0]["kind"], "video");
+            let whole = request(spec(None), started_at_ms);
+            assert_eq!(whole["capture"]["kind"], "video");
             assert!(whole["time_limit_secs"].is_null() && whole["remaining_ms"].is_null());
         }
     }
@@ -576,83 +916,77 @@ mod tests {
         assert_eq!(remaining_ms(30, 5_000, 1_000), 30_000);
     }
 
-    /// A step's kind is tagged beside its other fields, and each guide by its
-    /// own kind, as the page reads them.
+    /// A capture is tagged by what it records, and each guide by its own kind,
+    /// as the page reads them.
     #[test]
-    fn a_step_is_tagged_by_what_it_records() {
-        let step = |kind| CaptureStep {
-            icon: None,
-            instructions: Localized::default(),
-            label: Localized::default(),
-            camera: CameraFacing::Front,
-            kind,
+    fn a_capture_is_tagged_by_what_it_records() {
+        let encoded = |kind| {
+            let state = SessionState {
+                current_prompt: Some(Prompt::Media(MediaSpec {
+                    kind,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            serde_json::to_string(&awaiting(&state, &Locale::default()).unwrap()).unwrap()
         };
-        let spec = MediaSpec {
-            label: Localized::default(),
-            captures: vec![
-                step(CaptureKind::Photo(PhotoSpec {
-                    guide: Some(PhotoGuide::Shape(PhotoShapeGuide {
-                        shape: Shape::Rect(RectShape { aspect: 1.42 }),
-                        label: text("Your passport"),
-                    })),
-                    review_hint: Some(text("Make sure it is sharp")),
+        let kinds = [
+            CaptureKind::Photo(PhotoSpec {
+                guide: Some(PhotoGuide::Shape(PhotoShapeGuide {
+                    shape: Shape::Rect(RectShape { aspect: 1.42 }),
+                    label: text("Your passport"),
                 })),
-                step(CaptureKind::Photo(PhotoSpec {
-                    guide: Some(PhotoGuide::Face(PhotoFaceGuide { width: 0.5 })),
-                    review_hint: None,
-                })),
-                step(CaptureKind::Video(VideoSpec {
-                    guides: vec![
-                        VideoGuide::Shape(VideoShapeGuide {
-                            shape: Shape::Rect(RectShape { aspect: 1.59 }),
-                            label: text("Your card"),
-                            hold_ms: 2000,
-                        }),
-                        VideoGuide::Face(FaceGuide {
-                            width: 0.5,
-                            hold_ms: 1000,
-                            grace_ms: 300,
-                        }),
-                        VideoGuide::HeadTurn(HeadTurnGuide {
-                            degrees: -30,
-                            hold_ms: 800,
-                            grace_ms: 200,
-                        }),
-                        VideoGuide::FaceFlashes(FaceFlashesGuide {
-                            width: 0.5,
-                            colors: vec![
-                                Color {
-                                    red: 255,
-                                    green: 136,
-                                    blue: 0,
-                                },
-                                Color {
-                                    red: 0,
-                                    green: 10,
-                                    blue: 171,
-                                },
-                            ],
-                            flash_ms: 300,
-                            grace_ms: 400,
-                        }),
-                    ],
-                })),
-            ],
-            time_limit_secs: None,
-        };
-        let encoded = serde_json::to_string(&prompt_view(
-            &Prompt::Media(spec),
-            &[],
-            None,
-            &Locale::default(),
-        ))
-        .unwrap();
+                review_hint: Some(text("Make sure it is sharp")),
+            }),
+            CaptureKind::Photo(PhotoSpec {
+                guide: Some(PhotoGuide::Face(PhotoFaceGuide { width: 0.5 })),
+                review_hint: None,
+            }),
+            CaptureKind::Video(VideoSpec {
+                guides: vec![
+                    VideoGuide::Shape(VideoShapeGuide {
+                        shape: Shape::Rect(RectShape { aspect: 1.59 }),
+                        label: text("Your card"),
+                        hold_ms: 2000,
+                    }),
+                    VideoGuide::Face(FaceGuide {
+                        width: 0.5,
+                        hold_ms: 1000,
+                        grace_ms: 300,
+                    }),
+                    VideoGuide::HeadTurn(HeadTurnGuide {
+                        degrees: -30,
+                        hold_ms: 800,
+                        grace_ms: 200,
+                    }),
+                    VideoGuide::FaceFlashes(FaceFlashesGuide {
+                        width: 0.5,
+                        colors: vec![
+                            Color {
+                                red: 255,
+                                green: 136,
+                                blue: 0,
+                            },
+                            Color {
+                                red: 0,
+                                green: 10,
+                                blue: 171,
+                            },
+                        ],
+                        flash_ms: 300,
+                        grace_ms: 400,
+                    }),
+                ],
+            }),
+        ];
+        let [photo, face, video] = kinds.map(encoded);
         // A photo's aspect reads as the policy gave it, not as a widened f32.
-        assert!(encoded.contains(r#""aspect":1.42"#), "{encoded}");
-        let json: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        let [photo, face, video] = [0, 1, 2].map(|i| &json["captures"][i]);
+        assert!(photo.contains(r#""aspect":1.42"#), "{photo}");
+        let [photo, face, video] = [photo, face, video].map(|encoded| {
+            let mut json: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+            json["request"]["capture"].take()
+        });
         assert_eq!(photo["kind"], "photo");
-        assert_eq!(photo["camera"], "front");
         assert_eq!(photo["guide"]["kind"], "shape");
         assert_eq!(photo["guide"]["shape"]["kind"], "rect");
         assert_eq!(photo["guide"]["label"], "Your passport");

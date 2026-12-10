@@ -15,8 +15,7 @@ interface video {
         /// held ("The photo page of your passport"): a text of the component's
         /// `i18n` catalog.
         label: localized-ref,
-        /// How long it is held after the button, in milliseconds; held to
-        /// 5000.
+        /// How long it is held after the button, in milliseconds.
         hold-ms: u16,
     }
 
@@ -25,27 +24,23 @@ interface video {
     /// `constants.oval-aspect` says.
     @since(version = 0.2.0)
     record face-guide {
-        /// The face's width as a fraction of the frame's shorter side; held to
-        /// 0.25–0.6: smaller, the page does not find a face reliably; larger,
-        /// the oval no longer fits.
+        /// The face's width as a fraction of the frame's shorter side.
         width: f32,
-        /// How long the face stays there, in milliseconds; held to 5000.
+        /// How long the face stays there, in milliseconds.
         hold-ms: u16,
-        /// The longest break in the hold the page forgives, in milliseconds;
-        /// held to 1000.
+        /// The longest break in the hold the page forgives, in milliseconds.
         grace-ms: u16,
     }
 
     /// A turn of the head the page reads.
     @since(version = 0.2.0)
     record head-turn-guide {
-        /// How far, negative to the applicant's left; held to ±45. A turn of
-        /// none is refused.
+        /// How far, negative to the applicant's left. A turn of none is
+        /// refused.
         degrees: s8,
-        /// How long it is held, in milliseconds; held to 5000.
+        /// How long it is held, in milliseconds.
         hold-ms: u16,
-        /// The longest break in the hold the page forgives, in milliseconds;
-        /// held to 1000.
+        /// The longest break in the hold the page forgives, in milliseconds.
         grace-ms: u16,
     }
 
@@ -66,15 +61,14 @@ interface video {
     /// the face leaves for longer than `grace-ms`.
     @since(version = 0.2.0)
     record face-flashes-guide {
-        /// The face's width as a fraction of the frame's shorter side; held to
-        /// 0.25–0.6, as a `face`'s is.
+        /// The face's width as a fraction of the frame's shorter side.
         width: f32,
-        /// The colours, in the order shown; 1 to 16 of them.
+        /// The colours, in the order shown: at least one.
         colors: list<color>,
-        /// How long each colour is shown, in milliseconds; held to 250–1000.
+        /// How long each colour is shown, in milliseconds.
         flash-ms: u16,
         /// The longest break in the flashes the page forgives, in
-        /// milliseconds; held to 1000.
+        /// milliseconds.
         grace-ms: u16,
     }
 

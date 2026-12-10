@@ -235,7 +235,7 @@ mod tests {
     use crate::execute::{RUN_REQUEST_HEADROOM, RoundProps, RunRequest};
     use crate::keys::CompositionKey;
     use crate::padded::{Framed, Padded};
-    use engine_types::limits::{MAX_CAPTURE_STEPS, MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
+    use engine_types::limits::{MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
     use session_types::{
         Capture, Color, Event, FaceFlashesGuide, FrameRange, MAX_MEDIA_BYTES, MediaResult,
         SessionState, VideoCapture, VideoGuide,
@@ -283,8 +283,8 @@ mod tests {
 
     /// The const assertion beside `RunRequest`, held against a real encoding: a
     /// request with every field at its bound, plus the header naming its bundle.
-    /// The event at its widest: every step a video, every video with as many
-    /// ranges as a step has guides, each of the widest guide.
+    /// The event at its widest: a video of the most bytes, with as many ranges
+    /// as a video has guides, each of the widest guide.
     #[test]
     fn a_round_request_at_its_bounds_fits_its_budget() {
         let range = FrameRange {
@@ -316,13 +316,10 @@ mod tests {
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
             event: Event::Media(MediaResult {
-                captures: vec![
-                    Capture::Video(VideoCapture {
-                        video: vec![0xFF; MAX_MEDIA_BYTES / MAX_CAPTURE_STEPS],
-                        guides: vec![range; MAX_VIDEO_GUIDES],
-                    });
-                    MAX_CAPTURE_STEPS
-                ],
+                capture: Capture::Video(VideoCapture {
+                    video: vec![0xFF; MAX_MEDIA_BYTES],
+                    guides: vec![range; MAX_VIDEO_GUIDES],
+                }),
             }),
             resets: u32::MAX,
         };
@@ -346,34 +343,26 @@ mod tests {
     #[test]
     fn guides_copied_from_a_prompt_that_fills_its_frame_fit_the_bound() {
         use session_types::{
-            CameraFacing, CaptureKind, CaptureStep, Localized, MediaSpec, Prompt, RectShape, Shape,
-            Translation, VideoShapeGuide, VideoSpec,
+            CaptureKind, Localized, MediaSpec, Prompt, RectShape, Shape, Translation,
+            VideoShapeGuide, VideoSpec,
         };
 
         let frame = SessionState::frame();
-        let guides = MAX_CAPTURE_STEPS * MAX_VIDEO_GUIDES;
         let guide = VideoGuide::Shape(VideoShapeGuide {
             shape: Shape::Rect(RectShape { aspect: 1.5 }),
             label: Localized {
                 translations: vec![Translation {
                     language: "en".into(),
-                    text: "x".repeat(frame / guides - 1024),
+                    text: "x".repeat(frame / MAX_VIDEO_GUIDES - 1024),
                 }],
             },
             hold_ms: u16::MAX,
         });
-        let step = CaptureStep {
-            icon: None,
-            instructions: Localized::default(),
-            label: Localized::default(),
-            camera: CameraFacing::Front,
-            kind: CaptureKind::Video(VideoSpec {
-                guides: vec![guide.clone(); MAX_VIDEO_GUIDES],
-            }),
-        };
         let state = SessionState {
             current_prompt: Some(Prompt::Media(MediaSpec {
-                captures: vec![step; MAX_CAPTURE_STEPS],
+                kind: CaptureKind::Video(VideoSpec {
+                    guides: vec![guide.clone(); MAX_VIDEO_GUIDES],
+                }),
                 ..Default::default()
             })),
             ..Default::default()
@@ -393,13 +382,10 @@ mod tests {
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&state).expect("the prompt fits its frame"),
             event: Event::Media(MediaResult {
-                captures: vec![
-                    Capture::Video(VideoCapture {
-                        video: vec![0xFF; MAX_MEDIA_BYTES / MAX_CAPTURE_STEPS],
-                        guides: vec![range; MAX_VIDEO_GUIDES],
-                    });
-                    MAX_CAPTURE_STEPS
-                ],
+                capture: Capture::Video(VideoCapture {
+                    video: vec![0xFF; MAX_MEDIA_BYTES],
+                    guides: vec![range; MAX_VIDEO_GUIDES],
+                }),
             }),
             resets: u32::MAX,
         };

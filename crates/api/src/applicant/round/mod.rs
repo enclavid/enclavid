@@ -7,20 +7,20 @@
 //! extract.rs     ← loading the session for a round; one that has ended is
 //!                  answered there and runs nothing
 //! resolve.rs     ← a worker's cache miss: the composition from L2, or compiled
-//! steps.rs       ← a media prompt's steps before its last, stored as they
-//!                  arrive, and read back for the round the last one runs
+//! start.rs       ← the start of a media prompt, written when the page opens
+//!                  its camera
 //! ```
 
 mod extract;
 mod resolve;
-mod steps;
+mod start;
 
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 
 use engine_rpc::{CompositionKey, ExecError, RunOutcome, RunStatus};
-use session_types::{Decision, Event, Prompt, SessionMetadata, SessionState};
+use session_types::{Decision, Event, Screen, SessionMetadata, SessionState};
 use storage_client::DataKeys;
 
 use crate::compositions::Composition;
@@ -150,10 +150,15 @@ impl SessionRunCtx {
         // applicant's plaintext fields live exactly as long as this frame —
         // however the frame ends.
         let consent = persister::round_consent(&event, &session_state.current_prompt);
-        // The applicant's own captures, content-addressed here. Sent to the
-        // worker in the event below and never taken back from it. Those of the
-        // steps sent before the last are stored already.
-        let captures = persister::round_captures(&event, &session_state.sent);
+        // The applicant's own capture, content-addressed here. Sent to the
+        // worker in the event below and never taken back from it.
+        let captures = persister::round_captures(&event);
+        // The answers the session keeps once the event's are added, counted
+        // here on the same terms. Answers past what a session keeps refuse the
+        // round before it runs; `/input` has refused such a form already, with
+        // the form's fault.
+        let answers = persister::round_answers(&event, &session_state.answers)
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
         // The round's request, framed ONCE for both phases: the peel that closes
         // `Covert` produces the wire value, so the retry below re-sends the same
         // constant-size frames rather than re-encoding identical ones. The props
@@ -190,6 +195,7 @@ impl SessionRunCtx {
             prepared,
             &consent,
             &captures,
+            &answers,
             &awaiting,
             state.shuffle_key.clone(),
         );
@@ -314,9 +320,9 @@ fn agrees(status: &RunStatus, committed: Option<Decision>) -> bool {
 }
 
 /// What the round's own write committed, as its reply would have said it: the
-/// decision on the round that finished, the prompt the committed state awaits
+/// decision on the round that finished, the screen the committed state awaits
 /// on any other. `None` when no write landed.
-fn committed(decided: Option<Decision>, awaiting: Option<Prompt>) -> Option<RunStatus> {
+fn committed(decided: Option<Decision>, awaiting: Option<Screen>) -> Option<RunStatus> {
     decided
         .map(RunStatus::Completed)
         .or_else(|| awaiting.map(RunStatus::AwaitingInput))
@@ -349,7 +355,15 @@ fn classify_run_error(session_id: &str, e: &ExecError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use session_types::MediaSpec;
+    use session_types::{MediaSpec, Prompt};
+
+    /// A screen awaiting a capture, with no buttons.
+    fn media_screen() -> Screen {
+        Screen {
+            prompt: Prompt::Media(MediaSpec::default()),
+            navigation: None,
+        }
+    }
 
     /// A worker with no room is the one failure that says "the same request,
     /// later" — an empty 503, nothing for a policy to have chosen.
@@ -366,7 +380,7 @@ mod tests {
     #[test]
     fn a_reply_must_say_what_the_round_committed() {
         let finished = RunStatus::Completed(Decision::Approved);
-        let waiting = RunStatus::AwaitingInput(Prompt::Media(MediaSpec::default()));
+        let waiting = RunStatus::AwaitingInput(media_screen());
         assert!(agrees(&finished, Some(Decision::Approved)));
         assert!(!agrees(&finished, Some(Decision::Rejected)));
         assert!(!agrees(&finished, None));
@@ -383,8 +397,11 @@ mod tests {
             Some(RunStatus::Completed(Decision::Rejected))
         ));
         assert!(matches!(
-            committed(None, Some(Prompt::Media(MediaSpec::default()))),
-            Some(RunStatus::AwaitingInput(Prompt::Media(_)))
+            committed(None, Some(media_screen())),
+            Some(RunStatus::AwaitingInput(Screen {
+                prompt: Prompt::Media(_),
+                ..
+            }))
         ));
         assert!(committed(None, None).is_none());
     }

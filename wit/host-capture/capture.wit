@@ -8,7 +8,7 @@ package enclavid:host-capture@0.2.0;
 @since(version = 0.2.0)
 interface capture {
     use enclavid:host/refs@0.1.0.{localized-ref, icon-ref};
-    use enclavid:host-prompt/prompt@0.1.0.{navigation, prompt};
+    use enclavid:host-prompt/prompt@0.1.0.{navigation, on-init-token, prompt};
     use photo.{photo-spec};
     use video.{video-spec};
 
@@ -60,8 +60,8 @@ interface capture {
         time-limit-secs: option<u16>,
     }
 
-    /// The capture's prompt; its reply is `event::media`. Only while the
-    /// policy's `init` runs: after it, the call traps.
+    /// The capture's prompt; its reply is `event::media`. With `init`'s token:
+    /// once `init` has returned, the call traps.
     @since(version = 0.2.0)
-    create: func(spec: media-spec, navigation: option<navigation>) -> prompt;
+    create: func(token: borrow<on-init-token>, spec: media-spec, navigation: option<navigation>) -> prompt;
 }

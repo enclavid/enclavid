@@ -290,7 +290,7 @@ impl Framed for RunStatus {
     /// would trap it — rejecting rounds the seal path accepts.
     ///
     /// One frame for both keeps the invariant checkable instead of audited: a
-    /// status that carries a prompt which fits the state frame fits this one.
+    /// status that carries a screen which fits the state frame fits this one.
     fn frame() -> usize {
         SessionState::frame()
     }
@@ -333,15 +333,16 @@ impl Framed for PropsRead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use session_types::{Localized, Prompt, Translation};
+    use session_types::{Localized, Navigation, Prompt, Screen, Translation};
 
     #[test]
     fn round_trips_through_the_frame() {
         let state = SessionState {
             state: vec![7u8; 4096],
             current_prompt: None,
+            navigation: None,
+            answers: Vec::new(),
             awaiting_seq: u64::MAX,
-            sent: Vec::new(),
             started_at_ms: Some(u64::MAX),
         };
         let padded = Padded::seal(&state).expect("fits the frame");
@@ -356,8 +357,9 @@ mod tests {
         let large = Padded::seal(&SessionState {
             state: vec![0xAB; 512 * 1024],
             current_prompt: None,
+            navigation: None,
+            answers: Vec::new(),
             awaiting_seq: u64::MAX,
-            sent: Vec::new(),
             started_at_ms: Some(u64::MAX),
         })
         .expect("fits");
@@ -373,9 +375,10 @@ mod tests {
     /// readable off a short reply.
     #[test]
     fn run_status_variants_are_indistinguishable_by_length() {
-        let awaiting = Padded::seal(&RunStatus::AwaitingInput(Prompt::ConsentDisclosure(
-            Default::default(),
-        )))
+        let awaiting = Padded::seal(&RunStatus::AwaitingInput(Screen {
+            prompt: Prompt::ConsentDisclosure(Default::default()),
+            navigation: None,
+        }))
         .expect("fits");
         let completed = Padded::seal(&RunStatus::Completed(Decision::Approved)).expect("fits");
 
@@ -408,38 +411,45 @@ mod tests {
         assert!(lengths.iter().all(|&l| l == lengths[0]), "{lengths:?}");
     }
 
-    /// The invariant the two frames exist to keep: a prompt big enough to need
-    /// most of the state frame still fits the reply that carries the same prompt.
+    /// The invariant the two frames exist to keep: a screen big enough to need
+    /// most of the state frame still fits the reply that carries the same screen.
     /// Deriving the status frame as "the headroom above the state cap" broke this
     /// — a small state with a large prompt seals but would not send.
     #[test]
-    fn a_prompt_that_seals_into_the_state_frame_also_sends_in_the_reply() {
-        let big = "x".repeat(SessionState::frame() / 2);
+    fn a_screen_that_seals_into_the_state_frame_also_sends_in_the_reply() {
+        let text = |words: String| Localized {
+            translations: vec![Translation {
+                language: "en".into(),
+                text: words,
+            }],
+        };
         let prompt = Prompt::ConsentDisclosure(session_types::Disclosure {
-            reason: Localized {
-                translations: vec![Translation {
-                    language: "en".into(),
-                    text: big,
-                }],
-            },
+            reason: Some(text("x".repeat(SessionState::frame() / 3))),
             ..Default::default()
         });
+        let navigation = Navigation {
+            back: Some(text("y".repeat(SessionState::frame() / 8))),
+            forward: Some(text("z".repeat(SessionState::frame() / 8))),
+        };
         Padded::seal(&SessionState {
             current_prompt: Some(prompt.clone()),
+            navigation: Some(navigation.clone()),
             ..Default::default()
         })
-        .expect("a small state with a large prompt seals, as it does at rest");
-        Padded::seal(&RunStatus::AwaitingInput(prompt))
-            .expect("and the reply carrying that same prompt must send");
+        .expect("a small state with a large screen seals, as it does at rest");
+        Padded::seal(&RunStatus::AwaitingInput(Screen {
+            prompt,
+            navigation: Some(navigation),
+        }))
+        .expect("and the reply carrying that same screen must send");
     }
 
     /// A state at its cap must fit the frame that cap gives, or the two limits
     /// disagree and a policy obeying the one it is told about trips the other.
     /// They did disagree: without `serde_bytes` on `SessionState::state`, binary
     /// state encoded at ~1.9 bytes per byte and the real ceiling was ~640 KiB.
-    /// With it, the most steps a media prompt has, each sent with as many ranges
-    /// as a video step has guides — at the least cap the host may set, at one
-    /// far above it, and at this process's.
+    /// At the least cap the host may set, at one far above it, and at this
+    /// process's.
     #[test]
     fn a_state_at_its_cap_fits_its_frame() {
         use engine_types::limits::STATE_MAX_FLOOR_BYTES;
@@ -456,45 +466,25 @@ mod tests {
             .expect("a state at this process's cap must fit its frame");
     }
 
-    /// A state of `cap` bytes, its other fields at their widest.
+    /// A state of `cap` bytes, api's own fields beside it at their widest.
     fn at_cap(cap: usize) -> SessionState {
-        use engine_types::limits::{MAX_CAPTURE_STEPS, MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
-        use session_types::{Color, FaceFlashesGuide, FrameRange, SentStep, VideoGuide};
+        use engine_types::limits::MAX_ANSWERS_BYTES;
 
-        let range = FrameRange {
-            // Flashes of the most colours: of the guides, the one whose encoding
-            // is the longest.
-            guide: VideoGuide::FaceFlashes(FaceFlashesGuide {
-                width: 0.587_654,
-                colors: vec![
-                    Color {
-                        red: 255,
-                        green: 255,
-                        blue: 255,
-                    };
-                    MAX_FLASH_COLORS
-                ],
-                flash_ms: u16::MAX,
-                grace_ms: u16::MAX,
-            }),
-            first: u32::MAX,
-            last: u32::MAX,
+        // Answers as many as a session keeps, short of its bound by CBOR's heads.
+        let story = session_types::Answer {
+            key: "story".into(),
+            value: session_types::FieldValue::Text("a".repeat(MAX_ANSWERS_BYTES - 64)),
         };
+        let answers = session_types::with_answers(&[], &[story]).expect("within the bound");
         SessionState {
             // Near-uniform bytes: the array encoding cost two bytes for each of
             // these, which is what put a legal state over the frame.
             state: (0..cap).map(|i| (i % 256) as u8).collect(),
             current_prompt: None,
+            navigation: None,
+            answers,
             // The widest the count encodes at.
             awaiting_seq: u64::MAX,
-            sent: vec![
-                SentStep {
-                    hash: [0xFF; 32],
-                    len: u64::MAX,
-                    guides: vec![range; MAX_VIDEO_GUIDES],
-                };
-                MAX_CAPTURE_STEPS
-            ],
             started_at_ms: Some(u64::MAX),
         }
     }

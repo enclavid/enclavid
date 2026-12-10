@@ -789,7 +789,6 @@ impl<B: 'static> CompilerLeg<B> {
 mod door_tests {
     use enclavid_boundary::{Asserted, AuthN, Exposed, Untrusted};
     use enclavid_boundary_macros::boundary;
-    use engine_types::limits::MAX_CAPTURE_STEPS;
     use session_types::{
         Capture, Decision, Event, MAX_MEDIA_BYTES, MediaResult, PhotoCapture, SessionState,
     };
@@ -1157,7 +1156,7 @@ mod door_tests {
         let leg = leg(CallingWorker).await;
         let callbacks = RecordingCallbacks::default();
         let event = Event::Media(MediaResult {
-            captures: Vec::new(),
+            capture: Capture::Photo(PhotoCapture::default()),
         });
         let outcome = leg
             .run(round(event), callbacks.clone())
@@ -1197,13 +1196,10 @@ mod door_tests {
         })
         .await;
         let event = Event::Media(MediaResult {
-            captures: vec![
-                Capture::Photo(PhotoCapture {
-                    photo: vec![0xEE; MAX_MEDIA_BYTES / MAX_CAPTURE_STEPS],
-                    guide: None,
-                });
-                MAX_CAPTURE_STEPS
-            ],
+            capture: Capture::Photo(PhotoCapture {
+                photo: vec![0xEE; MAX_MEDIA_BYTES],
+                guide: None,
+            }),
         });
         let bundle = CompiledBundle {
             cwasm,

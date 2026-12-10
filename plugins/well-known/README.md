@@ -46,13 +46,13 @@ use enclavid::host_disclosure::{disclosure, values};
 use enclavid::well_known::{buttons, disclosure_fields, forms, photo};
 use enclavid_ext::policy::disclosure_fields::{Key as Field, disclosure_field};
 
-// In `init`, before anything of the session: a passport capture (rear
-// camera, ICAO TD3 aspect) and the document question, both with a
-// "Back" button.
+// In `init(token)`, before anything of the session: a passport capture
+// (rear camera, ICAO TD3 aspect) and the document question, both with a
+// "Back" button, each made with the token `init` is handed.
 let back = buttons::back();
 let nav = Navigation { back: Some(&back), forward: None };
-let passport = capture::create(photo::passport(), Some(&nav));
-let document = forms::document_type(&[Document::Passport, Document::IdCard], OptionStyle::Cards, Some(&nav));
+let passport = capture::create(&token, photo::passport(), Some(&nav));
+let document = forms::document_type(&token, &[Document::Passport, Document::IdCard], OptionStyle::Cards, Some(&nav));
 
 // In `handle`: the consent screen, with the session's values. Its parts
 // are borrowed, so `back` serves the prompts and the screen alike.

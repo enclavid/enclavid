@@ -45,8 +45,8 @@ use tokio::sync::Mutex;
 use enclavid_boundary::{AuthN, AuthZ, Covert, Replay, reason};
 use enclavid_crypto::seal_to_recipient;
 use session_types::{
-    Decision, DisplayField, Event, Prepared, Prompt, SentStep, SessionMetadata, SessionState,
-    SessionStatus,
+    Answer, AnswersFull, Decision, DisplayField, Event, Prepared, Prompt, Screen, SessionMetadata,
+    SessionState, SessionStatus, with_answers,
 };
 use storage_client::boundary::Storage;
 use storage_client::{
@@ -131,12 +131,17 @@ pub(super) struct SessionPersister {
     /// key. The gate-set extend below is the part that is NOT idempotent, and it
     /// dedups for that reason.
     captures: Weak<Vec<([u8; 32], Vec<u8>)>>,
-    /// WEAK handle to the prompt the state this round committed awaits, set
+    /// WEAK handle to the answers the session keeps once this round's are
+    /// added, counted by THIS side from what the applicant sent, on the terms
+    /// `consented` is. Every state the round persists carries them, whatever the
+    /// worker put there.
+    answers: Weak<Vec<Answer>>,
+    /// WEAK handle to the screen the state this round committed awaits, set
     /// once the write lands — what the round's own request answers with when
     /// the worker's reply never comes. Weak on the terms `consented` is: a
     /// consent screen carries the applicant's own fields, and the round's frame
     /// is what owns them.
-    awaiting: Weak<Mutex<Option<Prompt>>>,
+    awaiting: Weak<Mutex<Option<Screen>>>,
     /// Process-lifetime shuffle key, used to permute `DisplayField`
     /// order inside disclosure envelopes before they're sealed to
     /// the consumer. Lives here (and not in engine) because the
@@ -162,29 +167,55 @@ pub(super) type RoundConsent = Arc<Mutex<Option<Vec<DisplayField>>>>;
 /// the round's own frame exactly as [`RoundConsent`] is.
 pub(super) type RoundCaptures = Arc<Vec<([u8; 32], Vec<u8>)>>;
 
-/// The round's sole strong hold on the prompt its own write left the session
+/// The round's sole strong hold on the screen its own write left the session
 /// awaiting, held by the round's own frame exactly as [`RoundConsent`] is.
 /// Empty until that write lands.
-pub(super) type RoundAwaiting = Arc<Mutex<Option<Prompt>>>;
+pub(super) type RoundAwaiting = Arc<Mutex<Option<Screen>>>;
 
-/// The captures this round was answered with that are not stored yet, one blob
-/// each, content-addressed on THIS side. Those of the steps the page sent
-/// before the last (`sent`) were stored as they arrived, and are not written
-/// again.
+/// The round's sole strong hold on the answers the session keeps, held by the
+/// round's own frame exactly as [`RoundConsent`] is.
+pub(super) type RoundAnswers = Arc<Vec<Answer>>;
+
+/// The answers the session keeps once the ones this round was answered with
+/// are added to those it kept: the applicant's own, read off `/input` and sent
+/// to the worker in this very event, so recomputed here rather than taken back
+/// from it.
+pub(super) fn round_answers(event: &Event, kept: &[Answer]) -> Result<RoundAnswers, AnswersFull> {
+    Ok(Arc::new(match event {
+        Event::Form(submission) => with_answers(kept, &submission.values)?,
+        _ => kept.to_vec(),
+    }))
+}
+
+/// Whether every answer a form in `prompt` is filled in with is one of
+/// `answers`, in the field of its key: the policy picks the answers it shows
+/// back, and the worker that ran it does not get to write one.
+fn filled_from(prompt: &Option<Prompt>, answers: &[Answer]) -> bool {
+    let Some(Prompt::Form(form)) = prompt else {
+        return true;
+    };
+    form.fields.iter().all(|field| match &field.value {
+        None => true,
+        Some(value) => answers
+            .iter()
+            .any(|a| a.key == field.key && &a.value == value),
+    })
+}
+
+/// The capture this round was answered with, if any, as its blob,
+/// content-addressed on THIS side.
 ///
-/// They are the applicant's own bytes, read off `/input` and sent to the worker
+/// It is the applicant's own bytes, read off `/input` and sent to the worker
 /// in this very event; the worker derives the same BLAKE3 over the same bytes
 /// (`engine-executor`'s `runner::convert`). So there is nothing here to accept
 /// from it — only something to recompute, which is the cheaper of the two and
 /// the only one that means anything.
-pub(super) fn round_captures(event: &Event, sent: &[SentStep]) -> RoundCaptures {
+pub(super) fn round_captures(event: &Event) -> RoundCaptures {
     Arc::new(match event {
-        Event::Media(result) => result
-            .blobs()
-            .map(|blob| (<[u8; 32]>::from(blake3::hash(blob)), blob))
-            .filter(|(hash, _)| !sent.iter().any(|step| step.hash == *hash))
-            .map(|(hash, blob)| (hash, blob.to_vec()))
-            .collect(),
+        Event::Media(result) => {
+            let blob = result.blob();
+            vec![(blake3::hash(blob).into(), blob.to_vec())]
+        }
         _ => Vec::new(),
     })
 }
@@ -221,6 +252,7 @@ impl SessionPersister {
         prepared: Prepared,
         consent: &RoundConsent,
         captures: &RoundCaptures,
+        answers: &RoundAnswers,
         awaiting: &RoundAwaiting,
         shuffle_key: Arc<ShuffleKey>,
     ) -> Arc<Self> {
@@ -236,6 +268,7 @@ impl SessionPersister {
             awaiting_seq,
             consented: Arc::downgrade(consent),
             captures: Arc::downgrade(captures),
+            answers: Arc::downgrade(answers),
             awaiting: Arc::downgrade(awaiting),
             shuffle_key,
         })
@@ -259,7 +292,7 @@ impl SessionPersister {
     ///
     /// A reply lost after the write is recovered by reading, not re-running.
     /// The round's own request answers from what the write committed — the
-    /// decision kept here, or the prompt the committed state awaits, kept in
+    /// decision kept here, or the screen the committed state awaits, kept in
     /// the round's [`RoundAwaiting`] — and a reload finds the same in the store.
     ///
     /// A round writes no other status. InitFailed is `crate::init`'s, decided
@@ -275,10 +308,22 @@ impl SessionPersister {
         decision: Option<Decision>,
     ) -> Result<(), CallbackError> {
         // The wait this round ends in is numbered here, not by the worker, and
-        // none of its steps is sent yet, nor started.
+        // is not started yet.
         state.awaiting_seq = self.awaiting_seq;
-        state.sent = Vec::new();
         state.started_at_ms = None;
+        // The answers are this side's too. A form the worker filled in with an
+        // answer they do not hold is refused: the round's code wrote it.
+        let Some(answers) = self.answers.upgrade() else {
+            safe_logger::debug!("persist: the round is over");
+            return Err(CallbackError);
+        };
+        if !filled_from(&state.current_prompt, &answers) {
+            safe_logger::debug!(
+                "persist: a form is filled in with an answer the session does not keep"
+            );
+            return Err(CallbackError);
+        }
+        state.answers = answers.as_ref().clone();
         // Serialize the whole critical section on the metadata guard, taken
         // before the acceptance is claimed: a second callback in the same round
         // waits here rather than interleaving with this one.
@@ -434,7 +479,10 @@ impl SessionPersister {
         *metadata = working;
         *consented = None;
         if let Some(awaiting) = self.awaiting.upgrade() {
-            *awaiting.lock().await = state.current_prompt;
+            *awaiting.lock().await = state.current_prompt.map(|prompt| Screen {
+                prompt,
+                navigation: state.navigation,
+            });
         }
         Ok(())
     }
@@ -777,74 +825,55 @@ mod tests {
         })
     }
 
-    /// A media answer of one photo for each of `photos`.
-    fn media_round(photos: Vec<&[u8]>) -> Event {
+    /// A media answer of the photo `bytes`.
+    fn media_round(bytes: &[u8]) -> Event {
         Event::Media(MediaResult {
-            captures: photos.into_iter().map(photo).collect(),
+            capture: photo(bytes),
         })
     }
 
-    /// The whole point of the change: the pairs are a function of the applicant's
+    /// The whole point of the change: the pair is a function of the applicant's
     /// own bytes, computed here. Nothing is accepted from the worker, so nothing
     /// is checked — but the derivation itself has to be right, because a later
-    /// rehydrate resolves against exactly these hashes and the worker derives its
+    /// rehydrate resolves against exactly this hash and the worker derives its
     /// own copy independently. A video capture's blob is its video.
     #[test]
-    fn captures_are_this_side_s_blake3_over_the_applicants_bytes() {
-        let blobs: [&[u8]; 2] = [b"id-card-front", b"liveness-video"];
-        let event = Event::Media(MediaResult {
-            captures: vec![
-                photo(blobs[0]),
-                Capture::Video(VideoCapture {
-                    video: blobs[1].to_vec(),
-                    guides: Vec::new(),
-                }),
-            ],
+    fn a_capture_is_this_side_s_blake3_over_the_applicants_bytes() {
+        let video = Event::Media(MediaResult {
+            capture: Capture::Video(VideoCapture {
+                video: b"liveness-video".to_vec(),
+                guides: Vec::new(),
+            }),
         });
-        let captured = round_captures(&event, &[]);
-
-        assert_eq!(captured.len(), 2, "every capture is recorded, in order");
-        for (i, (hash, bytes)) in captured.iter().enumerate() {
-            assert_eq!(bytes.as_slice(), blobs[i], "the applicant's own bytes");
+        for (event, blob) in [
+            (media_round(b"id-card-front"), &b"id-card-front"[..]),
+            (video, &b"liveness-video"[..]),
+        ] {
+            let captured = round_captures(&event);
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].1, blob, "the applicant's own bytes");
             assert_eq!(
-                hash,
-                blake3::hash(blobs[i]).as_bytes(),
+                &captured[0].0,
+                blake3::hash(blob).as_bytes(),
                 "the content address the engine will independently derive",
             );
         }
-    }
-
-    /// The captures of steps sent before the last were stored as they
-    /// arrived: the round records only the rest.
-    #[test]
-    fn the_steps_sent_before_are_not_recorded_again() {
-        let event = media_round(vec![b"front", b"back"]);
-        let front = SentStep {
-            hash: blake3::hash(b"front").into(),
-            len: 5,
-            guides: Vec::new(),
-        };
-        let captured = round_captures(&event, &[front]);
-        assert_eq!(captured.len(), 1);
-        assert_eq!(captured[0].1, b"back");
-    }
-
-    /// A repeated capture keeps both entries: the seal upserts the same bytes
-    /// under the same key, and the gate-set extend dedups on the way in.
-    #[test]
-    fn a_repeated_capture_is_recorded_twice_under_one_address() {
-        let captured = round_captures(&media_round(vec![b"same", b"same"]), &[]);
-        assert_eq!(captured.len(), 2);
-        assert_eq!(captured[0].0, captured[1].0);
     }
 
     /// Rounds that carry no capture seal no media — a consent accept must not
     /// write blobs, and the genesis round has none to write.
     #[test]
     fn a_round_without_a_capture_records_nothing() {
-        assert!(round_captures(&Event::Start, &[]).is_empty());
-        assert!(round_captures(&Event::ConsentDisclosure(true), &[]).is_empty());
-        assert!(round_captures(&media_round(vec![]), &[]).is_empty());
+        for event in [
+            Event::Start,
+            Event::ConsentDisclosure(true),
+            Event::Form(Default::default()),
+            Event::NavigationBack,
+            Event::NavigationForward,
+            Event::TimedOut,
+        ] {
+            assert!(round_captures(&event).is_empty(), "{event:?}");
+        }
     }
 
     fn field(key: &str, value: &str) -> DisplayField {
@@ -935,6 +964,7 @@ mod tests {
 
     /// A persister for one round on the session as `loaded` holds it, its wait
     /// numbered `awaiting_seq`.
+    #[allow(clippy::too_many_arguments)]
     fn persister_for(
         store: &Arc<SessionStore>,
         id: &str,
@@ -942,6 +972,7 @@ mod tests {
         awaiting_seq: u64,
         consent: &RoundConsent,
         captures: &RoundCaptures,
+        answers: &RoundAnswers,
         awaiting: &RoundAwaiting,
     ) -> Arc<SessionPersister> {
         SessionPersister::for_round(
@@ -959,6 +990,7 @@ mod tests {
             },
             consent,
             captures,
+            answers,
             awaiting,
             Arc::new(ShuffleKey::from_tee_seal_key(&[4; 32])),
         )
@@ -969,9 +1001,12 @@ mod tests {
     async fn persist_round(store: &Arc<SessionStore>, id: &str, key: &[u8], event: Event, n: u8) {
         let loaded = load(store, id, key).await.unwrap();
         let consent = round_consent(&event, &None);
-        let captures = round_captures(&event, &[]);
+        let captures = round_captures(&event);
+        let answers = RoundAnswers::default();
         let awaiting = RoundAwaiting::default();
-        let persister = persister_for(store, id, &loaded, 1, &consent, &captures, &awaiting);
+        let persister = persister_for(
+            store, id, &loaded, 1, &consent, &captures, &answers, &awaiting,
+        );
         let state = SessionState {
             state: vec![n],
             ..Default::default()
@@ -1040,7 +1075,7 @@ mod tests {
         })
         .await;
 
-        persist_round(&store, ID, &KEY, media_round(vec![b"passport"]), 1).await;
+        persist_round(&store, ID, &KEY, media_round(b"passport"), 1).await;
         let loaded = load(&store, ID, &KEY).await.unwrap();
         assert_eq!(loaded.metadata.captured_media.len(), 1);
         assert_eq!(loaded.state.unwrap().state, [1]);
@@ -1052,7 +1087,7 @@ mod tests {
         );
 
         let before = disk.records.lock().unwrap().clone();
-        persist_round(&store, ID, &KEY, media_round(vec![b"selfie"]), 3).await;
+        persist_round(&store, ID, &KEY, media_round(b"selfie"), 3).await;
         for (name, record) in disk.records.lock().unwrap().iter_mut() {
             record.state = before[name].state.clone();
         }
@@ -1062,32 +1097,113 @@ mod tests {
         ));
     }
 
-    /// The wait a round ends in is numbered by this side, and starts with no
-    /// step sent: the state written carries the number the round was given and
-    /// an empty list, whatever the worker put there.
+    /// The wait a round ends in is numbered by this side, and is not started:
+    /// the state written carries the number the round was given and no start,
+    /// whatever the worker put there. The screen it awaits, buttons and all, is
+    /// kept for the round's own answer.
     #[tokio::test]
     async fn a_round_s_wait_is_numbered_by_this_side() {
         let (_disk, store) = create(&SessionMetadata::default()).await;
 
         let loaded = load(&store, ID, &KEY).await.unwrap();
         let consent = round_consent(&Event::Start, &None);
-        let captures = round_captures(&Event::Start, &[]);
+        let captures = round_captures(&Event::Start);
+        let answers = RoundAnswers::default();
         let awaiting = RoundAwaiting::default();
-        let persister = persister_for(&store, ID, &loaded, 5, &consent, &captures, &awaiting);
+        let persister = persister_for(
+            &store, ID, &loaded, 5, &consent, &captures, &answers, &awaiting,
+        );
+        let navigation = session_types::Navigation {
+            back: Some(Default::default()),
+            forward: None,
+        };
         let from_the_worker = SessionState {
             current_prompt: Some(Prompt::Media(Default::default())),
+            navigation: Some(navigation.clone()),
             awaiting_seq: 999,
-            sent: vec![SentStep {
-                hash: [1; 32],
-                len: 1,
-                guides: Vec::new(),
-            }],
+            started_at_ms: Some(1),
             ..Default::default()
         };
         persister.persist(from_the_worker, None).await.unwrap();
 
         let state = load(&store, ID, &KEY).await.unwrap().state.unwrap();
         assert_eq!(state.awaiting_seq, 5);
-        assert!(state.sent.is_empty());
+        assert_eq!(state.started_at_ms, None);
+        assert_eq!(
+            *awaiting.lock().await,
+            Some(Screen {
+                prompt: Prompt::Media(Default::default()),
+                navigation: Some(navigation),
+            })
+        );
+    }
+
+    fn city(name: &str) -> Answer {
+        Answer {
+            key: "city".into(),
+            value: session_types::FieldValue::Text(name.into()),
+        }
+    }
+
+    /// A form of one text field, filled in with `value`.
+    fn filled(value: Option<&str>) -> Prompt {
+        Prompt::Form(session_types::FormSpec {
+            fields: vec![session_types::Field {
+                key: "city".into(),
+                value: value.map(|v| session_types::FieldValue::Text(v.into())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    }
+
+    /// A round keeps the answers this side counted, the kept ones and the
+    /// event's, whatever the worker wrote; a form it shows filled in with an
+    /// answer the session does not keep is refused.
+    #[tokio::test]
+    async fn a_round_keeps_the_answers_this_side_counted() {
+        let (_disk, store) = create(&SessionMetadata::default()).await;
+        let loaded = load(&store, ID, &KEY).await.unwrap();
+        let event = Event::Form(session_types::FormSubmission {
+            action: "continue".into(),
+            values: vec![city("Bern")],
+        });
+        let consent = round_consent(&event, &None);
+        let captures = round_captures(&event);
+        let answers = round_answers(&event, &[city("Basel")]).unwrap();
+        let awaiting = RoundAwaiting::default();
+        let persister = persister_for(
+            &store, ID, &loaded, 1, &consent, &captures, &answers, &awaiting,
+        );
+
+        let forged = SessionState {
+            current_prompt: Some(filled(Some("Zurich"))),
+            ..Default::default()
+        };
+        assert!(persister.persist(forged, None).await.is_err());
+
+        let from_the_worker = SessionState {
+            current_prompt: Some(filled(Some("Basel"))),
+            answers: vec![city("Zurich")],
+            ..Default::default()
+        };
+        persister.persist(from_the_worker, None).await.unwrap();
+        let state = load(&store, ID, &KEY).await.unwrap().state.unwrap();
+        assert_eq!(state.answers, [city("Basel"), city("Bern")]);
+    }
+
+    /// A form is filled in only from the answers of its fields' keys.
+    #[test]
+    fn a_form_is_filled_from_the_answers_alone() {
+        let kept = [city("Bern")];
+        assert!(filled_from(&Some(filled(None)), &[]));
+        assert!(filled_from(&Some(filled(Some("Bern"))), &kept));
+        assert!(!filled_from(&Some(filled(Some("Basel"))), &kept));
+        let elsewhere = [Answer {
+            key: "town".into(),
+            value: session_types::FieldValue::Text("Bern".into()),
+        }];
+        assert!(!filled_from(&Some(filled(Some("Bern"))), &elsewhere));
+        assert!(filled_from(&None, &[]));
     }
 }

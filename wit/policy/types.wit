@@ -109,12 +109,13 @@ interface types {
         media(result<capture, media-error>),
         /// The reply to a form: what the applicant sent.
         form(form-submission),
-        /// The applicant pressed the `back` button: given only for a prompt
-        /// or a consent screen that has one. On the consent screen it seals
-        /// nothing.
-        back,
-        /// The applicant pressed the `forward` button, as `back`.
-        forward,
+        /// The applicant pressed the `back` button of a prompt's `navigation`
+        /// or of a consent screen: given only for one that has it. On the
+        /// consent screen it seals nothing.
+        navigation-back,
+        /// The applicant pressed the `forward` button of a prompt's
+        /// `navigation`, as `navigation-back`.
+        navigation-forward,
     }
 
     /// OUTBOUND: the action the policy returns from `handle`. The round ends
