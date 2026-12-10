@@ -182,8 +182,9 @@ interface form-fields {
     postal-code: func(token: borrow<on-init-token>, required: bool) -> field;
     /// Key `email`.
     email: func(token: borrow<on-init-token>, required: bool) -> field;
-    /// Key `phone`.
-    phone: func(token: borrow<on-init-token>, required: bool) -> field;
+    /// Key `phone`, starting with `default-country-code` as `phone-input`'s
+    /// does.
+    phone: func(token: borrow<on-init-token>, default-country-code: option<u16>, required: bool) -> field;
 }
 
 /// Ready forms of `form-fields`' fields, with this plugin's texts, each sent
@@ -205,8 +206,8 @@ interface forms {
     /// `street-address`, `city`, `postal-code` and `residence-country` of
     /// these countries.
     address: func(token: borrow<on-init-token>, countries: countries, navigation: option<navigation>) -> prompt;
-    /// `email` and `phone`.
-    contacts: func(token: borrow<on-init-token>, navigation: option<navigation>) -> prompt;
+    /// `email`, and `phone` starting with `default-country-code`.
+    contacts: func(token: borrow<on-init-token>, default-country-code: option<u16>, navigation: option<navigation>) -> prompt;
 }
 
 world well-known {

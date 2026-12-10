@@ -50,15 +50,19 @@ interface email-input {
     create: func(token: borrow<on-init-token>, base: field-base) -> field;
 }
 
-/// A phone number, picked as a country and typed as the rest. Its answer reads
-/// with `field-value.text`, in E.164: `+` and its digits, 8 to 15 of them,
-/// which is all the platform checks.
+/// A phone number, typed with its country code. Its answer reads with
+/// `field-value.text`, in E.164: `+` and its digits, 8 to 15 of them, the first
+/// not 0, which is all the platform checks.
 @since(version = 0.1.0)
 interface phone-input {
     use form.{field, field-base, on-init-token};
 
+    /// `default-country-code` is the country calling code the field starts
+    /// with, as 49 for +49, which the applicant may change; an answer it is
+    /// filled in with starts it instead. None: the field starts empty. Traps
+    /// on one that is not 1 to 999.
     @since(version = 0.1.0)
-    create: func(token: borrow<on-init-token>, base: field-base) -> field;
+    create: func(token: borrow<on-init-token>, base: field-base, default-country-code: option<u16>) -> field;
 }
 
 /// A number. Its answer reads with `field-value.number`.

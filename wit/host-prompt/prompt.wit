@@ -8,6 +8,15 @@ package enclavid:host-prompt@0.1.0;
 /// screen is not a prompt: `handle` makes it with the session's values, by
 /// `enclavid:host-disclosure`'s `create`, for `enclavid:policy`'s
 /// `action::disclose`.
+///
+/// Some texts of a prompt take formatting, as their fields say; every other
+/// text shows as written. The formatting is a subset of Markdown: `**bold**`,
+/// `*italic*`, `[a link](https://…)`, a blank line between paragraphs with
+/// line breaks kept, and lines that start with `- ` or `1. ` for a list.
+/// Anything else shows as written — an image, a link that is not to an https
+/// address or that has a user or password in it — and `\` shows the
+/// character after it as written. Before a link opens, the page tells the
+/// applicant what the site will see.
 @since(version = 0.1.0)
 interface prompt {
     use enclavid:host/refs@0.1.0.{localized-ref};

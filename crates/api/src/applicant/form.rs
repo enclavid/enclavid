@@ -201,7 +201,7 @@ fn answer(field: &Field, raw: Option<&Value>) -> Result<Option<FieldValue>, Fail
             }
             FieldValue::Text(text.to_owned())
         }
-        FieldKind::PhoneInput => {
+        FieldKind::PhoneInput { .. } => {
             let text = string(value)?;
             if text.is_empty() {
                 return Ok(None);
@@ -260,19 +260,18 @@ fn answer(field: &Field, raw: Option<&Value>) -> Result<Option<FieldValue>, Fail
             if items.is_empty() {
                 return Ok(None);
             }
-            let mut picked = Vec::with_capacity(items.len());
+            // Each pick is an option, and once: the loop ends by the pick past
+            // the options, however long the array is.
+            let mut picked: Vec<&str> = Vec::with_capacity(options.len());
             for item in items {
                 let item = string(item)?;
+                if !options.iter().any(|o| o.value == item) {
+                    return fault(Fault::NotAnOption);
+                }
                 if picked.contains(&item) {
                     return Err(Failure::Malformed);
                 }
                 picked.push(item);
-            }
-            if picked
-                .iter()
-                .any(|p| !options.iter().any(|o| &o.value == p))
-            {
-                return fault(Fault::NotAnOption);
             }
             if min_selected.is_some_and(|min| picked.len() < min as usize) {
                 return fault(Fault::TooFew);
@@ -359,7 +358,9 @@ fn is_email(text: &str) -> bool {
 /// Whether `text` is a phone number in E.164: `+` and 8 to 15 digits.
 fn is_phone(text: &str) -> bool {
     text.strip_prefix('+').is_some_and(|digits| {
-        (8..=15).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+        (8..=15).contains(&digits.len())
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && !digits.starts_with('0')
     })
 }
 
@@ -384,6 +385,7 @@ mod tests {
             label: Localized::default(),
             icon: None,
             validate,
+            submit: validate,
             style: ActionStyle::Primary,
         }
     }
@@ -412,7 +414,13 @@ mod tests {
                     },
                 ),
                 field("email", false, FieldKind::EmailInput),
-                field("phone", false, FieldKind::PhoneInput),
+                field(
+                    "phone",
+                    false,
+                    FieldKind::PhoneInput {
+                        default_country_code: Some(49),
+                    },
+                ),
                 field(
                     "age",
                     false,
@@ -551,6 +559,25 @@ mod tests {
         );
     }
 
+    /// A checkbox group's array, however long, is refused at its first pick
+    /// that is no option, or that is given again.
+    #[test]
+    fn a_long_array_of_picks_stops_at_its_first_bad_one() {
+        let picks = |picks: Vec<String>| {
+            format!(
+                r#"{{"name": "Ann", "terms": true, "languages": [{}]}}"#,
+                picks.join(",")
+            )
+        };
+        let strangers = (0..20_000).map(|i| format!(r#""x{i}""#)).collect();
+        assert_eq!(
+            faults(sent(&picks(strangers))),
+            [("languages".to_string(), Fault::NotAnOption)]
+        );
+        let repeats = vec![r#""en""#.to_string(); 20_000];
+        assert_eq!(sent(&picks(repeats)), Err(Refusal::Malformed));
+    }
+
     /// What is not of the form's shape is malformed: an action or a field it
     /// lacks, an answer of the wrong type, a day not written as one, a pick
     /// given twice, answers to an action that does not validate.
@@ -603,5 +630,6 @@ mod tests {
         assert!(is_phone("+12025550123"));
         assert!(!is_phone("+1234567"));
         assert!(!is_phone("+1234567890123456"));
+        assert!(!is_phone("+01512345678"));
     }
 }

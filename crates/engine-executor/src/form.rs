@@ -142,7 +142,8 @@ impl wit_form::Host for HostState {
                     .as_ref()
                     .map(|icon| convert::icon_name(&self.table, icon))
                     .transpose()?,
-                validate: action.validate,
+                validate: action.behavior.contains(wit_form::ActionBehavior::VALIDATE),
+                submit: action.behavior.contains(wit_form::ActionBehavior::SUBMIT),
                 style: action_style_to_domain(action.style),
             });
         }
@@ -221,8 +222,20 @@ impl phone_input::Host for HostState {
         &mut self,
         token: Resource<OnInitTokenRep>,
         base: wit_form::FieldBase,
+        default_country_code: Option<u16>,
     ) -> wasmtime::Result<Resource<FieldRep>> {
-        self.made_field(&token, base, FieldKind::PhoneInput)
+        if default_country_code.is_some_and(|code| !(1..=999).contains(&code)) {
+            return Err(wasmtime::Error::msg(
+                "a phone input's default country code is not 1 to 999",
+            ));
+        }
+        self.made_field(
+            &token,
+            base,
+            FieldKind::PhoneInput {
+                default_country_code,
+            },
+        )
     }
 }
 
@@ -507,6 +520,64 @@ mod tests {
             );
         }
         assert!(form(&mut host, &token, vec![lend(&terms)]).await.is_ok());
+    }
+
+    /// A phone input starts with a country calling code of 1 to 999, or with
+    /// none; another traps.
+    #[tokio::test]
+    async fn a_phone_inputs_default_country_code_is_1_to_999() {
+        let mut host = host(Phase::Init);
+        let token = token(&mut host);
+        for code in [None, Some(1), Some(49), Some(999)] {
+            let field_base = base(&mut host, "phone");
+            let field = phone_input::Host::create(&mut host, lend(&token), field_base, code)
+                .await
+                .unwrap();
+            assert_eq!(
+                host.table.get(&field).unwrap().0.kind,
+                FieldKind::PhoneInput {
+                    default_country_code: code
+                }
+            );
+        }
+        for code in [0, 1000] {
+            let field_base = base(&mut host, "phone");
+            assert!(
+                phone_input::Host::create(&mut host, lend(&token), field_base, Some(code))
+                    .await
+                    .is_err(),
+                "{code}"
+            );
+        }
+    }
+
+    /// What pressing an action does besides sending the form reaches the page
+    /// as the policy gave it.
+    #[tokio::test]
+    async fn an_actions_behavior_is_kept() {
+        let mut host = host(Phase::Init);
+        let token = token(&mut host);
+        let title = text(&mut host, "Details");
+        let mut skip = action(&mut host, "skip");
+        skip.behavior = wit_form::ActionBehavior::empty();
+        let spec = wit_form::FormSpec {
+            title: lend(&title),
+            description: None,
+            fields: Vec::new(),
+            actions: vec![action(&mut host, "continue"), skip],
+        };
+        let prompt = wit_form::Host::create(&mut host, lend(&token), spec, None)
+            .await
+            .unwrap();
+        let Prompt::Form(form) = &host.table.get(&prompt).unwrap().screen.prompt else {
+            panic!("not a form");
+        };
+        let behaviors: Vec<_> = form
+            .actions
+            .iter()
+            .map(|a| (a.validate, a.submit))
+            .collect();
+        assert_eq!(behaviors, [(true, true), (false, false)]);
     }
 
     /// A field's options are given once each, one at least.

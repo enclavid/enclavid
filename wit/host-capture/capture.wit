@@ -43,7 +43,7 @@ interface capture {
         /// page draws, never a free-form string.
         icon: option<icon-ref>,
         /// What the applicant is about to do, shown with `icon` before the
-        /// camera turns on.
+        /// camera turns on. It takes formatting (see `enclavid:host-prompt`).
         instructions: localized-ref,
         /// The short text over the camera ("Back side").
         camera-label: localized-ref,

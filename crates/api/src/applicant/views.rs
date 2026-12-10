@@ -205,6 +205,7 @@ pub enum FieldKindView {
         value: Option<String>,
     },
     PhoneInput {
+        default_country_code: Option<u16>,
         value: Option<String>,
     },
     NumberInput {
@@ -266,6 +267,8 @@ pub struct ActionView {
     pub icon: Option<String>,
     /// Whether it checks the fields and sends the answers.
     pub validate: bool,
+    /// Whether Enter in a field presses it: the first of the form's that does.
+    pub submit: bool,
     pub style: ActionStyleView,
 }
 
@@ -489,7 +492,7 @@ fn media_view(spec: &MediaSpec, started_at_ms: Option<u64>, locale: &Locale) -> 
         // Already the icon name (engine deref'd the ref); the frontend draws
         // it from its bundled library.
         icon: spec.icon.clone(),
-        instructions: dto::pick_localized(&spec.instructions, locale),
+        instructions: dto::pick_formatted(&spec.instructions, locale),
         camera_label: dto::pick_localized(&spec.camera_label, locale),
         camera: camera_view(spec.camera),
         capture: shown.then(|| capture_kind_view(&spec.kind, locale)),
@@ -506,7 +509,10 @@ fn form_view(spec: &FormSpec, locale: &Locale) -> RequestView {
     let pick = |text: &Localized| dto::pick_localized(text, locale);
     RequestView::Form {
         title: pick(&spec.title),
-        description: spec.description.as_ref().map(pick),
+        description: spec
+            .description
+            .as_ref()
+            .map(|text| dto::pick_formatted(text, locale)),
         fields: spec.fields.iter().map(|f| field_view(f, locale)).collect(),
         actions: spec
             .actions
@@ -516,6 +522,7 @@ fn form_view(spec: &FormSpec, locale: &Locale) -> RequestView {
                 label: pick(&a.label),
                 icon: a.icon.clone(),
                 validate: a.validate,
+                submit: a.submit,
                 style: match a.style {
                     ActionStyle::Primary => ActionStyleView::Primary,
                     ActionStyle::Secondary => ActionStyleView::Secondary,
@@ -569,7 +576,12 @@ fn field_view(field: &Field, locale: &Locale) -> FieldView {
             value: text(),
         },
         FieldKind::EmailInput => FieldKindView::EmailInput { value: text() },
-        FieldKind::PhoneInput => FieldKindView::PhoneInput { value: text() },
+        FieldKind::PhoneInput {
+            default_country_code,
+        } => FieldKindView::PhoneInput {
+            default_country_code: *default_country_code,
+            value: text(),
+        },
         FieldKind::NumberInput { min, max, step } => FieldKindView::NumberInput {
             min: *min,
             max: *max,
@@ -624,7 +636,10 @@ fn field_view(field: &Field, locale: &Locale) -> FieldView {
     FieldView {
         key: field.key.clone(),
         label: pick(&field.label),
-        description: field.description.as_ref().map(pick),
+        description: field
+            .description
+            .as_ref()
+            .map(|text| dto::pick_formatted(text, locale)),
         placeholder: field.placeholder.as_ref().map(pick),
         required: field.required,
         autocomplete: field.autocomplete,
@@ -799,12 +814,14 @@ mod tests {
 
     /// A form gives its fields in its order, each tagged by its kind with its
     /// rules, its error and the answer it is filled in with, then its actions.
+    /// Its description keeps its line breaks, as a text that takes formatting
+    /// does; its title loses them.
     #[test]
     fn a_form_gives_its_fields_and_actions() {
         let json = request(
             Prompt::Form(FormSpec {
-                title: text("Your details"),
-                description: None,
+                title: text("Your\ndetails"),
+                description: Some(text("As in your document:\r\n- your name\n- your birthday")),
                 fields: vec![
                     Field {
                         key: "document".into(),
@@ -842,13 +859,18 @@ mod tests {
                     label: text("Continue"),
                     icon: None,
                     validate: true,
+                    submit: true,
                     style: ActionStyle::Primary,
                 }],
             }),
             None,
         );
         assert_eq!(json["kind"], "form");
-        assert_eq!(json["title"], "Your details");
+        assert_eq!(json["title"], "Yourdetails");
+        assert_eq!(
+            json["description"],
+            "As in your document:\n- your name\n- your birthday"
+        );
         let document = &json["fields"][0];
         assert_eq!(document["kind"], "radio_group");
         assert_eq!(document["style"], "cards");
@@ -863,6 +885,7 @@ mod tests {
         assert!(birthday["value"].is_null());
         assert_eq!(json["actions"][0]["key"], "continue");
         assert_eq!(json["actions"][0]["style"], "primary");
+        assert_eq!(json["actions"][0]["submit"], true);
     }
 
     /// A prompt with a time limit gives what its capture asks only once

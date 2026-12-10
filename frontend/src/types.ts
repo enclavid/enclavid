@@ -126,51 +126,154 @@ export type VideoGuide =
       grace_ms: number;
     };
 
-type CaptureStepCommon = {
-  /// Optional icon name dispatched against the frontend's bundled
-  /// SVG library. `null` skips the icon area entirely. The name is
-  /// one of the host's own (`enclavid:host-icons/icons`).
-  icon: string | null;
-  /// Pre-capture intro body, paired with `icon` on the intro
-  /// screen for this step. Already resolved to user's locale.
-  instructions: string;
-  /// Short on-camera overlay text shown during capture.
+/// What a capture records (mirror `CaptureKindView`).
+export type CaptureKind =
+  /// One frame.
+  | {
+      kind: "photo";
+      /// What the camera shows, if anything.
+      guide: PhotoGuide | null;
+      /// Post-capture review-screen copy ("Make sure the MRZ is
+      /// sharp, no glare"). Policy-supplied via `photo-spec.review-hint`
+      /// so each artifact type gets its own targeted check; `null`: no
+      /// review screen, the photo is sent as taken.
+      review_hint: string | null;
+    }
+  /// A video, recorded while guides are shown.
+  | {
+      kind: "video";
+      /// What the video asks, in order.
+      guides: VideoGuide[];
+    };
+
+/// What a capture's camera screen shows and asks: the short text over the
+/// camera, the camera, and what it records.
+type CameraScreen = {
   label: string;
   camera: CameraFacing;
 };
 
-/// One step of a capture (mirror `CaptureStepView`), by what it records.
-export type CaptureStep = CaptureStepCommon &
-  (
-    /// One frame.
-    | {
-        kind: "photo";
-        /// What the camera shows, if anything.
-        guide: PhotoGuide | null;
-        /// Post-capture review-screen copy ("Make sure the MRZ is
-        /// sharp, no glare"). Policy-supplied via `photo-spec.review-hint`
-        /// so each artifact type gets its own targeted check; `null`: no
-        /// review screen, the photo is sent as taken.
-        review_hint: string | null;
-      }
-    /// A video, recorded while guides are shown.
-    | {
-        kind: "video";
-        /// What the video asks, in order.
-        guides: VideoGuide[];
-      }
-  );
+export type PhotoSpec = CameraScreen & Extract<CaptureKind, { kind: "photo" }>;
+export type VideoSpec = CameraScreen & Extract<CaptureKind, { kind: "video" }>;
 
-export type PhotoStep = Extract<CaptureStep, { kind: "photo" }>;
-export type VideoStep = Extract<CaptureStep, { kind: "video" }>;
-
-/// A step of a prompt with a time limit the page has not started: what its
-/// intro screen shows, not yet what it records — that comes with the start.
-export type UnstartedStep = CaptureStepCommon & { kind?: undefined };
-
-export type MediaSpec = {
+/// One option of a field (mirror `OptionView`).
+export type OptionView = {
+  /// What the answer gives when it is picked.
+  value: string;
   label: string;
-  captures: CaptureStep[];
+  /// Icon name, one of the host's own; null for the text alone.
+  icon: string | null;
+};
+
+/// How a group shows its options: a row each, or a card each.
+export type OptionStyle = "rows" | "cards";
+
+/// What a field takes, its rules, and the answer it is filled in with (mirror
+/// `FieldKindView`). A day is written `YYYY-MM-DD`.
+export type FieldKind =
+  | {
+      kind: "text_input" | "textarea";
+      min_length: number | null;
+      max_length: number;
+      value: string | null;
+    }
+  | { kind: "email_input"; value: string | null }
+  | {
+      kind: "phone_input";
+      /// The country calling code the field starts with; null for none.
+      default_country_code: number | null;
+      value: string | null;
+    }
+  | {
+      kind: "number_input";
+      min: number | null;
+      max: number | null;
+      step: number | null;
+      value: number | null;
+    }
+  | {
+      kind: "date_picker";
+      earliest: string | null;
+      latest: string | null;
+      value: string | null;
+    }
+  | { kind: "checkbox"; value: boolean | null }
+  | {
+      kind: "radio_group";
+      options: OptionView[];
+      style: OptionStyle;
+      value: string | null;
+    }
+  | {
+      kind: "checkbox_group";
+      options: OptionView[];
+      min_selected: number | null;
+      max_selected: number | null;
+      style: OptionStyle;
+      value: string[] | null;
+    }
+  | { kind: "dropdown"; options: OptionView[]; value: string | null };
+
+/// One field of a form (mirror `FieldView`).
+export type FieldView = FieldKind & {
+  /// The name its answer is sent by.
+  key: string;
+  label: string;
+  /// Takes formatting.
+  description: string | null;
+  placeholder: string | null;
+  required: boolean;
+  /// The HTML `autocomplete` token; null for none.
+  autocomplete: string | null;
+  /// The policy's error under the field; null for none.
+  error: string | null;
+};
+
+/// One way to send a form: a button under its fields (mirror `ActionView`).
+export type ActionView = {
+  /// What the answers are sent with as the action pressed.
+  key: string;
+  label: string;
+  /// Icon name, one of the host's own; null for the text alone.
+  icon: string | null;
+  /// Whether it checks the fields and sends the answers.
+  validate: boolean;
+  /// Whether Enter in a field presses it: the first of the form's that does.
+  submit: boolean;
+  style: "primary" | "secondary" | "tertiary";
+};
+
+/// Why the platform refuses an answer (mirror `form::Fault`).
+export type Fault =
+  | "required"
+  | "too-short"
+  | "too-long"
+  | "below-min"
+  | "above-max"
+  | "off-step"
+  | "not-an-email"
+  | "not-a-phone"
+  | "no-such-day"
+  | "too-early"
+  | "too-late"
+  | "not-an-option"
+  | "too-few"
+  | "too-many"
+  | "answers-too-long";
+
+/// A form's answers the platform refused (the 422 of `/input/<awaiting_seq>/form`):
+/// each field's fault by its key, and the whole form's, if any.
+export type FormRefusal = {
+  faults: { key: string; fault: Fault }[];
+  form?: Fault;
+};
+
+/// The buttons that leave a screen unanswered (mirror `NavigationView`), each
+/// as its label; null where the screen has no such button. A press is sent
+/// to `/input/<awaiting_seq>/back` or `.../forward`.
+export type Navigation = {
+  back: string | null;
+  forward: string | null;
 };
 
 export type RequestView =
@@ -179,25 +282,45 @@ export type RequestView =
       /// Overall artifact title surfaced on every screen of the
       /// capture flow as context ("Your passport").
       label: string;
-      /// Each step's capture is POSTed as it is taken, in order, to
-      /// `/input/<awaiting_seq>/media-<step>`.
-      captures: (CaptureStep | UnstartedStep)[];
-      /// The step to show: the first whose capture is not sent yet.
-      next_step: number;
-      /// The most bytes the captures of the steps not sent yet may be
-      /// together; past it the server answers 413.
+      /// Optional icon name dispatched against the frontend's bundled
+      /// SVG library. `null` skips the icon area entirely. The name is
+      /// one of the host's own (`enclavid:host-icons/icons`).
+      icon: string | null;
+      /// Pre-capture intro body, paired with `icon` on the intro screen.
+      /// Already resolved to user's locale.
+      instructions: string;
+      /// Short on-camera overlay text shown during capture.
+      camera_label: string;
+      camera: CameraFacing;
+      /// What the capture records; null in a prompt with a time limit the
+      /// page has not started: the start gives it. The capture is POSTed to
+      /// `/input/<awaiting_seq>/media`.
+      capture: CaptureKind | null;
+      /// The most bytes the capture may be; past it the server answers 413.
       max_upload_bytes: number;
-      /// The seconds the steps have together from their start; null for no
-      /// limit.
+      /// The seconds the capture has from its start; null for no limit.
       time_limit_secs: number | null;
       /// The milliseconds left of that limit, as the server counted them when
       /// it answered; null before the start, and where there is no limit.
       remaining_ms: number | null;
     }
   | {
+      kind: "form";
+      title: string;
+      /// Takes formatting.
+      description: string | null;
+      /// In the order the page shows them.
+      fields: FieldView[];
+      /// Under the fields, in this order. The key of the one pressed, and for
+      /// one that validates each field's answer by its key, are POSTed to
+      /// `/input/<awaiting_seq>/form`.
+      actions: ActionView[];
+    }
+  | {
       kind: "consent";
       fields: ConsentFieldView[];
-      reason: string;
+      /// Null for a screen that gives no reason.
+      reason: string | null;
       /// Policy-supplied name of the party requesting verification
       /// ("Acme Trading"). Rendered prominently in the consent
       /// screen header so the applicant knows to whom the
@@ -212,8 +335,7 @@ export type RequestView =
       /// (e.g. a stale tab), the accept is refused instead of sealing
       /// something the user never saw (show == seal).
       disclosure_digest: string;
-    }
-  | { kind: "verification_set"; alternatives: MediaSpec[][] };
+    };
 
 // --- /connect, /input response (mirror SessionProgress) ---
 
@@ -233,5 +355,6 @@ export type SessionProgress =
       /// reply — is refused with the wait that is current.
       awaiting_seq: number;
       request: RequestView;
+      navigation: Navigation;
     };
 

@@ -16,23 +16,18 @@ import { Button } from "@/components/ui/button";
 import { type Detector, loadDetector } from "@/lib/faces";
 import { type Box, Head, type Hint, faceBox, hintFor, moved } from "@/lib/guides";
 import { cn } from "@/lib/utils";
-import type { PhotoStep } from "@/types";
+import type { PhotoSpec } from "@/types";
 
 type Props = {
   /// Header shown at the top of the capture screen — describes
   /// the artifact as a whole (e.g. "Your passport", "Holder A's ID").
   promptLabel: string;
-  /// One photo step of the artifact's capture sequence. Drives camera
-  /// facing, the overlay guide, the per-step hint label and whether the photo
-  /// is reviewed.
-  step: PhotoStep;
-  /// One-based step index plus total — surfaced in the hint as
-  /// "Step N of M" when M > 1.
-  stepNumber: number;
-  totalSteps: number;
-  /// Fired once the user keeps the photo — at once where the step has no
-  /// review screen: the one frame shown, JPEG-encoded — what is shown is what
-  /// is sent.
+  /// The photo asked. Drives camera facing, the overlay guide, the hint
+  /// label and whether the photo is reviewed.
+  spec: PhotoSpec;
+  /// Fired once the user keeps the photo — at once where it has no review
+  /// screen: the one frame shown, JPEG-encoded — what is shown is what is
+  /// sent.
   onCapture: (photo: Blob) => void;
   /// True while the parent is submitting the capture. Disables both
   /// Retake and Use-photo buttons so the user can't double-tap or
@@ -41,7 +36,8 @@ type Props = {
   /// error the parent flips it back to false and the buttons
   /// re-enable for retry.
   sending?: boolean;
-  /// Optional cancel callback for permission-denied flows etc.
+  /// Leave the camera for the screen before it, offered on the camera and
+  /// where the camera fails.
   onCancel?: () => void;
 };
 
@@ -63,23 +59,21 @@ const FACE_TEXT = "Fit your face in the oval";
 
 export function MediaCapture({
   promptLabel,
-  step,
-  stepNumber,
-  totalSteps,
+  spec,
   onCapture,
   sending = false,
   onCancel,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   // Set from the "Use photo" tap until the parent's submit ends without a new
-  // step — through the moment before the parent's `sending` turns on. The ref
-  // turns a second tap away at once; the state shows the first one taken.
+  // screen — through the moment before the parent's `sending` turns on. The
+  // ref turns a second tap away at once; the state shows the first one taken.
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const wasSending = useRef(false);
   useEffect(() => {
-    // The submit ended and this step is still on screen — it failed, and the
-    // same photo may be sent again or retaken.
+    // The submit ended and this capture is still on screen — it failed, and
+    // the same photo may be sent again or retaken.
     if (wasSending.current && !sending) {
       busyRef.current = false;
       setBusy(false);
@@ -105,7 +99,7 @@ export function MediaCapture({
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const frame = useFrameBox(videoRef);
-  const guide = step.guide;
+  const guide = spec.guide;
   const face = guide?.kind === "face" ? guide : null;
   const readsFace = face !== null;
   // The face detector, for a face guide: `undefined` while it loads, `null`
@@ -146,14 +140,14 @@ export function MediaCapture({
     void (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(
-          cameraConstraints(step.camera),
+          cameraConstraints(spec.camera),
         );
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        setMirrored(facesApplicant(stream, step.camera));
+        setMirrored(facesApplicant(stream, spec.camera));
 
         const video = videoRef.current;
         if (!video) return;
@@ -174,7 +168,7 @@ export function MediaCapture({
       streamRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt, step.camera, detector]);
+  }, [attempt, spec.camera, detector]);
 
   useEffect(() => {
     return () => {
@@ -292,7 +286,7 @@ export function MediaCapture({
     setPhase("preview");
     // With no review screen the photo is sent as taken; the preview stays
     // while it is sent, and its buttons come back if the send fails.
-    if (step.review_hint === null) keep();
+    if (spec.review_hint === null) keep();
   }
 
   function retake() {
@@ -322,13 +316,6 @@ export function MediaCapture({
   }
 
   const showCamera = phase === "streaming" || phase === "taking";
-  const stepText = step.label;
-  const promptText = promptLabel;
-  const stepHint =
-    totalSteps > 1
-      ? `Step ${stepNumber} of ${totalSteps}. ${stepText}`
-      : stepText;
-  const lastStep = stepNumber === totalSteps;
   const instruction =
     guide?.kind === "shape"
       ? shapeText(guide.shape, guide.label)
@@ -377,10 +364,10 @@ export function MediaCapture({
             )}
             <div className="pointer-events-none absolute inset-x-6 top-6 space-y-1 text-center">
               <p className="text-xs uppercase tracking-wide text-white/70">
-                {promptText}
+                {promptLabel}
               </p>
               <p className="rounded-md bg-black/60 px-3 py-2 text-sm">
-                {stepHint}
+                {spec.label}
               </p>
             </div>
             {instruction && (
@@ -417,14 +404,14 @@ export function MediaCapture({
               alt="Captured preview"
               className="absolute inset-0 size-full object-contain"
             />
-            {step.review_hint !== null && (
+            {spec.review_hint !== null && (
               <div
                 className="pointer-events-none absolute inset-x-6 top-6 rounded-md bg-black/70 px-3 py-2 text-center text-sm"
                 style={{
                   paddingTop: "max(env(safe-area-inset-top), 0.5rem)",
                 }}
               >
-                {step.review_hint}
+                {spec.review_hint}
               </div>
             )}
           </>
@@ -436,6 +423,15 @@ export function MediaCapture({
             <Button onClick={retake} className="bg-white text-black">
               Try again
             </Button>
+            {onCancel && (
+              <Button
+                variant="ghost"
+                className="text-white hover:bg-white/10"
+                onClick={onCancel}
+              >
+                Cancel
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -471,10 +467,8 @@ export function MediaCapture({
                   />
                   Sending…
                 </span>
-              ) : lastStep ? (
-                "Use photo"
               ) : (
-                "Next"
+                "Use photo"
               )}
             </Button>
           </>

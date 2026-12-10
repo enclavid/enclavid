@@ -427,6 +427,14 @@ pub fn pick_localized(localized: &Localized, locale: &Locale) -> String {
     }
 }
 
+/// [`pick_localized`] for a text that takes formatting: its line breaks stay.
+pub fn pick_formatted(localized: &Localized, locale: &Locale) -> String {
+    match locale.pick(&localized.translations) {
+        Some(picked) => engine_types::sanitize::sanitize_formatted_text(picked),
+        None => String::new(),
+    }
+}
+
 /// Content digest of a consent-disclosure prompt — the binding between the
 /// screen the applicant AUDITED and the fields api SEALS on accept.
 ///

@@ -25,32 +25,31 @@ import {
   startRecording,
 } from "@/lib/recorder";
 import { cn } from "@/lib/utils";
-import type { VideoGuide, VideoStep } from "@/types";
+import type { VideoGuide, VideoSpec } from "@/types";
 
 type Props = {
   /// Header shown at the top of the capture screen — describes the artifact
   /// as a whole (e.g. "Your selfie").
   promptLabel: string;
-  /// One video step of the artifact's capture sequence: the camera it faces,
-  /// and the guides shown while it records, in order.
-  step: VideoStep;
-  /// One-based step index plus total — surfaced in the hint as "Step N of M"
-  /// when M > 1.
-  stepNumber: number;
-  totalSteps: number;
-  /// The most bytes the video may be: its share of what the steps not sent
-  /// yet may hold together.
+  /// The video asked: the camera it faces, and the guides shown while it
+  /// records, in order.
+  spec: VideoSpec;
+  /// The most bytes the video may be.
   maxBytes: number;
-  /// Fired once the recording is over: the video, and for each of the step's
+  /// Fired once the recording is over: the video, and for each of its
   /// guides, in order, the first and the last frame it was held in.
   onRecorded: (video: Blob, guides: [number, number][]) => void;
   /// True while the parent is sending the video. Surfaced as a prop for the
   /// reason `MediaCapture`'s is: the parent's submit is the one source of
-  /// truth, and a send that ends with the step still on screen failed.
+  /// truth, and a send that ends with the capture still on screen failed.
   sending: boolean;
   /// What the applicant may do where this browser cannot record the video:
   /// continue on another device.
   instead: ReactNode;
+  /// Leave the camera for the screen before it, offered on the camera before
+  /// the recording, where the camera fails, and where this browser cannot
+  /// record.
+  onCancel: () => void;
 };
 
 /// How long a guide the page reads waits to be followed before the recording
@@ -105,7 +104,7 @@ function ovalBefore(guides: VideoGuide[], index: number): { width: number; heigh
   return null;
 }
 
-/// What the page waits for before it records a step whose first guide it
+/// What the page waits for before it records a video whose first guide it
 /// reads, `first`: that face, or a head turned no way.
 function entryOf(first: VideoGuide): VideoGuide {
   return first.kind === "head_turn"
@@ -230,7 +229,7 @@ type Phase =
   /// Recorded, and handed to the parent to send.
   | { kind: "recorded" }
   /// This browser records no WebM of VP8 frames, or runs no face detector
-  /// for a step that reads faces.
+  /// for a video that reads faces.
   | {
       kind: "unsupported";
       /// Why, where something said so; shown in a development build.
@@ -243,19 +242,18 @@ type Setup = { kind: RecorderKind; canvas: HTMLCanvasElement; bitrate: number };
 
 export function VideoCapture({
   promptLabel,
-  step,
-  stepNumber,
-  totalSteps,
+  spec,
   maxBytes,
   onRecorded,
   sending,
   instead,
+  onCancel,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const plan = step.guides;
+  const plan = spec.guides;
   const readsFaces = useMemo(() => plan.some(reads), [plan]);
-  // The face detector, for a step that reads faces; the camera waits for it.
+  // The face detector, for a video that reads faces; the camera waits for it.
   const [detector, setDetector] = useState<Detector>();
   // The applicant's head, followed through the preview and the recording.
   const headRef = useRef(new Head());
@@ -279,7 +277,7 @@ export function VideoCapture({
   // A camera facing the applicant is shown as a mirror; the video is recorded
   // as the camera sees it.
   const [mirrored, setMirrored] = useState(false);
-  // The send ended with this step still on screen: it failed.
+  // The send ended with this capture still on screen: it failed.
   const [sendFailed, setSendFailed] = useState(false);
   const wasSending = useRef(false);
   const frame = useFrameBox(videoRef);
@@ -319,21 +317,21 @@ export function VideoCapture({
   }
 
   useEffect(() => {
-    // A step the page reads faces for cannot be taken without the detector.
+    // A video the page reads faces for cannot be taken without the detector.
     if (readsFaces && !detector) return;
     let cancelled = false;
 
     void (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(
-          cameraConstraints(step.camera),
+          cameraConstraints(spec.camera),
         );
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        setMirrored(facesApplicant(stream, step.camera));
+        setMirrored(facesApplicant(stream, spec.camera));
 
         const video = videoRef.current;
         if (!video) return;
@@ -366,7 +364,7 @@ export function VideoCapture({
       stopCamera();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt, step.camera, detector]);
+  }, [attempt, spec.camera, detector]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -420,7 +418,7 @@ export function VideoCapture({
     if (phase.kind === "ready") void record();
   }
 
-  /// Record the step: each guide shown in turn until the applicant has held
+  /// Record the video: each guide shown in turn until the applicant has held
   /// it — a shape from the shutter — every frame drawn from the camera;
   /// then hand the video to the parent.
   async function record() {
@@ -623,8 +621,6 @@ export function VideoCapture({
   const shutter = showCamera && guide?.kind === "shape";
   const fill = useHoldFill(shutter ? heldAt : null, guide ? holdMsOf(guide) : 0);
   const flash = useFlash(heldAt, guide?.kind === "face_flashes" ? guide : null);
-  const stepHint =
-    totalSteps > 1 ? `Step ${stepNumber} of ${totalSteps}. ${step.label}` : step.label;
   const instruction = drawn ? instructionFor(drawn, hint, holding) : null;
 
   if (phase.kind === "unsupported") {
@@ -645,6 +641,9 @@ export function VideoCapture({
           <p className="wrap-break-word font-mono text-xs text-muted-foreground">{phase.reason}</p>
         )}
         {instead}
+        <Button variant="ghost" onClick={onCancel}>
+          Back
+        </Button>
       </main>
     );
   }
@@ -696,7 +695,7 @@ export function VideoCapture({
               <p className="text-xs uppercase tracking-wide text-white/70">
                 {promptLabel}
               </p>
-              <p className="rounded-md bg-black/60 px-3 py-2 text-sm">{stepHint}</p>
+              <p className="rounded-md bg-black/60 px-3 py-2 text-sm">{spec.label}</p>
               {phase.kind === "recording" && (
                 <div className="h-1 overflow-hidden rounded-full bg-white/20">
                   <div
@@ -755,6 +754,13 @@ export function VideoCapture({
             <Button onClick={tryAgain} className="bg-white text-black">
               Try again
             </Button>
+            <Button
+              variant="ghost"
+              className="text-white hover:bg-white/10"
+              onClick={onCancel}
+            >
+              Cancel
+            </Button>
           </div>
         )}
       </div>
@@ -785,21 +791,36 @@ export function VideoCapture({
               Send again
             </Button>
           </>
-        ) : shutter ? (
-          <ShutterButton
-            label={fill === undefined ? "Capture" : "Capturing — hold still"}
-            onClick={capture}
-            fill={fill}
-          />
-        ) : phase.kind === "recording" ? (
-          <p className="inline-flex h-12 items-center gap-2 text-sm">
-            <span aria-hidden className="size-2.5 animate-pulse rounded-full bg-red-500" />
-            Recording
-          </p>
         ) : (
-          <p className="inline-flex h-12 items-center text-sm text-white/80">
-            The recording starts when you follow the prompt
-          </p>
+          <>
+            {phase.kind === "ready" && (
+              <Button
+                variant="ghost"
+                size="lg"
+                className="h-12 text-white hover:bg-white/10"
+                onClick={onCancel}
+              >
+                Cancel
+              </Button>
+            )}
+            {shutter ? (
+              <ShutterButton
+                label={fill === undefined ? "Capture" : "Capturing — hold still"}
+                onClick={capture}
+                fill={fill}
+              />
+            ) : phase.kind === "recording" ? (
+              <p className="inline-flex h-12 items-center gap-2 text-sm">
+                <span aria-hidden className="size-2.5 animate-pulse rounded-full bg-red-500" />
+                Recording
+              </p>
+            ) : (
+              <p className="inline-flex h-12 items-center text-sm text-white/80">
+                The recording starts when you follow the prompt
+              </p>
+            )}
+            {phase.kind === "ready" && <span className="size-12" aria-hidden />}
+          </>
         )}
       </div>
     </main>

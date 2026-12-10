@@ -97,6 +97,14 @@ found failing. `with-values` fills a form in with answers the applicant gave,
 in it or in another form of the session. The policy picks the errors and the
 answers; it writes neither.
 
+A form's description, a field's description and a capture's instructions take
+formatting, a subset of Markdown: bold, italic, links, paragraphs and lists.
+Every other text shows as written: titles, labels, buttons, errors, and the
+whole consent screen. A link comes from the catalog, which is fixed before the
+session, so nothing of the applicant's can be written into it; it goes to an
+https address, and before it opens the page tells the applicant what the site
+will see, the link itself included. `enclavid:host-prompt` gives the rules.
+
 `enclavid:policy` takes its prompts and their answers from
 `enclavid:host-prompt`, a capture's reply from `enclavid:host-capture`, and its
 consent screen from `enclavid:host-disclosure`; it never refers to

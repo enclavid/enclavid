@@ -54,7 +54,10 @@ pub enum FieldKind {
         max_length: u32,
     },
     EmailInput,
-    PhoneInput,
+    PhoneInput {
+        /// The country calling code the field starts with; none for none.
+        default_country_code: Option<u16>,
+    },
     NumberInput {
         min: Option<f64>,
         max: Option<f64>,
@@ -143,6 +146,8 @@ pub struct FormAction {
     pub icon: Option<String>,
     /// Whether it checks the fields and sends the answers.
     pub validate: bool,
+    /// Whether Enter in a field presses it: the first of the form's that does.
+    pub submit: bool,
     pub style: ActionStyle,
 }
 
@@ -213,7 +218,7 @@ impl FieldValue {
                 FieldKind::TextInput { .. }
                     | FieldKind::Textarea { .. }
                     | FieldKind::EmailInput
-                    | FieldKind::PhoneInput
+                    | FieldKind::PhoneInput { .. }
             ) | (FieldValue::Number(_), FieldKind::NumberInput { .. })
                 | (FieldValue::Date(_), FieldKind::DatePicker { .. })
                 | (

@@ -36,12 +36,29 @@ use crate::limits::MAX_TEXT_VALUE_SOFT_CHARS;
 /// translation values).
 pub fn sanitize_text_value(s: &str) -> String {
     let cleaned: String = s.chars().filter(|c| is_allowed(*c)).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() <= MAX_TEXT_VALUE_SOFT_CHARS {
-        return trimmed.to_string();
+    within_budget(cleaned.trim())
+}
+
+/// [`sanitize_text_value`] for a text that takes formatting, which keeps its
+/// line breaks: its Markdown's paragraphs and lists are written with them. A
+/// carriage return, alone or before a line feed, becomes one line feed; every
+/// other character the whitelist drops is dropped here too.
+pub fn sanitize_formatted_text(s: &str) -> String {
+    let unified = s.replace("\r\n", "\n").replace('\r', "\n");
+    let cleaned: String = unified
+        .chars()
+        .filter(|c| *c == '\n' || is_allowed(*c))
+        .collect();
+    within_budget(cleaned.trim())
+}
+
+/// `text`, truncated to [`MAX_TEXT_VALUE_SOFT_CHARS`] characters.
+fn within_budget(text: &str) -> String {
+    if text.chars().count() <= MAX_TEXT_VALUE_SOFT_CHARS {
+        return text.to_string();
     }
     // Truncate by char count, not byte count — multi-byte unicode safe.
-    trimmed.chars().take(MAX_TEXT_VALUE_SOFT_CHARS).collect()
+    text.chars().take(MAX_TEXT_VALUE_SOFT_CHARS).collect()
 }
 
 /// Keep only whitelisted (visible-content) characters and trim. Applied to
@@ -137,6 +154,14 @@ mod tests {
     #[test]
     fn strips_control_chars() {
         assert_eq!(sanitize_string("ok\nmore\tdata\r"), "okmoredata");
+    }
+
+    #[test]
+    fn a_formatted_text_keeps_its_line_breaks_alone() {
+        assert_eq!(
+            sanitize_formatted_text("Read:\r\n\r\n- one\r- two\u{202E}\u{200B}\tx\u{2028}y\n"),
+            "Read:\n\n- one\n- twoxy"
+        );
     }
 
     #[test]

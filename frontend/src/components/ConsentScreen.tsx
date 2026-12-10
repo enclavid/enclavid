@@ -58,7 +58,8 @@ const VALUE_COLLAPSE_THRESHOLD = 200;
 
 export type ConsentScreenProps = {
   fields: ConsentFieldView[];
-  reasonText: string;
+  /// Null for a screen that gives no reason.
+  reasonText: string | null;
   /// Policy-supplied display name of the requesting party (resolved
   /// from `prompt-disclosure.requester` via the policy's text
   /// registry, then picked into the user's locale upstream). Empty
@@ -72,6 +73,8 @@ export type ConsentScreenProps = {
   sending?: boolean;
   onAllow: () => void;
   onDeny: () => void;
+  /// The policy's buttons, at the bottom. Neither discloses anything.
+  navigation?: React.ReactNode;
 };
 
 /// CSS used for any cell that renders policy-supplied text. The
@@ -92,6 +95,7 @@ export function ConsentScreen({
   sending = false,
   onAllow,
   onDeny,
+  navigation,
 }: ConsentScreenProps) {
   // Inline confirmation gate for Don't-disclose. The button itself
   // never directly fires onDeny — first tap flips this to true,
@@ -126,7 +130,7 @@ export function ConsentScreen({
           )}{" "}
           Check each one — disclose only if nothing looks suspicious.
         </p>
-        {reasonText && (
+        {reasonText !== null && (
           <p className="max-w-md rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
             <span className="font-medium">Purpose:</span> {reasonText}
           </p>
@@ -140,6 +144,12 @@ export function ConsentScreen({
       </ul>
 
       <div className="mt-auto space-y-3">
+        <SlideToConfirm
+          label="Slide to disclose"
+          sendingLabel="Disclosing…"
+          onConfirm={onAllow}
+          sending={sending}
+        />
         <Button
           variant="outline"
           size="lg"
@@ -149,12 +159,7 @@ export function ConsentScreen({
         >
           Don't disclose
         </Button>
-        <SlideToConfirm
-          label="Slide to disclose"
-          sendingLabel="Disclosing…"
-          onConfirm={onAllow}
-          sending={sending}
-        />
+        {navigation}
       </div>
 
       <AlertDialog

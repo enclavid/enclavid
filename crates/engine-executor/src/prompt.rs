@@ -441,14 +441,15 @@ pub(crate) mod testing {
         }
     }
 
-    /// One action, of the key `key`.
+    /// One action, of the key `key`, that checks the fields and that Enter
+    /// presses.
     pub(crate) fn action(host: &mut HostState, key: &str) -> wit_form::FormAction {
         wit_form::FormAction {
             label: text(host, key),
             key: key.into(),
             icon: None,
-            validate: true,
             style: wit_form::ActionStyle::Primary,
+            behavior: wit_form::ActionBehavior::VALIDATE | wit_form::ActionBehavior::SUBMIT,
         }
     }
 
