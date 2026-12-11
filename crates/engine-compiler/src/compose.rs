@@ -25,7 +25,7 @@ use wac_graph::{
 use wasmtime_environ::component::alternate_lookup_key;
 
 use engine_types::compile::{
-    Artifact, CompileFault, EXTENSIONS_VERSION, HOST_INTERFACES, MODELS, TEXTS,
+    Artifact, CompileFault, EXTENSIONS_VERSION, HOST_INTERFACES, MODELS, POLICY_EXPORT, TEXTS,
 };
 use engine_types::composition::{
     EmbeddedIface, EmbeddedImport, ModelFile, ModelImport, ModelLayer, PluginInstance,
@@ -246,7 +246,9 @@ pub(crate) struct Served {
 /// that needs nothing served. No round of such a composition could run: the
 /// execution-worker's linker refuses it before one does. Refused as well: a
 /// second import of one of the host's interfaces, or of a slot's texts, at
-/// another version on its semver track.
+/// another version on its semver track; and, once all else holds, a
+/// composition that does not export [`POLICY_EXPORT`], matched as wasmtime
+/// looks an export up, which every round calls.
 ///
 /// Read as a wac package, which validates everything but the function bodies,
 /// and kept as one, so the bytes are compiled from where they are. What it
@@ -339,6 +341,17 @@ pub(crate) fn served(
     let (models, files) =
         models::declared(&types, &package, &declared.models, &declared.model_layers)
             .map_err(wasmtime::Error::new)?;
+    if !types[package.ty()]
+        .exports
+        .keys()
+        .any(|name| same_interface(name, POLICY_EXPORT))
+    {
+        return Err(
+            wasmtime::Error::msg(format!("nothing exports `{POLICY_EXPORT}`")).context(
+                CompileFault::about(POLICY_EXPORT, CompileFault::MissingExport),
+            ),
+        );
+    }
     let embedded_imports = slots.into_iter().map(|(_, slot, _)| slot).collect();
     Ok(Served {
         package,
@@ -356,9 +369,9 @@ fn host_interface(name: &str) -> Option<&'static str> {
         .find(|host| same_interface(name, host))
 }
 
-/// Whether an import `name` is the interface `host` serves: `host` exactly, or a
-/// semver-compatible version of it — the rule wasmtime's linker looks a name up
-/// by.
+/// Whether the interface `name` is the interface `host` serves or calls: `host`
+/// exactly, or a semver-compatible version of it — the rule wasmtime looks a
+/// name up by, an import's in its linker and an export's in a component.
 pub(crate) fn same_interface(name: &str, host: &str) -> bool {
     name == host
         || alternate_lookup_key(name).is_some_and(|(track, _)| {

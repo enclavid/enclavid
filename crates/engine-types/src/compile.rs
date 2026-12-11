@@ -76,6 +76,11 @@ pub const EARLIER_CONSTANTS: [&str; 1] = ["enclavid:host-capture/constants@0.1.0
 /// texts are served alike.
 pub const EXTENSIONS_VERSION: &str = "0.1.0";
 
+/// The interface the host calls a policy through each round, `init` then
+/// `handle`: a composition must export it, at this version or a
+/// semver-compatible one.
+pub const POLICY_EXPORT: &str = "enclavid:policy/policy@0.2.0";
+
 /// The interface a policy imports to read its props.
 pub const POLICY_PROPS: &str = "enclavid-ext:policy/props@0.1.0";
 
@@ -174,6 +179,9 @@ pub enum CompileFault {
     Unsatisfied(InterfaceName),
     /// What serves this import is not of the type it is imported as.
     Mismatched(InterfaceName),
+    /// Fused, the composition does not export this interface, which the host
+    /// calls: the policy is of another line, or not a policy.
+    MissingExport(InterfaceName),
     /// The artifact's model files are not the models it imports: a file no
     /// function is for, or a function without its graph.
     ModelsMismatched(Artifact),
@@ -190,8 +198,9 @@ pub enum CompileFault {
 }
 
 impl CompileFault {
-    /// A fault about the import `name`, or [`Invalid`](Self::Invalid) for a name
-    /// no [`InterfaceName`] holds — which fusion and validation never produce.
+    /// A fault about the interface `name`, or [`Invalid`](Self::Invalid) for a
+    /// name no [`InterfaceName`] holds — which fusion and validation never
+    /// produce.
     pub fn about(name: &str, fault: fn(InterfaceName) -> Self) -> Self {
         InterfaceName::new(name).map_or(Self::Invalid, fault)
     }
@@ -206,6 +215,7 @@ impl std::fmt::Display for CompileFault {
             Self::CatalogsPastCap => f.write_str("the embedded catalogs are past their cap"),
             Self::Unsatisfied(i) => write!(f, "nothing serves the import `{}`", i.as_str()),
             Self::Mismatched(i) => write!(f, "the import `{}` is served another type", i.as_str()),
+            Self::MissingExport(i) => write!(f, "nothing exports `{}`", i.as_str()),
             Self::ModelsMismatched(a) => {
                 write!(f, "the {a:?}'s model files are not the models it imports")
             }

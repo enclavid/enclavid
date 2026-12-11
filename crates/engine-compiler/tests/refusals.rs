@@ -3,7 +3,7 @@
 //! WIT alone.
 
 use engine_compiler::{BundleParts, Compiler};
-use engine_types::compile::{Artifact, CompileFault, InterfaceName};
+use engine_types::compile::{Artifact, CompileFault, InterfaceName, POLICY_EXPORT};
 use engine_types::composition::PluginInstance;
 use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
 use wit_parser::{ManglingAndAbi, Resolve};
@@ -28,11 +28,16 @@ fn component(wit: &str) -> Vec<u8> {
         .expect("the component")
 }
 
+/// The package of the interface the host calls a policy through. The compile
+/// holds an export to its name alone, so any function stands in for its own.
+const POLICY: &str = "package enclavid:policy@0.2.0 { interface policy { handle: func(); } }";
+
 /// A policy importing `import`, with `packages` declaring it.
 fn importing(import: &str, packages: &str) -> Vec<u8> {
     component(&format!(
         "package test:policy;
-         world policy {{ import {import}; }}
+         world policy {{ import {import}; export {POLICY_EXPORT}; }}
+         {POLICY}
          {packages}"
     ))
 }
@@ -129,6 +134,29 @@ fn the_host_serves_its_interfaces_by_the_linkers_rule() {
         Some(CompileFault::Unsatisfied(name(
             "enclavid-ext:policy/props@0.2.0"
         )))
+    );
+}
+
+/// A policy exports the interface the host calls each round, at its version or
+/// a compatible one, as wasmtime looks an export up. One of another line, or a
+/// plugin pinned as a policy, is refused, naming the interface.
+#[test]
+fn a_policy_not_exporting_what_the_host_calls_is_refused() {
+    let at = |version: &str| {
+        component(&format!(
+            "package test:policy;
+             world policy {{ export enclavid:policy/policy@{version}; }}
+             package enclavid:policy@{version} {{ interface policy {{ handle: func(); }} }}"
+        ))
+    };
+    assert_eq!(refusal(at("0.2.0"), vec![]), None);
+    assert_eq!(refusal(at("0.2.7"), vec![]), None);
+    let missing = Some(CompileFault::MissingExport(name(POLICY_EXPORT)));
+    assert_eq!(refusal(at("0.1.0"), vec![]), missing);
+    assert_eq!(refusal(at("0.3.0"), vec![]), missing);
+    assert_eq!(
+        refusal(exporting("test:api/api@0.1.0", API), vec![]),
+        missing
     );
 }
 

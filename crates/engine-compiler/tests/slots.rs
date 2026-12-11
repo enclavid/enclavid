@@ -10,7 +10,7 @@ use std::path::Path;
 
 use enclavid_embedded::embed::{self, Project, Role};
 use engine_compiler::{BundleParts, Compiler};
-use engine_types::compile::{Artifact, CompileFault, InterfaceName};
+use engine_types::compile::{Artifact, CompileFault, InterfaceName, POLICY_EXPORT};
 use engine_types::composition::PluginInstance;
 use wac_graph::types::Package;
 use wac_graph::{CompositionGraph, EncodeOptions};
@@ -22,6 +22,10 @@ const HOST: &str = "package enclavid:host@0.1.0;
 
 const API: &str = "package test:api@0.1.0;
     interface api { ping: func(); }";
+
+/// The package of the interface the host calls a policy through. The compile
+/// holds an export to its name alone, so any function stands in for its own.
+const POLICY: &str = "package enclavid:policy@0.2.0 { interface policy { handle: func(); } }";
 
 /// The texts interface of `slot` at `version`, its keys `cases`.
 fn texts_of(slot: &str, version: &str, cases: &str) -> String {
@@ -110,8 +114,12 @@ fn policy(imports: &str, deps: &[(&str, &str)]) -> Built {
         Role::Policy,
         &format!(
             "package test:policy@0.1.0;
-             world policy {{ import enclavid-ext:policy/i18n@0.1.0; {imports} }}
-             {}",
+             world policy {{
+                 import enclavid-ext:policy/i18n@0.1.0; {imports}
+                 export {POLICY_EXPORT};
+             }}
+             {}
+             {POLICY}",
             texts("policy", "greeting, title")
         ),
         deps,
@@ -447,14 +455,18 @@ fn with_disclosure_fields(function: &str) -> Built {
         Role::Policy,
         &format!(
             "package test:policy@0.1.0;
-             world policy {{ import enclavid-ext:policy/disclosure-fields@0.1.0; }}
+             world policy {{
+                 import enclavid-ext:policy/disclosure-fields@0.1.0;
+                 export {POLICY_EXPORT};
+             }}
              package enclavid-ext:policy@0.1.0 {{
                  interface disclosure-fields {{
                      use enclavid:host/refs@0.1.0.{{disclosure-field-key-ref}};
                      enum key {{ passport-number, full-name }}
                      {function}
                  }}
-             }}"
+             }}
+             {POLICY}"
         ),
         &[],
         None,

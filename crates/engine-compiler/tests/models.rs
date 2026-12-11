@@ -5,7 +5,7 @@
 
 use enclavid_inference::graph::MAX_GRAPH_BYTES;
 use engine_compiler::{BundleParts, Compiler};
-use engine_types::compile::{Artifact, CompileFault, InterfaceName};
+use engine_types::compile::{Artifact, CompileFault, InterfaceName, POLICY_EXPORT};
 use engine_types::composition::{ModelFile, ModelImport, ModelLayer, PluginInstance};
 use engine_types::limits::{MAX_MODEL_FILE_BYTES, MAX_MODELS, MAX_RUN_TENSORS};
 use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
@@ -65,12 +65,17 @@ fn slot(slot: &str, functions: &[&str]) -> String {
     )
 }
 
+/// The package of the interface the host calls a policy through. The compile
+/// holds an export to its name alone, so any function stands in for its own.
+const POLICY: &str = "package enclavid:policy@0.2.0 { interface policy { handle: func(); } }";
+
 /// A policy importing the API a plugin exports, and whatever `imports` names.
 fn policy(imports: &str, packages: &str) -> Vec<u8> {
     component(&format!(
         "package test:policy;
-         world policy {{ import test:api/api@0.1.0; {imports} }}
+         world policy {{ import test:api/api@0.1.0; {imports} export {POLICY_EXPORT}; }}
          {API}
+         {POLICY}
          {packages}"
     ))
 }
@@ -79,7 +84,8 @@ fn policy(imports: &str, packages: &str) -> Vec<u8> {
 fn lone_policy(imports: &str, packages: &str) -> Vec<u8> {
     component(&format!(
         "package test:policy;
-         world policy {{ {imports} }}
+         world policy {{ {imports} export {POLICY_EXPORT}; }}
+         {POLICY}
          {packages}"
     ))
 }

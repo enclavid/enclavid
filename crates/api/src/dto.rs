@@ -136,6 +136,7 @@ pub enum CompileProblemView {
     CatalogsPastCap,
     UnsatisfiedImport { interface: String },
     MismatchedImport { interface: String },
+    MissingExport { interface: String },
     ModelsMismatched { artifact: ArtifactView },
     ModelsShared { interface: String },
     Invalid,
@@ -154,6 +155,9 @@ impl From<&CompileFault> for CompileProblemView {
                 interface: i.as_str().into(),
             },
             CompileFault::Mismatched(i) => Self::MismatchedImport {
+                interface: i.as_str().into(),
+            },
+            CompileFault::MissingExport(i) => Self::MissingExport {
                 interface: i.as_str().into(),
             },
             CompileFault::ModelsMismatched(a) => Self::ModelsMismatched { artifact: a.into() },
@@ -632,7 +636,7 @@ mod tests {
     use session_types::InterfaceName;
 
     /// An init error reads as it was kept: a plugin by its package, an import
-    /// by its interface name, the problem by its name.
+    /// or a missing export by its interface name, the problem by its name.
     #[test]
     fn an_init_error_reads_as_it_was_kept() {
         let view = |e: InitError| serde_json::to_value(InitErrorView::from(&e)).unwrap();
@@ -664,6 +668,15 @@ mod tests {
                 "kind": "compile",
                 "problem": "unsatisfied_import",
                 "interface": "enclavid:well-known/photo@0.1.0",
+            })
+        );
+        let policy = InterfaceName::new("enclavid:policy/policy@0.2.0").unwrap();
+        assert_eq!(
+            view(InitError::Compile(CompileFault::MissingExport(policy))),
+            serde_json::json!({
+                "kind": "compile",
+                "problem": "missing_export",
+                "interface": "enclavid:policy/policy@0.2.0",
             })
         );
         assert_eq!(
