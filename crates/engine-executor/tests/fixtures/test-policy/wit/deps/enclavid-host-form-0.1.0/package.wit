@@ -1,0 +1,326 @@
+package enclavid:host-form@0.1.0;
+
+/// A form: fields the applicant fills in, and the actions that send it. Its
+/// fields are made, and its prompt, with the token the policy's `init` is
+/// lent, so what the form asks cannot depend on the applicant: once `init`
+/// has returned, every `create` traps. The platform checks
+/// every answer against its field before the policy sees it. `enclavid:policy`
+/// does not refer to this package: a new line of it moves the policies that
+/// make forms and the plugins that use it, never the policy's contract.
+///
+/// The texts, icons and fields these records carry are borrowed: the policy
+/// keeps them, and may use one in many fields, forms and prompts. Every
+/// `create` traps on what it cannot show: a key or an option's value given
+/// twice where it must be once, no options or no actions where some are
+/// needed, and rules that contradict — a minimum above its maximum, a step
+/// not above zero.
+@since(version = 0.1.0)
+interface form {
+  use enclavid:host/refs@0.1.0.{localized-ref, icon-ref};
+  use enclavid:host-prompt/prompt@0.1.0.{navigation, on-init-token, prompt};
+
+  /// One field of a form, made by the `create` of its kind's interface.
+  @since(version = 0.1.0)
+  resource field;
+
+  /// What a field holds, by the browser's own name for it, as the HTML
+  /// `autocomplete` attribute names it. A person's names, address and
+  /// contacts only: never a password or a payment card, which the browser
+  /// would offer on the policy's page.
+  @since(version = 0.1.0)
+  enum autocomplete {
+    /// The full name.
+    name,
+    given-name,
+    /// A middle name.
+    additional-name,
+    family-name,
+    honorific-prefix,
+    honorific-suffix,
+    /// The date of birth.
+    bday,
+    sex,
+    organization,
+    organization-title,
+    /// The whole street address, in one field of several lines.
+    street-address,
+    /// The street and the house, in a field of one line.
+    address-line1,
+    address-line2,
+    address-line3,
+    /// A state, a province or a region.
+    address-level1,
+    /// A city or a town.
+    address-level2,
+    /// A district, where an address has one.
+    address-level3,
+    /// The finest division, where an address has one.
+    address-level4,
+    postal-code,
+    /// The country's ISO code.
+    country,
+    /// The country's name.
+    country-name,
+    email,
+    tel,
+  }
+
+  /// What every field has, whatever its kind.
+  @since(version = 0.1.0)
+  record field-base {
+    /// The name the field's answer is read by, kebab-case, once in the
+    /// form.
+    key: string,
+    /// The field's label.
+    label: borrow<localized-ref>,
+    /// Text under the label, which takes formatting (see
+    /// `enclavid:host-prompt`); none for none.
+    description: option<borrow<localized-ref>>,
+    /// A hint shown in an empty text box or a closed dropdown; none for
+    /// none.
+    placeholder: option<borrow<localized-ref>>,
+    /// Whether the form cannot be sent without it. A required checkbox has
+    /// to be ticked. A field left empty is checked for nothing else.
+    required: bool,
+    /// What the field holds, for the browser to fill it in from what the
+    /// applicant saved; none for none.
+    autocomplete: option<autocomplete>,
+  }
+
+  /// One option of a radio group, a checkbox group or a dropdown.
+  @since(version = 0.1.0)
+  record option-item {
+    /// What the answer gives when the option is picked: words of letters
+    /// and digits, each all small or all capitals, joined by hyphens
+    /// (`id-card`, `DE`); once in the field.
+    value: string,
+    /// The option's text.
+    label: borrow<localized-ref>,
+    /// An `icon-ref` minted by `enclavid:host-icons/icons`, drawn beside
+    /// the text; none for the text alone. A dropdown shows none.
+    icon: option<borrow<icon-ref>>,
+  }
+
+  /// How the options of a radio group or a checkbox group look.
+  @since(version = 0.1.0)
+  enum option-style {
+    /// A radio button or a checkbox and its label in each row.
+    rows,
+    /// Each option in a frame, with its icon large.
+    cards,
+  }
+
+  /// How an action looks.
+  @since(version = 0.1.0)
+  enum action-style {
+    /// Filled: the main one.
+    primary,
+    /// Outlined: an alternative.
+    secondary,
+    /// Text alone, with no border: a minor one.
+    tertiary,
+  }
+
+  /// What pressing an action does besides sending the form.
+  @since(version = 0.1.0)
+  flags action-behavior {
+    /// It checks the fields and sends the answers; without, the form goes
+    /// with none, as "Decline" would.
+    validate,
+    /// Enter in a field presses it, as an HTML submit button: the first of
+    /// the form's actions that has it. Without any, Enter presses none.
+    submit,
+  }
+
+  /// One way to send a form: a button under its fields.
+  @since(version = 0.1.0)
+  record form-action {
+    /// What the submission gives as its action when this one sends it,
+    /// kebab-case, once in the form.
+    key: string,
+    /// The button's text.
+    label: borrow<localized-ref>,
+    /// An `icon-ref` minted by `enclavid:host-icons/icons`, drawn beside
+    /// the text; none for the text alone.
+    icon: option<borrow<icon-ref>>,
+    /// How the button looks.
+    style: action-style,
+    /// What pressing it does besides sending the form.
+    behavior: action-behavior,
+  }
+
+  /// What a form shows.
+  @since(version = 0.1.0)
+  record form-spec {
+    /// The form's title.
+    title: borrow<localized-ref>,
+    /// Text under the title, which takes formatting (see
+    /// `enclavid:host-prompt`); none for none.
+    description: option<borrow<localized-ref>>,
+    /// The fields, in the order the page shows them. A field may be in
+    /// other forms too.
+    fields: list<borrow<field>>,
+    /// The actions, under the fields in this order; one at least.
+    actions: list<form-action>,
+  }
+
+  /// The form's prompt; its reply is `event::form`.
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, spec: form-spec, navigation: option<navigation>) -> prompt;
+}
+
+/// One line of text. Its answer reads with `field-value.text`. A format of its
+/// own — a postal code, a tax number — is the policy's to check, with a
+/// `field-error` made in `init`. Characters are counted as Unicode code
+/// points, by the page and the platform alike.
+@since(version = 0.1.0)
+interface text-input {
+  use form.{field, field-base, on-init-token};
+
+  /// What the text has to be.
+  @since(version = 0.1.0)
+  record rules {
+    /// The fewest characters; none for no bound.
+    min-length: option<u32>,
+    /// The most characters; none for no bound.
+    max-length: option<u32>,
+  }
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, rules: rules) -> field;
+}
+
+/// Text of several lines. Its answer reads with `field-value.text`. Characters
+/// are counted as `text-input`'s are.
+@since(version = 0.1.0)
+interface textarea {
+  use form.{field, field-base, on-init-token};
+
+  /// What the text has to be.
+  @since(version = 0.1.0)
+  record rules {
+    /// The fewest characters; none for no bound.
+    min-length: option<u32>,
+    /// The most characters; none for no bound.
+    max-length: option<u32>,
+  }
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, rules: rules) -> field;
+}
+
+/// An email address: a valid one as the HTML standard defines it. Its answer
+/// reads with `field-value.text`.
+@since(version = 0.1.0)
+interface email-input {
+  use form.{field, field-base, on-init-token};
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base) -> field;
+}
+
+/// A phone number, typed with its country code. Its answer reads with
+/// `field-value.text`, in E.164: `+` and its digits, 8 to 15 of them, the first
+/// not 0, which is all the platform checks.
+@since(version = 0.1.0)
+interface phone-input {
+  use form.{field, field-base, on-init-token};
+
+  /// `default-country-code` is the country calling code the field starts
+  /// with, as 49 for +49, which the applicant may change; an answer it is
+  /// filled in with starts it instead. None: the field starts empty. Traps
+  /// on one that is not 1 to 999.
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, default-country-code: option<u16>) -> field;
+}
+
+/// A number. Its answer reads with `field-value.number`.
+@since(version = 0.1.0)
+interface number-input {
+  use form.{field, field-base, on-init-token};
+
+  /// What the number has to be.
+  @since(version = 0.1.0)
+  record rules {
+    /// The smallest number; none for no bound.
+    min: option<f64>,
+    /// The largest number; none for no bound.
+    max: option<f64>,
+    /// The step numbers go by from `min`, or from 0, above zero: a number
+    /// is on it when its distance from `min` is a whole number of steps,
+    /// within a billionth of a step. None for any number.
+    step: option<f64>,
+  }
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, rules: rules) -> field;
+}
+
+/// A day, picked on a calendar. Its answer reads with `field-value.date`.
+@since(version = 0.1.0)
+interface date-picker {
+  use enclavid:host-prompt/prompt@0.1.0.{calendar-date};
+  use form.{field, field-base, on-init-token};
+
+  /// What the day has to be. A bound relative to today — "18 or older" —
+  /// is reckoned in `init` from the round's time and the consumer's props.
+  @since(version = 0.1.0)
+  record rules {
+    /// The earliest day; none for no bound.
+    earliest: option<calendar-date>,
+    /// The latest day; none for no bound.
+    latest: option<calendar-date>,
+  }
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, rules: rules) -> field;
+}
+
+/// One box to tick. Its answer reads with `field-value.checked`.
+@since(version = 0.1.0)
+interface checkbox {
+  use form.{field, field-base, on-init-token};
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base) -> field;
+}
+
+/// One of its options, all shown. Its answer reads with
+/// `field-value.selected`.
+@since(version = 0.1.0)
+interface radio-group {
+  use form.{field, field-base, on-init-token, option-item, option-style};
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, options: list<option-item>, style: option-style) -> field;
+}
+
+/// Any of its options, all shown. Its answer reads with
+/// `field-value.selected-list`.
+@since(version = 0.1.0)
+interface checkbox-group {
+  use form.{field, field-base, on-init-token, option-item, option-style};
+
+  /// How many options may be picked.
+  @since(version = 0.1.0)
+  record rules {
+    /// The fewest; none for no bound.
+    min-selected: option<u32>,
+    /// The most; none for no bound.
+    max-selected: option<u32>,
+  }
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, options: list<option-item>, rules: rules, style: option-style) -> field;
+}
+
+/// One of its options, from a list that opens. Its answer reads with
+/// `field-value.selected`.
+@since(version = 0.1.0)
+interface dropdown {
+  use form.{field, field-base, on-init-token, option-item};
+
+  @since(version = 0.1.0)
+  create: func(token: borrow<on-init-token>, base: field-base, options: list<option-item>) -> field;
+}
+

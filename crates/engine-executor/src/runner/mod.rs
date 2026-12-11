@@ -1,9 +1,8 @@
 //! Top-level policy execution. [`Executor`] owns the RUNTIME wasmtime
 //! [`Engine`], deserializes a compiled `cwasm`, and drives ONE pure-reducer
-//! round (`enclavid:policy/lifecycle.init`, then
-//! `enclavid:policy/policy.handle`) through to a [`RunStatus`]. It carries no
-//! Cranelift — codegen (fuse + `Component::new`) is engine-compiler's job;
-//! this crate only ever `deserialize`s + runs.
+//! round (`enclavid:policy/policy`'s `init`, then its `handle`) through to a
+//! [`RunStatus`]. It carries no Cranelift — codegen (fuse + `Component::new`)
+//! is engine-compiler's job; this crate only ever `deserialize`s + runs.
 //!
 //! No replay, no intercept, no compaction. The executor
 //!   1. calls `init`, in which the policy makes the round's prompts before
@@ -289,7 +288,7 @@ impl Executor {
         let token = store.data_mut().table.push(OnInitTokenRep)?;
         store.data_mut().phase = Phase::Init;
         bindings
-            .enclavid_policy_lifecycle()
+            .enclavid_policy_policy()
             .call_init(&mut store, Resource::new_borrow(token.rep()))
             .await?;
         store.data_mut().phase = Phase::Handle;
@@ -622,12 +621,12 @@ mod tests {
                 .expect("the repository's WIT parses");
         }
         let (version, body) = props;
+        let policy = engine_types::compile::POLICY_EXPORT;
         let wit = format!(
             "package test:host-served;
              world policy {{
                  {imports}
-                 export enclavid:policy/lifecycle@0.2.0;
-                 export enclavid:policy/policy@0.2.0;
+                 export {policy};
              }}
              package enclavid-ext:policy@{version} {{
                  interface props {{ {body} }}

@@ -142,7 +142,6 @@ wasmtime::component::bindgen!({
             import enclavid:host-form/dropdown@0.1.0;
             import enclavid:host-disclosure/disclosure@0.2.0;
             import enclavid:host-disclosure/values@0.2.0;
-            export enclavid:policy/lifecycle@0.2.0;
             export enclavid:policy/policy@0.2.0;
         }
     "#,

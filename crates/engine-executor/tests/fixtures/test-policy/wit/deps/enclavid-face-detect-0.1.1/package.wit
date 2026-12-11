@@ -1,4 +1,4 @@
-package enclavid:face-detect@0.1.0;
+package enclavid:face-detect@0.1.1;
 
 /// The face geometry this plugin gives. The pictures it finds a face in are
 /// the host's `image`s (`enclavid:host/media`), which the platform decodes:
@@ -259,11 +259,9 @@ interface video {
 }
 
 world face-detect {
-  /// Reads the host's `image`s and `video`s and produces `face` geometry; the
-  /// ovals of the guides are as wide for their height as the host says. No
+  /// Reads the host's `image`s and `video`s and produces `face` geometry. No
   /// embedded catalog.
   import enclavid:host/media@0.1.0;
-  import enclavid:host-capture/constants@0.1.0;
 
   export types;
   export detect;

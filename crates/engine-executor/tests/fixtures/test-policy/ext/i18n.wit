@@ -12,6 +12,7 @@ interface i18n {
     enum key {
         consent-reason,
         estimated-age-label,
+        document-error,
         // Texts of the same names as the plugins' own, with texts of
         // their own, to show that a plugin's stay its own.
         passport-title,

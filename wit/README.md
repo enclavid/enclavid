@@ -24,10 +24,10 @@ since components built against it rely on that shape, and the Component Model
 matches records, enums and variants exactly. Changing one starts a new line.
 Doc comments may change at any time.
 
-An interface a component exports — `enclavid:policy`'s `lifecycle` and
-`policy` — gains nothing within a line: the host looks up every function of
-it, and a component built before the addition lacks the new one. A new
-function there is a new interface.
+An interface a component exports — `enclavid:policy`'s `policy` — gains
+nothing within a line: the host looks up every function of it, and a
+component built before the addition lacks the new one. A new function there is
+a new interface.
 
 Every item says which version it is there since, as WASI's do:
 

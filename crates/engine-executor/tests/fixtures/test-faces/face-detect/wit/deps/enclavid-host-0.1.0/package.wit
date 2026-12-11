@@ -155,7 +155,8 @@ interface media {
     /// first `bytes()`. TRAPS on a miss (an unknown or malformed hash): a
     /// correct policy only stashes hashes it got from a real `hash()`, so
     /// a fabricated one fails loud rather than handing it a recoverable
-    /// branch.
+    /// branch. In the policy's `init`, which reads nothing of the session,
+    /// it traps too.
     @since(version = 0.1.0)
     constructor(hash: media-hash);
     /// Pull the photo's bytes into the caller's linear memory: for a
@@ -226,7 +227,7 @@ interface media {
 /// shared interface) rather than inside each interface that mints them, so
 /// every slot's `i18n` mints the SAME resource type that the records a prompt
 /// is made of carry, and every version of `enclavid:host-icons` mints the one
-/// `icon-ref` that `capture-step` carries.
+/// `icon-ref` that `media-spec` carries.
 @since(version = 0.1.0)
 interface refs {
   /// One of a component's texts, in every language its catalog has it in —

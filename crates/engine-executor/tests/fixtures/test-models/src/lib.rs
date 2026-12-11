@@ -11,6 +11,7 @@ wit_bindgen::generate!({
 });
 
 use enclavid::host::tensors::{TensorF32, TensorU8};
+use enclavid::host_prompt::prompt::OnInitToken;
 use enclavid::policy::types::{Action, Decision, Event};
 use enclavid_ext::policy::models;
 use exports::enclavid::policy::policy::Guest;
@@ -18,6 +19,9 @@ use exports::enclavid::policy::policy::Guest;
 struct TestModels;
 
 impl Guest for TestModels {
+    /// It renders no prompt, so it makes none.
+    fn init(_token: &OnInitToken) {}
+
     fn handle(_state: Vec<u8>, _event: Event) -> (Vec<u8>, Action) {
         let x: Vec<f32> = (0..6).map(|i| i as f32 * 0.5).collect();
         let x = TensorF32::new(&[2, 3], &x);

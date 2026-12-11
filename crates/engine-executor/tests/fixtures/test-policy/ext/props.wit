@@ -24,6 +24,13 @@ interface props {
         /// platform counts it, as the state from genesis: four bytes, big
         /// endian.
         resets-probe: option<bool>,
+        /// Ask the document from genesis, in well-known's form with a back and
+        /// a skip button, and return its reply as the state; an ID card shows
+        /// the form again, with an error and the answer given.
+        form-probe: option<bool>,
+        /// Keep the token `init` is lent, and make a prompt with it from
+        /// genesis, which traps.
+        token-kept: option<bool>,
     }
 
     get: func() -> props;

@@ -2,5 +2,7 @@
 "enclavid:policy" = { path = "../../../../../wit/policy" }
 "enclavid:host" = { path = "../../../../../wit/host" }
 "enclavid:host-capture" = { path = "../../../../../wit/host-capture" }
+"enclavid:host-form" = { path = "../../../../../wit/host-form" }
+"enclavid:host-prompt" = { path = "../../../../../wit/host-prompt" }
 "enclavid:host-disclosure" = { path = "../../../../../wit/host-disclosure" }
 "enclavid-ext:policy" = { path = "ext" }
