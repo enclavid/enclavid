@@ -1,0 +1,54 @@
+package local:policy@0.1.0;
+
+// What this policy imports and exports. Every interface imported here is
+// the policy's own, the host's, or a plugin's; the consumer pins an
+// implementation of each plugin package (here `enclavid:well-known`,
+// `enclavid:face-detect`, `enclavid:face-liveness` and `enclavid:face-age`)
+// when it creates a session.
+world policy {
+    // The liveness video: its guides and its capture spec. Then, where the
+    // face alone does not settle the age, the document form, the documents'
+    // capture specs, and the label of the button back on each photo.
+    import enclavid:well-known/video-guides@0.2.0;
+    import enclavid:well-known/video@0.2.0;
+    import enclavid:well-known/forms@0.2.0;
+    import enclavid:well-known/photo@0.2.0;
+    import enclavid:well-known/buttons@0.2.0;
+    // The prompts `init` makes of the specs.
+    import enclavid:host-capture/capture@0.2.0;
+    // The face read in the frames of each guide, how live the face held in
+    // the oval looks, and its age, read from one of those frames.
+    // face-liveness and face-age take the faces as face-detect gives them.
+    import enclavid:face-detect/video@0.1.1;
+    import enclavid:face-liveness/video@0.1.0;
+    import enclavid:face-age/image@0.1.0;
+    import enclavid-ext:policy/props@0.1.0;
+    // The round's randomness, which `@enclavid/policy-quickjs` serves
+    // `Math.random` and `crypto.getRandomValues` from.
+    import wasi:random/random@0.2.12;
+    export enclavid:policy/policy@0.2.0;
+}
+
+// The policy's slot: what the host serves this policy, of types that are its
+// own, so they are written here rather than taken from `deps/`. It shows no
+// texts of its own and discloses no field, so its slot holds its props alone.
+package enclavid-ext:policy@0.1.0 {
+    // The props this policy takes: what the consumer sets for each session.
+    // The interface's name and its `get` are the host's, which serves them;
+    // the record is this policy's own. The consumer gives the props as a JSON
+    // object keyed by these field names when it creates a session, and a
+    // session whose props do not fit the record fails.
+    interface props {
+        record props {
+            // The age the applicant must be, at least.
+            min-age: u8,
+            // The age a face must read, at least, to settle the age by
+            // itself: an estimate is off by years either way, so a face read
+            // younger, or not read at all, asks for a document instead. Left
+            // out, the face alone decides, at `min-age`.
+            challenge-age: option<u8>,
+        }
+
+        get: func() -> props;
+    }
+}

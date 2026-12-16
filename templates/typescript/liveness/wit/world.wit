@@ -7,16 +7,18 @@ package local:policy@0.1.0;
 // session. It shows no texts of its own, takes no props and discloses no
 // field, so it has no slot.
 world policy {
-    // The liveness video: its guides, and the step that asks them.
-    import enclavid:well-known/video-guides@0.1.0;
-    import enclavid:well-known/video@0.1.0;
+    // The liveness video: its guides, its capture spec, and the prompt `init`
+    // makes of it.
+    import enclavid:well-known/video-guides@0.2.0;
+    import enclavid:well-known/video@0.2.0;
+    import enclavid:host-capture/capture@0.2.0;
     // The face read in the frames of each guide, and how live the face held
     // in the oval looks; face-liveness takes the faces as face-detect gives
     // them.
-    import enclavid:face-detect/video@0.1.0;
+    import enclavid:face-detect/video@0.1.1;
     import enclavid:face-liveness/video@0.1.0;
     // The round's randomness, which `@enclavid/policy-quickjs` serves
     // `Math.random` and `crypto.getRandomValues` from.
     import wasi:random/random@0.2.12;
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }

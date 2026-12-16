@@ -7,8 +7,9 @@ props, and the build — with a placeholder wherever WIT needs one.
 
 `AGENTS.md` says how a policy works and how to change one. The other
 templates, which `npm create enclavid` makes projects of too, show a policy at
-work: `kyc` a consent screen with texts, fields and props, `age-verification`
-and `liveness` the face plugins.
+work: `kyc` a document form and a consent screen with texts, fields and props;
+`age-verification` and `liveness` the face plugins; `age-verification-full`
+the face plugins, and a document where the face does not settle the age.
 
 ## Build
 
@@ -80,11 +81,11 @@ fetches its WIT into `wit/deps/`, and import them in `src/policy.ts` by the
 same name:
 
 ```wit
-import enclavid:well-known/photo@0.1.0;
+import enclavid:well-known/photo@0.2.0;
 ```
 
 ```ts
-import * as photo from "enclavid:well-known/photo@0.1.0";
+import * as photo from "enclavid:well-known/photo@0.2.0";
 ```
 
 Another plugin's WIT comes the same way, from the registry wkg's config names

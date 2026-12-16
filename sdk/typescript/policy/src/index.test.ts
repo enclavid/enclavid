@@ -1,51 +1,93 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decode, definePolicy, encode, hex, withStart } from "./index.js";
+import { decode, definePolicy, encode, hex } from "./index.js";
 
-// The shape of a world's event and action, as `jco guest-types` writes them.
+// A world's `enclavid:policy/policy` module and what it names, as
+// `jco guest-types` writes them.
+declare class Token implements Disposable {
+  private constructor();
+  [Symbol.dispose](): void;
+}
 type Event = { tag: "start" } | { tag: "consent-disclosure"; val: boolean } | { tag: "media"; val: null };
-type Action = { tag: "render"; val: null } | { tag: "finish"; val: "approved" | "rejected" };
+type Action = { tag: "render"; val: string } | { tag: "finish"; val: "approved" | "rejected" };
+declare const world: {
+  init(token: Token): void;
+  handle(state: Uint8Array, event: Event): [Uint8Array, Action];
+};
+type World = typeof world;
 
 type State = { step: "passport" } | { step: "selfie"; passport: string };
 
-const render = { tag: "render", val: null } as const;
 const approved: Action = { tag: "finish", val: "approved" };
 const start: Event = { tag: "start" };
 const media: Event = { tag: "media", val: null };
+const token = null as unknown as Token;
 
-test("the first round has no state, a later one the state the round before returned", () => {
-  const seen: (State | undefined)[] = [];
-  const policy = definePolicy<State, Event, Action>((state, _event) => {
-    seen.push(state);
-    return state === undefined ? [{ step: "passport" }, render] : [{ step: "selfie", passport: "ab12" }, render];
+/** Runs `policy` a round at a time, as the runtime does: `init`, then `handle`. */
+function rounds(policy: World, events: Event[]): [Uint8Array, Action][] {
+  let state: Uint8Array = new Uint8Array();
+  return events.map((event) => {
+    policy.init(token);
+    const [next, action] = policy.handle(state, event);
+    state = next;
+    return [next, action];
   });
-  const [first] = policy.handle(new Uint8Array(), start);
-  const [second] = policy.handle(first, media);
-  assert.deepEqual(seen, [undefined, { step: "passport" }]);
-  assert.deepEqual(decode(second), { step: "selfie", passport: "ab12" });
+}
+
+test("with start, each round makes its prompts and the first round alone goes to start", () => {
+  const calls: string[] = [];
+  let made = 0;
+  const policy = definePolicy<World, State>()({
+    init: () => {
+      made += 1;
+      return { passport: `passport ${made}`, selfie: `selfie ${made}` };
+    },
+    start: (prompts) => {
+      calls.push("start");
+      return [{ step: "passport" }, { tag: "render", val: prompts.passport }];
+    },
+    handle: (state, event, prompts) => {
+      calls.push(`${state.step} ${event.tag}`);
+      return state.step === "passport"
+        ? [{ step: "selfie", passport: "ab12" }, { tag: "render", val: prompts.selfie }]
+        : [state, approved];
+    },
+  });
+  const [[, asked], [, again], [last, action]] = rounds(policy, [start, media, media]);
+  assert.deepEqual(calls, ["start", "passport media", "selfie media"]);
+  assert.deepEqual([asked, again], [
+    { tag: "render", val: "passport 1" },
+    { tag: "render", val: "selfie 2" },
+  ]);
+  assert.deepEqual(decode(last), { step: "selfie", passport: "ab12" });
+  assert.deepEqual(action, approved);
 });
 
-test("withStart calls start on the event start, and handle on every other", () => {
-  const calls: string[] = [];
-  const policy = definePolicy(
-    withStart<State, Event, Action>({
-      start: () => {
-        calls.push("start");
-        return [{ step: "passport" }, render];
-      },
-      handle: (state, event) => {
-        calls.push(`${state.step} ${event.tag}`);
-        return state.step === "passport" ? [{ step: "selfie", passport: "ab12" }, render] : [state, approved];
-      },
-    }),
-  );
-  const [first] = policy.handle(new Uint8Array(), start);
-  const [second] = policy.handle(first, media);
-  const [third, action] = policy.handle(second, media);
-  assert.deepEqual(calls, ["start", "passport media", "selfie media"]);
-  assert.deepEqual(decode(third), { step: "selfie", passport: "ab12" });
+test("without start, every round goes to handle, the first with no state and the event start", () => {
+  const seen: [State | undefined, Event["tag"]][] = [];
+  const policy = definePolicy<World, State>()({
+    init: () => "passport",
+    handle: (state, event, prompt) => {
+      seen.push([state, event.tag]);
+      return state === undefined ? [{ step: "passport" }, { tag: "render", val: prompt }] : [state, approved];
+    },
+  });
+  const [, [, action]] = rounds(policy, [start, media]);
+  assert.deepEqual(seen, [
+    [undefined, "start"],
+    [{ step: "passport" }, "media"],
+  ]);
   assert.deepEqual(action, approved);
+});
+
+test("a round's handle needs its init first", () => {
+  const policy = definePolicy<World, State>()({
+    init: () => "passport",
+    start: (prompt) => [{ step: "passport" }, { tag: "render", val: prompt }],
+    handle: (state) => [state, approved],
+  });
+  assert.throws(() => policy.handle(new Uint8Array(), start), /before `init`/);
 });
 
 test("hex reads a colour with its # or without, in either case, and nothing else", () => {
@@ -64,12 +106,12 @@ test("a state is never encoded to no bytes", () => {
 });
 
 test("a resource in the state ends the round instead of being kept", () => {
-  class Blob {
+  class Photo {
     hash() {
       return "ab";
     }
   }
-  assert.throws(() => encode({ step: "selfie", frame: new Blob() }), /non-POJOs/);
+  assert.throws(() => encode({ step: "selfie", frame: new Photo() }), /non-POJOs/);
 });
 
 test("a state comes back as it went, dates and collections included", () => {
@@ -90,13 +132,12 @@ test("a state comes back as it went, dates and collections included", () => {
   assert.ok(back.photo instanceof Uint8Array && back.pattern instanceof RegExp);
 });
 
-// What a state may hold, and what each round is handed, is checked when the
-// policy compiles; `tsc` fails this file if a line below stops compiling, or
-// one marked as an error starts to. The resources are declared the way
-// `jco guest-types` writes them.
-declare class Blob implements Disposable {
+// What a state may hold, what `init` made and what each round is handed are
+// checked when the policy compiles; `tsc` fails this file if a line below
+// stops compiling, or one marked as an error starts to. The resources are
+// declared the way `jco guest-types` writes them.
+declare class Photo implements Disposable {
   constructor(hash: string);
-  bytes(): Uint8Array;
   hash(): string;
   [Symbol.dispose](): void;
 }
@@ -122,37 +163,63 @@ interface Kept {
 }
 export const compiles = () => {
   const kept: Kept = { step: "a", seen: new Map(), checks: [] };
-  definePolicy<Kept, Event, Action>((s) => [s ?? kept, render]);
-  definePolicy(withStart<Kept, Event, Action>({ start: () => [kept, render], handle: (s) => [s, render] }));
-  // Any event and action will do; withStart asks only for a start among the events.
-  definePolicy<Kept, string, number>((s, event) => [s ?? kept, event.length]);
-  definePolicy(withStart<Kept, { tag: "start" } | { tag: "tick"; n: number }, string>({ start: () => [kept, "go"], handle: (s, e) => [s, `${e.n}`] }));
-  // @ts-expect-error an event with no start never starts
-  withStart<Kept, { tag: "tick"; n: number }, string>(null!);
-  // @ts-expect-error the first round has no state
-  definePolicy<Kept, Event, Action>((s) => [s, render]);
-  withStart<Kept, Event, Action>({
-    start: () => [kept, render],
-    handle: (s, event) => {
-      // @ts-expect-error the first round's event never reaches handle
-      if (event.tag === "start") return [s, approved];
-      return [s, render];
+  const define = definePolicy<World, Kept>();
+  // The token, the events and the state are typed with nothing written.
+  define({
+    init: (lent) => {
+      const _token: Token = lent;
+      return { passport: "passport" };
+    },
+    start: (prompts) => [kept, { tag: "render", val: prompts.passport }],
+    handle: (state, event, prompts) => {
+      // @ts-expect-error with start, the event start never reaches handle
+      if (event.tag === "start") return [state, approved];
+      return [state, { tag: "render", val: prompts.passport }];
     },
   });
+  define({
+    init: () => "passport",
+    handle: (state, event, prompt) => {
+      if (event.tag === "start") return [kept, { tag: "render", val: prompt }];
+      // @ts-expect-error without start, the first round has no state yet
+      const _kept: Kept = state;
+      return [state ?? kept, approved];
+    },
+  });
+  // A narrower event than the world's, for a policy that renders fewer prompts.
+  define({
+    init: () => "passport",
+    start: (prompt) => [kept, { tag: "render", val: prompt }],
+    handle: (state, _event: Extract<Event, { tag: "media" }>) => [state, approved],
+  });
+  define({
+    init: () => ({ passport: "passport" }),
+    // @ts-expect-error a prompt `init` did not make
+    start: (prompts) => [kept, { tag: "render", val: prompts.selfie }],
+    handle: (state) => [state, approved],
+  });
+  // With its return written, a function returning another state is wrong
+  // where it returns it.
+  define({
+    init: () => "passport",
+    // @ts-expect-error a state of another type
+    start: (): [Kept, Action] => [{ step: 1 }, approved],
+    handle: (state) => [state, approved],
+  });
   // @ts-expect-error a resource lives for one round
-  definePolicy<{ frame: Blob }, Event, Action>(null!);
+  definePolicy<World, { frame: Photo }>();
   // @ts-expect-error a ref is a resource too
-  definePolicy<{ reason?: LocalizedRef }, Event, Action>(null!);
+  definePolicy<World, { reason?: LocalizedRef }>();
   // @ts-expect-error a resource inside a collection is still a resource
-  definePolicy<{ frames: Map<string, Blob> }, Event, Action>(null!);
+  definePolicy<World, { frames: Map<string, Photo> }>();
   // @ts-expect-error a resource deep in one case of a union
-  withStart<{ step: "a" } | { step: "b"; deep: { frames: Blob[] } }, Event, Action>(null!);
+  definePolicy<World, { step: "a" } | { step: "b"; deep: { frames: Photo[] } }>();
   // @ts-expect-error what a private field holds is not seen, so not kept
-  definePolicy<{ hidden: Hidden }, Event, Action>(null!);
+  definePolicy<World, { hidden: Hidden }>();
   // @ts-expect-error nor what a `private` one holds, even in a collection
-  withStart<{ guarded: Map<string, Guarded[]> }, Event, Action>(null!);
+  definePolicy<World, { guarded: Map<string, Guarded[]> }>();
   // @ts-expect-error a function is not kept
-  definePolicy<{ next: () => void }, Event, Action>(null!);
+  definePolicy<World, { next: () => void }>();
   // @ts-expect-error what a field holds must be known
-  definePolicy<{ anything: unknown }, Event, Action>(null!);
+  definePolicy<World, { anything: unknown }>();
 };

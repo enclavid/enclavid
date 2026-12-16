@@ -16,7 +16,7 @@ world policy {
     // The round's randomness, which `@enclavid/policy-quickjs` serves
     // `Math.random` and `crypto.getRandomValues` from.
     import wasi:random/random@0.2.12;
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }
 
 // The policy's slot: what the host serves this policy, of types that are its
