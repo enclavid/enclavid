@@ -9,7 +9,7 @@ interface types {
   use enclavid:host-capture/photo@0.2.0.{guide as photo-guide};
   use enclavid:host-capture/video@0.2.0.{guide as video-guide};
   use enclavid:host-disclosure/disclosure@0.2.0.{disclosure};
-  use enclavid:host-prompt/prompt@0.1.0.{field-value, prompt};
+  use enclavid:host-prompt/prompt@0.1.0.{field-value, navigation-action, prompt};
   use enclavid:host/media@0.1.0.{photo, video};
 
   /// Terminal outcome carried by `action::finish`. The platform renders
@@ -109,13 +109,13 @@ interface types {
     media(result<capture, media-error>),
     /// The reply to a form: what the applicant sent.
     form(form-submission),
-    /// The applicant pressed the `back` button of a prompt's `navigation`
-    /// or of a consent screen: given only for one that has it. On the
-    /// consent screen it seals nothing.
-    navigation-back,
-    /// The applicant pressed the `forward` button of a prompt's
-    /// `navigation`, as `navigation-back`.
-    navigation-forward,
+    /// The applicant pressed a button of a prompt's `navigation`, or the
+    /// `back` button of a consent screen: given only for one that has it.
+    /// On the consent screen it seals nothing.
+    navigation(navigation-action),
+    /// The reply to a prompt that takes no answer, once what it asks for
+    /// has happened.
+    continue,
   }
 
   /// OUTBOUND: the action the policy returns from `handle`. The round ends

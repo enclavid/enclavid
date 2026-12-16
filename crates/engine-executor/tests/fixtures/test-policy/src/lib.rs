@@ -65,7 +65,9 @@ use enclavid_ext::policy::i18n::{Key as Text, localized};
 use enclavid::host::media::{Image, Photo, PixelsOptions, Rect, Resize, ResizeMode, Size, Video};
 use enclavid::host_capture::capture;
 use enclavid::host_form::form::OptionStyle;
-use enclavid::host_prompt::prompt::{FieldError, Navigation, OnInitToken, Prompt};
+use enclavid::host_prompt::prompt::{
+    FieldError, Navigation, NavigationAction, OnInitToken, Prompt,
+};
 use enclavid::policy::types::{Action, Capture, Decision, Event, MediaError};
 // The well-known plugin (linked at /connect) supplies the capture specs, the
 // consent fields' labels, a screen's ready buttons and the form of the
@@ -475,11 +477,11 @@ impl Guest for TestPolicy {
                 state.extend(picked.as_bytes());
                 (state, Action::Finish(Decision::Review))
             }
-            (STEP_ASKED, Event::NavigationBack) => (
+            (STEP_ASKED, Event::Navigation(NavigationAction::Back)) => (
                 vec![STEP_ANSWERED, REPLY_BACK],
                 Action::Finish(Decision::Review),
             ),
-            (STEP_ASKED, Event::NavigationForward) => (
+            (STEP_ASKED, Event::Navigation(NavigationAction::Forward)) => (
                 vec![STEP_ANSWERED, REPLY_FORWARD],
                 Action::Finish(Decision::Review),
             ),

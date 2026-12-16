@@ -814,7 +814,9 @@ fn pad_envelope(bytes: &mut Vec<u8>) -> Result<(), CallbackError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use session_types::{Capture, DisplayField, MediaResult, PhotoCapture, VideoCapture};
+    use session_types::{
+        Capture, DisplayField, MediaResult, NavigationAction, PhotoCapture, VideoCapture,
+    };
     use storage_client::{Metadata, SealedState, StoreError, lock_data_keys, unlock_data_keys};
 
     /// A capture of the photo `photo`, taken to no guide.
@@ -868,8 +870,8 @@ mod tests {
             Event::Start,
             Event::ConsentDisclosure(true),
             Event::Form(Default::default()),
-            Event::NavigationBack,
-            Event::NavigationForward,
+            Event::Navigation(NavigationAction::Back),
+            Event::Navigation(NavigationAction::Forward),
             Event::TimedOut,
         ] {
             assert!(round_captures(&event).is_empty(), "{event:?}");

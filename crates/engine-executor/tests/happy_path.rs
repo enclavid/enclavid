@@ -45,7 +45,8 @@ use engine_types::composition::ModelLayer;
 use engine_types::text::Localized;
 use session_types::{
     Answer, Capture, Decision, Event, FieldKind, FieldValue, FormSubmission, MediaResult,
-    OptionStyle, PhotoCapture, Prompt, Screen, SessionState as Session, VideoCapture,
+    NavigationAction, OptionStyle, PhotoCapture, Prompt, Screen, SessionState as Session,
+    VideoCapture,
 };
 use xtask::fixtures;
 
@@ -1520,8 +1521,12 @@ async fn a_form_and_its_buttons_reach_the_policy() {
             &b"\x08\x00continue:passport"[..],
             vec![document("passport")],
         ),
-        (Event::NavigationBack, &[8, 1], vec![]),
-        (Event::NavigationForward, &[8, 2], vec![]),
+        (Event::Navigation(NavigationAction::Back), &[8, 1], vec![]),
+        (
+            Event::Navigation(NavigationAction::Forward),
+            &[8, 2],
+            vec![],
+        ),
     ] {
         let (status, session) = h
             .round(asked.clone(), reply, FORM_PROBE, &listener)

@@ -35,12 +35,19 @@ interface prompt {
   @since(version = 0.1.0)
   record navigation {
     /// The label of the button that leaves the prompt backward; the reply
-    /// is `event::navigation-back`. None for no such button.
+    /// is `event::navigation(back)`. None for no such button.
     back: option<borrow<localized-ref>>,
     /// The label of the button that leaves the prompt forward, its answer
-    /// skipped; the reply is `event::navigation-forward`. None for no such
-    /// button.
+    /// skipped; the reply is `event::navigation(forward)`. None for no
+    /// such button.
     forward: option<borrow<localized-ref>>,
+  }
+
+  /// Which button of a `navigation` the applicant pressed.
+  @since(version = 0.1.0)
+  enum navigation-action {
+    back,
+    forward,
   }
 
   /// A day of the calendar. Traps where it is given for a day that does not

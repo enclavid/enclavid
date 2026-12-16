@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use engine_types::limits::GUIDE_OVAL_ASPECT;
 use session_types::{
-    ActionStyle, Autocomplete, CalendarDate, CameraFacing, CaptureKind,
+    ActionStyle, Autocomplete, CalendarDate, CameraFacing, CaptureKind, CapturePreferences,
     Disclosure as PromptDisclosure, Field, FieldKind, FieldValue, FormSpec, Localized,
     MAX_MEDIA_BYTES, MediaSpec, Navigation, OptionItem, OptionStyle, PhotoGuide, Prompt,
     SessionState, Shape, VideoGuide,
@@ -94,7 +94,8 @@ pub enum RequestView {
         instructions: String,
         /// The short text over the camera.
         camera_label: String,
-        camera: CameraFacingView,
+        /// The camera, and how the device is held.
+        preferences: PreferencesView,
         /// What the capture records; none in a prompt with a time limit the
         /// page has not started: the page starts the prompt to be given it.
         capture: Option<CaptureKindView>,
@@ -299,12 +300,27 @@ pub enum CaptureKindView {
     },
 }
 
-#[derive(Serialize)]
+/// What a capture asks of the camera and of how the device is held.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PreferencesView {
+    pub camera: CameraFacingView,
+    /// Whether the page offers switching to the other camera.
+    pub camera_switch: bool,
+    /// How the device may be held: both when the policy named neither.
+    pub orientations: OrientationsView,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CameraFacingView {
     Front,
     Rear,
-    Any,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct OrientationsView {
+    pub portrait: bool,
+    pub landscape: bool,
 }
 
 /// Mirrors `session_types::Shape`. Tagged JSON enum so the frontend can
@@ -494,7 +510,7 @@ fn media_view(spec: &MediaSpec, started_at_ms: Option<u64>, locale: &Locale) -> 
         icon: spec.icon.clone(),
         instructions: dto::pick_formatted(&spec.instructions, locale),
         camera_label: dto::pick_localized(&spec.camera_label, locale),
-        camera: camera_view(spec.camera),
+        preferences: preferences_view(spec.preferences),
         capture: shown.then(|| capture_kind_view(&spec.kind, locale)),
         max_upload_bytes: crate::limits::APPLICANT_INPUT_BODY_LIMIT.min(MAX_MEDIA_BYTES),
         time_limit_secs: spec.time_limit_secs,
@@ -678,11 +694,18 @@ fn capture_kind_view(kind: &CaptureKind, locale: &Locale) -> CaptureKindView {
     }
 }
 
-fn camera_view(c: CameraFacing) -> CameraFacingView {
-    match c {
-        CameraFacing::Front => CameraFacingView::Front,
-        CameraFacing::Rear => CameraFacingView::Rear,
-        CameraFacing::Unknown | CameraFacing::Any => CameraFacingView::Any,
+fn preferences_view(p: CapturePreferences) -> PreferencesView {
+    let any = !p.orientations.portrait && !p.orientations.landscape;
+    PreferencesView {
+        camera: match p.camera {
+            CameraFacing::Front => CameraFacingView::Front,
+            CameraFacing::Rear => CameraFacingView::Rear,
+        },
+        camera_switch: p.camera_switch,
+        orientations: OrientationsView {
+            portrait: any || p.orientations.portrait,
+            landscape: any || p.orientations.landscape,
+        },
     }
 }
 
@@ -744,11 +767,41 @@ fn video_guide_view(g: &VideoGuide, locale: &Locale) -> VideoGuideView {
 #[cfg(test)]
 mod tests {
     use session_types::{
-        Color, FaceFlashesGuide, FaceGuide, HeadTurnGuide, Localized, PhotoFaceGuide,
+        Color, FaceFlashesGuide, FaceGuide, HeadTurnGuide, Localized, Orientations, PhotoFaceGuide,
         PhotoShapeGuide, PhotoSpec, RectShape, Screen, VideoShapeGuide, VideoSpec,
     };
 
     use super::*;
+
+    /// The orientations a policy named reach the page as named; none named
+    /// reaches it as either.
+    #[test]
+    fn no_orientation_named_is_either() {
+        let held = |portrait, landscape| {
+            preferences_view(CapturePreferences {
+                orientations: Orientations {
+                    portrait,
+                    landscape,
+                },
+                ..Default::default()
+            })
+            .orientations
+        };
+        assert_eq!(
+            held(true, false),
+            OrientationsView {
+                portrait: true,
+                landscape: false
+            }
+        );
+        assert_eq!(
+            held(false, false),
+            OrientationsView {
+                portrait: true,
+                landscape: true
+            }
+        );
+    }
 
     /// A text as a catalog has it, in English.
     fn text(words: &str) -> Localized {
@@ -896,7 +949,10 @@ mod tests {
         let spec = |time_limit_secs| {
             Prompt::Media(MediaSpec {
                 camera_label: text("Look at the camera"),
-                camera: CameraFacing::Front,
+                preferences: CapturePreferences {
+                    camera: CameraFacing::Front,
+                    ..Default::default()
+                },
                 kind: CaptureKind::Video(VideoSpec {
                     guides: vec![VideoGuide::Face(FaceGuide {
                         width: 0.5,
@@ -914,7 +970,7 @@ mod tests {
         assert!(waiting["remaining_ms"].is_null());
         assert!(waiting["capture"].is_null());
         assert_eq!(waiting["camera_label"], "Look at the camera");
-        assert_eq!(waiting["camera"], "front");
+        assert_eq!(waiting["preferences"]["camera"], "front");
 
         let started = request(spec(Some(30)), Some(crate::applicant::now_ms()));
         assert_eq!(started["capture"]["kind"], "video");

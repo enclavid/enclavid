@@ -19,10 +19,12 @@
 use wasmtime::component::{Resource, ResourceTable};
 
 use session_types::{
-    CameraFacing as DCameraFacing, Capture, CaptureKind as DCaptureKind, Color as DColor,
-    Decision as DDecision, Event, FaceFlashesGuide as DFaceFlashesGuide, FaceGuide as DFaceGuide,
-    FrameRange, HeadTurnGuide as DHeadTurnGuide, Localized as DLocalized, MediaSpec as DMediaSpec,
-    Navigation as DNavigation, OvalShape as DOvalShape, PhotoFaceGuide as DPhotoFaceGuide,
+    CameraFacing as DCameraFacing, Capture, CaptureKind as DCaptureKind,
+    CapturePreferences as DCapturePreferences, Color as DColor, Decision as DDecision, Event,
+    FaceFlashesGuide as DFaceFlashesGuide, FaceGuide as DFaceGuide, FrameRange,
+    HeadTurnGuide as DHeadTurnGuide, Localized as DLocalized, MediaSpec as DMediaSpec,
+    Navigation as DNavigation, NavigationAction as DNavigationAction,
+    Orientations as DOrientations, OvalShape as DOvalShape, PhotoFaceGuide as DPhotoFaceGuide,
     PhotoGuide as DPhotoGuide, PhotoShapeGuide as DPhotoShapeGuide, PhotoSpec as DPhotoSpec,
     RectShape as DRectShape, Shape as DShape, VideoGuide as DVideoGuide,
     VideoShapeGuide as DVideoShapeGuide, VideoSpec as DVideoSpec,
@@ -96,8 +98,10 @@ pub fn event_to_wit(
                 .map(|answer| Ok((answer.key.clone(), table.push(FieldValueRep(answer))?)))
                 .collect::<wasmtime::Result<_>>()?,
         }),
-        Event::NavigationBack => wit_policy::Event::NavigationBack,
-        Event::NavigationForward => wit_policy::Event::NavigationForward,
+        Event::Navigation(action) => wit_policy::Event::Navigation(match action {
+            DNavigationAction::Back => wit_prompt::NavigationAction::Back,
+            DNavigationAction::Forward => wit_prompt::NavigationAction::Forward,
+        }),
     })
 }
 
@@ -292,17 +296,25 @@ pub(crate) fn media_spec_to_domain(
         icon,
         instructions: localized(table, &s.instructions)?,
         camera_label: localized(table, &s.camera_label)?,
-        camera: camera_to_domain(s.camera),
+        preferences: preferences_to_domain(s.preferences),
         kind,
         time_limit_secs: s.time_limit_secs,
     })
 }
 
-fn camera_to_domain(c: wit_capture::CameraFacing) -> DCameraFacing {
-    match c {
-        wit_capture::CameraFacing::Front => DCameraFacing::Front,
-        wit_capture::CameraFacing::Rear => DCameraFacing::Rear,
-        wit_capture::CameraFacing::Any => DCameraFacing::Any,
+fn preferences_to_domain(p: wit_capture::Preferences) -> DCapturePreferences {
+    DCapturePreferences {
+        camera: match p.camera {
+            wit_capture::CameraFacing::Front => DCameraFacing::Front,
+            wit_capture::CameraFacing::Rear => DCameraFacing::Rear,
+        },
+        camera_switch: p.camera_switch,
+        orientations: DOrientations {
+            portrait: p.orientations.contains(wit_capture::Orientations::PORTRAIT),
+            landscape: p
+                .orientations
+                .contains(wit_capture::Orientations::LANDSCAPE),
+        },
     }
 }
 

@@ -80,13 +80,13 @@ pub enum SessionStatus {
     InitFailed = 3,
 }
 
+/// Which camera a capture opens with — sealed mirror of the WIT
+/// `camera-facing` enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CameraFacing {
     #[default]
-    Unknown = 0,
-    Front = 1,
-    Rear = 2,
-    Any = 3,
+    Front,
+    Rear,
 }
 
 // ---------------------------------------------------------------------
@@ -791,10 +791,18 @@ pub enum Prompt {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Navigation {
-    /// The label of the button that leaves backward: [`Event::NavigationBack`].
+    /// The label of the button that leaves backward: [`NavigationAction::Back`].
     pub back: Option<Localized>,
-    /// The label of the button that leaves forward: [`Event::NavigationForward`].
+    /// The label of the button that leaves forward: [`NavigationAction::Forward`].
     pub forward: Option<Localized>,
+}
+
+/// Which button of a [`Navigation`] the applicant pressed — sealed mirror of
+/// the WIT `navigation-action` enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NavigationAction {
+    Back,
+    Forward,
 }
 
 /// What the runtime renders — sealed mirror of the WIT `screen` record.
@@ -842,10 +850,8 @@ pub enum Event {
     TimedOut,
     /// Reply to [`Prompt::Form`] — what the applicant sent.
     Form(FormSubmission),
-    /// The applicant pressed the screen's back button.
-    NavigationBack,
-    /// The applicant pressed the screen's forward button.
-    NavigationForward,
+    /// The applicant pressed a button of the screen's navigation.
+    Navigation(NavigationAction),
 }
 
 /// OUTBOUND from the policy reducer — sealed mirror of the WIT `action`
@@ -1019,11 +1025,30 @@ pub struct MediaSpec {
     pub instructions: Localized,
     /// The short text over the camera.
     pub camera_label: Localized,
-    pub camera: CameraFacing,
+    pub preferences: CapturePreferences,
     pub kind: CaptureKind,
     /// The seconds the applicant has for the capture, from when the page
     /// starts it; none for no limit.
     pub time_limit_secs: Option<u16>,
+}
+
+/// What a capture asks of the camera and of how the device is held — sealed
+/// mirror of the WIT `preferences` record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CapturePreferences {
+    pub camera: CameraFacing,
+    pub camera_switch: bool,
+    pub orientations: Orientations,
+}
+
+/// The ways a device may be held for a capture — sealed mirror of the WIT
+/// `orientations` flags. Neither set: any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Orientations {
+    pub portrait: bool,
+    pub landscape: bool,
 }
 
 /// What a capture records — sealed mirror of the WIT `capture-kind` variant.

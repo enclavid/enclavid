@@ -8,7 +8,7 @@ use axum::routing::{MethodRouter, post};
 
 use session_types::{
     Capture, CaptureKind, Event, FrameRange, MAX_MEDIA_BYTES, MediaResult, Navigation,
-    PhotoCapture, Prompt, SessionState, VideoCapture, VideoGuide, with_answers,
+    NavigationAction, PhotoCapture, Prompt, SessionState, VideoCapture, VideoGuide, with_answers,
 };
 
 use crate::limits::{APPLICANT_INPUT_BODY_LIMIT, MAX_FORM_VALUES_BYTES, MAX_GUIDES_PART_BYTES};
@@ -51,8 +51,7 @@ pub(super) fn post_input() -> MethodRouter<Arc<AppState>> {
 ///     the fields refuse are 422, with each field's fault; answers past what
 ///     the session keeps, 422 with the form's.
 ///   * `back`, `forward` — no parts: a press of the screen's button of that
-///     name (see [`leave`]); builds an [`Event::NavigationBack`] or an
-///     [`Event::NavigationForward`].
+///     name (see [`leave`]); builds an [`Event::Navigation`].
 ///   * `timed-out` — no parts: the page's word that the time of a media
 ///     prompt with a time limit ran out; builds an [`Event::TimedOut`].
 ///
@@ -96,14 +95,8 @@ async fn input(
             .await
             .map_err(Refused::from),
         "form" => form_event(&session_state, multipart).await,
-        "back" => leave(&session_state, |n| n.back.is_some(), Event::NavigationBack)
-            .map_err(Refused::from),
-        "forward" => leave(
-            &session_state,
-            |n| n.forward.is_some(),
-            Event::NavigationForward,
-        )
-        .map_err(Refused::from),
+        "back" => leave(&session_state, NavigationAction::Back).map_err(Refused::from),
+        "forward" => leave(&session_state, NavigationAction::Forward).map_err(Refused::from),
         "timed-out" => match session_state.current_prompt.as_ref() {
             Some(Prompt::Media(spec)) if spec.time_limit_secs.is_some() => Ok(Event::TimedOut),
             _ => Err(StatusCode::CONFLICT.into()),
@@ -208,17 +201,17 @@ async fn form_event(session: &SessionState, mut multipart: Multipart) -> Result<
     Ok(Event::Form(submission))
 }
 
-/// A press of a button that leaves the screen the session awaits, answered by
-/// `event`: refused (409) where the screen has no such button (`has`). On a
-/// media prompt with a time limit that the page has started, the press is an
-/// [`Event::TimedOut`] instead: what the capture asks was shown with the
-/// start, so leaving it is how its time runs out, and a policy is not asked
-/// for another challenge by stepping away from one.
-fn leave(
-    session: &SessionState,
-    has: fn(&Navigation) -> bool,
-    event: Event,
-) -> Result<Event, StatusCode> {
+/// A press of a button that leaves the screen the session awaits: refused
+/// (409) where the screen has no such button. On a media prompt with a time
+/// limit that the page has started, the press is an [`Event::TimedOut`]
+/// instead: what the capture asks was shown with the start, so leaving it is
+/// how its time runs out, and a policy is not asked for another challenge by
+/// stepping away from one.
+fn leave(session: &SessionState, action: NavigationAction) -> Result<Event, StatusCode> {
+    let has = |n: &Navigation| match action {
+        NavigationAction::Back => n.back.is_some(),
+        NavigationAction::Forward => n.forward.is_some(),
+    };
     if !session.navigation.as_ref().is_some_and(has) {
         return Err(StatusCode::CONFLICT);
     }
@@ -228,7 +221,7 @@ fn leave(
         {
             Event::TimedOut
         }
-        _ => event,
+        _ => Event::Navigation(action),
     })
 }
 
@@ -650,12 +643,7 @@ mod tests {
     /// time-out; before the start, or with no limit, it is the press.
     #[test]
     fn a_press_is_of_a_button_the_screen_has() {
-        fn back(n: &Navigation) -> bool {
-            n.back.is_some()
-        }
-        fn forward(n: &Navigation) -> bool {
-            n.forward.is_some()
-        }
+        let back = Event::Navigation(NavigationAction::Back);
         let capture = |time_limit_secs| {
             Prompt::Media(MediaSpec {
                 time_limit_secs,
@@ -663,12 +651,9 @@ mod tests {
             })
         };
         let asked = awaiting_with_back(form(), None);
+        assert_eq!(leave(&asked, NavigationAction::Back), Ok(back.clone()));
         assert_eq!(
-            leave(&asked, back, Event::NavigationBack),
-            Ok(Event::NavigationBack)
-        );
-        assert_eq!(
-            leave(&asked, forward, Event::NavigationForward),
+            leave(&asked, NavigationAction::Forward),
             Err(StatusCode::CONFLICT)
         );
         let no_buttons = SessionState {
@@ -676,22 +661,18 @@ mod tests {
             ..asked
         };
         assert_eq!(
-            leave(&no_buttons, back, Event::NavigationBack),
+            leave(&no_buttons, NavigationAction::Back),
             Err(StatusCode::CONFLICT)
         );
         let pressed = |prompt, started_at_ms| {
             leave(
                 &awaiting_with_back(prompt, started_at_ms),
-                back,
-                Event::NavigationBack,
+                NavigationAction::Back,
             )
         };
-        assert_eq!(pressed(capture(Some(30)), None), Ok(Event::NavigationBack));
+        assert_eq!(pressed(capture(Some(30)), None), Ok(back.clone()));
         assert_eq!(pressed(capture(Some(30)), Some(5_000)), Ok(Event::TimedOut));
-        assert_eq!(
-            pressed(capture(None), Some(5_000)),
-            Ok(Event::NavigationBack)
-        );
+        assert_eq!(pressed(capture(None), Some(5_000)), Ok(back));
     }
 
     /// A prompt with a time limit is past it when not started, or once its

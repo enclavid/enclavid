@@ -64,7 +64,7 @@ interface disclosure {
         /// consumer.
         requester: borrow<localized-ref>,
         /// The label of the button that leaves the screen backward, sealing
-        /// nothing; the reply is `event::navigation-back`. None for no such
+        /// nothing; the reply is `event::navigation(back)`. None for no such
         /// button.
         back: option<borrow<localized-ref>>,
     }

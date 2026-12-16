@@ -19,8 +19,30 @@ interface capture {
         front,
         /// The one facing away, for documents.
         rear,
-        /// The browser picks; useful for laptops without a rear lens.
-        any,
+    }
+
+    /// The ways a device may be held for a capture.
+    @since(version = 0.2.0)
+    flags orientations {
+        portrait,
+        landscape,
+    }
+
+    /// What a capture asks of the camera and of how the device is held. The
+    /// page follows it where the device allows; none of it is guaranteed.
+    @since(version = 0.2.0)
+    record preferences {
+        /// The camera the capture opens with. On a device without it, the
+        /// page opens the one there is; for `rear`, it also recommends
+        /// moving the session to a device that has one.
+        camera: camera-facing,
+        /// Whether the page offers switching to the other camera, on a
+        /// device that has both.
+        camera-switch: bool,
+        /// How the device is best held, on one that turns. Held otherwise,
+        /// the page asks to turn it, and lets the applicant go on as they
+        /// are. None set: any.
+        orientations: orientations,
     }
 
     /// What the capture records.
@@ -47,8 +69,8 @@ interface capture {
         instructions: localized-ref,
         /// The short text over the camera ("Back side").
         camera-label: localized-ref,
-        /// The camera the capture uses.
-        camera: camera-facing,
+        /// The camera, and how the device is held.
+        preferences: preferences,
         /// What the capture records.
         kind: capture-kind,
         /// The seconds the applicant has for the capture, from when the page
