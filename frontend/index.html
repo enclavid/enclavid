@@ -8,14 +8,17 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
     />
     <meta name="color-scheme" content="light dark" />
-    <title>Enclavid · Verification</title>
+    <meta name="theme-color" content="#18181b" />
+    <title>enclavid · Verification</title>
     <!--
       Pre-React placeholder. Renders the moment HTML is parsed, before
       the JS bundle finishes downloading + executing — without it the
-      user sees a blank `#root` for ~200-500ms (white flash). Once
-      React mounts, `createRoot().render()` replaces the contents of
-      `#root` and `.pre-bootstrap` is gone; the styles below stop
-      applying because their selector no longer matches anything.
+      user sees a blank `#root` for ~200-500ms (a flash). It draws the
+      frame's shape — the strip's band, the card under it — so the page
+      keeps its shape as React takes over: `createRoot().render()`
+      replaces the contents of `#root`, and the `.pre-bootstrap` styles
+      stop applying because their selectors no longer match anything.
+      The body's colour is the frame's, as `index.css` has it too.
 
       Inlined in <style> so no external CSS request blocks first
       paint. Hardcoded colours (rather than the design tokens used by
@@ -23,17 +26,36 @@
       yet at this point in the request lifecycle.
     -->
     <style>
+      body {
+        margin: 0;
+        background: #18181b;
+      }
       .pre-bootstrap {
         display: flex;
-        min-height: 100dvh;
+        flex-direction: column;
+        box-sizing: border-box;
+        height: 100dvh;
+        max-width: 28rem;
+        margin: 0 auto;
+        padding: calc(env(safe-area-inset-top, 0px) + 44px)
+          env(safe-area-inset-right, 0px)
+          max(6px, env(safe-area-inset-bottom, 0px))
+          env(safe-area-inset-left, 0px);
+      }
+      .pre-bootstrap__card {
+        display: flex;
+        flex: 1;
         align-items: center;
         justify-content: center;
+        margin: 0 6px;
+        border-radius: 14px;
         background: #ffffff;
       }
       .pre-bootstrap__spinner {
         width: 24px;
         height: 24px;
-        border: 2px solid #b7b7b7;
+        box-sizing: border-box;
+        border: 2px solid #5c5c5c;
         border-top-color: transparent;
         border-radius: 50%;
         animation: pre-bootstrap-spin 0.8s linear infinite;
@@ -41,16 +63,14 @@
       @keyframes pre-bootstrap-spin {
         to { transform: rotate(360deg); }
       }
-      @media (prefers-color-scheme: dark) {
-        .pre-bootstrap { background: #0a0a0a; }
-        .pre-bootstrap__spinner { border-color: #5a5a5a; border-top-color: transparent; }
-      }
     </style>
   </head>
   <body>
     <div id="root">
       <div class="pre-bootstrap">
-        <span class="pre-bootstrap__spinner" aria-hidden="true"></span>
+        <div class="pre-bootstrap__card">
+          <span class="pre-bootstrap__spinner" aria-hidden="true"></span>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

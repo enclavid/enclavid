@@ -2,9 +2,14 @@ import { useState } from "react";
 import { ConsentScreen } from "@/components/ConsentScreen";
 import { ContinueOnPhone } from "@/components/ContinueOnPhone";
 import { type Answers, FormScreen } from "@/components/FormScreen";
+import { Card } from "@/components/Frame";
 import { MediaCapture } from "@/components/MediaCapture";
 import { MediaInstructions } from "@/components/MediaInstructions";
-import { type Direction, NavigationButtons } from "@/components/NavigationButtons";
+import {
+  type Direction,
+  NavigationButtons,
+  hasButtons,
+} from "@/components/NavigationButtons";
 import { TimeLeft } from "@/components/TimeLeft";
 import { VideoCapture } from "@/components/VideoCapture";
 import { Spinner } from "@/components/icons";
@@ -82,37 +87,27 @@ export function Verify({
 
 function Loading() {
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
+    <Card className="items-center justify-center gap-4 px-6 text-center">
       <Spinner className="size-7 text-muted-foreground" />
       <p className="text-sm text-muted-foreground">
         Loading verification session…
       </p>
-    </main>
+    </Card>
   );
 }
 
 function ConnectError({ message }: { message: string }) {
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
-      <h1 className="text-xl font-semibold">Can't start verification</h1>
-      <p className="text-sm text-muted-foreground">{message}</p>
-      <p className="text-xs text-muted-foreground">
-        Try reloading the page. If the problem persists, request a new
-        link from the service that sent you here.
-      </p>
-    </main>
+    <Card className="items-center overflow-y-auto px-6 py-8 text-center">
+      <div className="m-auto flex max-w-sm flex-col items-center gap-3">
+        <h1 className="text-xl font-semibold">Can't start verification</h1>
+        <p className="text-sm text-muted-foreground">{message}</p>
+        <p className="text-xs text-muted-foreground">
+          Try reloading the page. If the problem persists, request a new
+          link from the service that sent you here.
+        </p>
+      </div>
+    </Card>
   );
 }
 
@@ -145,8 +140,14 @@ function RequestRenderer({
   // Compared with the wait on screen rather than reset when it changes, so
   // the render that brings a new wait already shows its instructions: a
   // reset after the fact would leave one frame of the old capture screen,
-  // its "Use photo" live, under the new one.
-  const [startedFor, setStartedFor] = useState<number | null>(null);
+  // its "Use photo" live, under the new one. A prompt with a time limit that
+  // was started before this page opened, its time running, goes straight to
+  // its camera, as after a reload.
+  const [startedFor, setStartedFor] = useState<number | null>(() =>
+    request.kind === "media" && request.remaining_ms !== null && request.capture !== null
+      ? awaitingSeq
+      : null,
+  );
   const startedCapture = startedFor === awaitingSeq;
   // What the platform refused of a form's answers, and for which wait: a new
   // wait's form starts with none.
@@ -181,15 +182,19 @@ function RequestRenderer({
   // answer does.
   const leave = (direction: Direction) =>
     void answer(direction, () => new FormData(), "Could not reach the server.");
-  const buttons = (
+  const buttons = hasButtons(navigation) ? (
     <NavigationButtons
       navigation={navigation}
       disabled={submitting}
       onLeave={leave}
     />
-  );
+  ) : undefined;
   const status = (
     <StatusOverlay submitting={submitting} message={localError ?? error} />
+  );
+  // A camera shows its own sending: over it, only what went wrong.
+  const cameraStatus = (
+    <StatusOverlay submitting={false} message={submitting ? null : (localError ?? error)} />
   );
 
   if (request.kind === "media") {
@@ -245,8 +250,8 @@ function RequestRenderer({
     const timedOut = () =>
       void answer("timed-out", () => new FormData(), "Could not reach the server.");
 
-    // Counted down from what each answer says is left, on the intro as on the
-    // camera: the time runs from the start whichever is on screen.
+    // Counted down from what each answer says is left, over the camera: a
+    // prompt with a time limit, once started, is not shown its intro again.
     const clock =
       request.remaining_ms === null ? null : (
         <TimeLeft
@@ -269,9 +274,14 @@ function RequestRenderer({
             artifactLabel={request.label}
             icon={request.icon}
             instructions={request.instructions}
+            timeLimitSecs={request.remaining_ms === null ? request.time_limit_secs : null}
+            timed={clock !== null}
             onStart={() => void begin()}
+            // A rear camera is a phone's: a computer offers the phone.
             secondaryAction={
-              <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />
+              request.preferences.camera === "rear" ? (
+                <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />
+              ) : undefined
             }
             navigation={request.remaining_ms === null ? buttons : undefined}
           />
@@ -281,10 +291,17 @@ function RequestRenderer({
       );
     }
 
-    // The camera's own cancel goes back to the intro; the policy hears
-    // nothing of it.
-    const cancel = () => setStartedFor(null);
-    const screen = { label: request.camera_label, camera: request.camera };
+    // The camera's own cancel goes back to the intro, and the policy hears
+    // nothing of it; once a prompt with a time limit is started, leaving its
+    // camera leaves the prompt, and its time runs out.
+    const cancel =
+      request.remaining_ms === null ? () => setStartedFor(null) : timedOut;
+    const screen = {
+      label: request.camera_label,
+      camera: request.preferences.camera,
+      camera_switch: request.preferences.camera_switch,
+      orientations: request.preferences.orientations,
+    };
 
     if (capture.kind === "video") {
       return (
@@ -297,10 +314,13 @@ function RequestRenderer({
             maxBytes={request.max_upload_bytes}
             onRecorded={sendVideo}
             sending={submitting}
-            instead={<ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />}
+            instead={
+              <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} anywhere />
+            }
             onCancel={cancel}
+            timed={clock !== null}
           />
-          {status}
+          {cameraStatus}
         </>
       );
     }
@@ -317,8 +337,12 @@ function RequestRenderer({
           onCapture={keep}
           sending={submitting}
           onCancel={cancel}
+          instead={
+            <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} anywhere />
+          }
+          timed={clock !== null}
         />
-        {status}
+        {cameraStatus}
       </>
     );
   }

@@ -11,10 +11,11 @@
 // urgent and movie-mode-ish for no reason.
 //
 // Composition:
-//   - Top: artifact-level title (media-spec.label)
-//   - Center: bundled artifact icon above the instructions text
-//   - Bottom: "Start capture" CTA, another way to take it, the policy's
-//     buttons
+//   - Top: the policy's buttons, then the artifact-level title
+//     (media-spec.label)
+//   - Center: bundled artifact icon above the instructions text, and the
+//     time the capture will have, for one with a limit
+//   - Bottom: "Start capture" CTA, another way to take it
 //
 // Labels arrive already resolved to the user's locale (server
 // resolves via `Accept-Language` header). Icon is dispatched against
@@ -22,9 +23,13 @@
 // ever reaches the DOM.
 
 import type { ReactNode } from "react";
+import { Clock } from "lucide-react";
 import { ArtifactIcon } from "@/components/ArtifactIcon";
 import { Formatted } from "@/components/Formatted";
+import { Card } from "@/components/Frame";
 import { Button } from "@/components/ui/button";
+import { useTopSide } from "@/lib/orientation";
+import { cn } from "@/lib/utils";
 
 type Props = {
   /// `media-spec.label` — overall artifact title, locale-resolved.
@@ -36,11 +41,16 @@ type Props = {
   /// `media-spec.instructions` — the pre-capture body, locale-resolved. Takes
   /// formatting.
   instructions: string;
+  /// The seconds the capture will have once it starts; null for no limit, and
+  /// once it has started.
+  timeLimitSecs: number | null;
+  /// Whether the time left is shown over the top of the card.
+  timed: boolean;
   onStart: () => void;
   /// Another way to take this capture, under the main one — continuing on a
   /// phone, for an applicant on a computer.
   secondaryAction?: ReactNode;
-  /// The policy's buttons, at the bottom.
+  /// The policy's buttons, in a row at the top; none where it gives neither.
   navigation?: ReactNode;
 };
 
@@ -48,43 +58,109 @@ export function MediaInstructions({
   artifactLabel,
   icon,
   instructions,
+  timeLimitSecs,
+  timed,
   onStart,
   secondaryAction,
   navigation,
 }: Props) {
   const hasIcon = icon != null;
-  return (
-    <main
-      className="flex min-h-dvh flex-col bg-background px-6 text-foreground"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1.5rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 2rem)",
-      }}
-    >
-      <header className="mt-10 flex flex-col items-center gap-1 text-center">
-        <h1 className="text-2xl font-semibold">{artifactLabel}</h1>
-      </header>
-
-      {hasIcon && (
-        <div className="my-8 flex justify-center text-foreground/80">
-          <ArtifactIcon name={icon} className="size-28" />
-        </div>
-      )}
-
-      <Formatted
-        text={instructions}
-        className={`mx-auto max-w-md text-center text-base leading-relaxed text-muted-foreground ${
-          hasIcon ? "" : "mt-10"
-        }`}
-      />
-
-      <div className="mt-auto pt-8">
-        <Button size="lg" className="h-14 w-full text-base" onClick={onStart}>
-          Start capture
-        </Button>
-        {secondaryAction && <div className="mt-4">{secondaryAction}</div>}
-        {navigation && <div className="mt-4">{navigation}</div>}
-      </div>
-    </main>
+  const note = (className: string) =>
+    timeLimitSecs !== null && (
+      <p
+        className={cn(
+          "flex items-center gap-2.5 rounded-xl bg-muted px-3.5 py-2.5 text-sm leading-snug text-foreground/85",
+          className,
+        )}
+      >
+        <Clock className="size-4.5 shrink-0" aria-hidden />
+        You will have {duration(timeLimitSecs)} once you start.
+      </p>
+    );
+  const start = (
+    <>
+      <Button size="lg" className="h-13 w-full text-base" onClick={onStart}>
+        Start capture
+      </Button>
+      {secondaryAction && <div className="mt-2">{secondaryAction}</div>}
+    </>
   );
+
+  // A phone held sideways: the buttons that leave, the heading, at most three
+  // lines, and the start under it on the left; the icon, the instructions and
+  // the time beside them.
+  const sideways = useTopSide() !== null;
+  if (sideways) {
+    return (
+      <Card className="flex-row">
+        <div className="flex w-75 shrink-0 flex-col overflow-y-auto pb-5">
+          {navigation}
+          <div className={cn("px-5", navigation ? "pt-1" : "pt-6")}>
+            <h1 className="line-clamp-3 text-2xl font-semibold">{artifactLabel}</h1>
+          </div>
+          <div className="mt-auto px-5 pt-4">{start}</div>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto pt-6 pr-6 pb-5 pl-1">
+          <div className="my-auto flex flex-col items-center text-center">
+            {hasIcon && (
+              <div className="mb-4 text-foreground/90">
+                <ArtifactIcon name={icon} className="size-28" />
+              </div>
+            )}
+            <Formatted
+              text={instructions}
+              className="max-w-[300px] text-base leading-relaxed text-muted-foreground"
+            />
+            {note("mt-4")}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      {navigation}
+      {/* Room for the time left. */}
+      {timed && <div className="h-12 shrink-0" />}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6",
+          navigation || timed ? "pt-2" : "pt-6",
+        )}
+      >
+        <h1 className="text-center text-2xl font-semibold">{artifactLabel}</h1>
+
+        {hasIcon && (
+          <div className="my-10 flex justify-center text-foreground/90">
+            <ArtifactIcon name={icon} className="size-28" />
+          </div>
+        )}
+
+        <Formatted
+          text={instructions}
+          className={cn(
+            "mx-auto max-w-[300px] text-center text-base leading-relaxed text-muted-foreground",
+            !hasIcon && "mt-6",
+          )}
+        />
+
+        {note("mx-auto mt-6")}
+
+        <div className="mt-auto pt-8">{start}</div>
+      </div>
+    </Card>
+  );
+}
+
+/// `secs` in minutes and seconds, as words.
+function duration(secs: number): string {
+  const minutes = Math.floor(secs / 60);
+  const seconds = secs % 60;
+  const parts: string[] = [];
+  if (minutes > 0) parts.push(minutes === 1 ? "1 minute" : `${minutes} minutes`);
+  if (seconds > 0 || minutes === 0) {
+    parts.push(seconds === 1 ? "1 second" : `${seconds} seconds`);
+  }
+  return parts.join(" ");
 }

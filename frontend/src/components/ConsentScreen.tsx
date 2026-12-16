@@ -21,7 +21,7 @@
 // (key, label, value) triple is suppressed for cosmetic reasons.
 
 import { useState } from "react";
-import { Eye, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,7 +33,6 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -45,6 +44,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SlideToConfirm } from "@/components/SlideToConfirm";
+import { useTopSide } from "@/lib/orientation";
+import { cn } from "@/lib/utils";
 import type { ConsentFieldView } from "@/types";
 
 /// Visible-region threshold (in code points) for a single field's
@@ -73,7 +74,7 @@ export type ConsentScreenProps = {
   sending?: boolean;
   onAllow: () => void;
   onDeny: () => void;
-  /// The policy's buttons, at the bottom. Neither discloses anything.
+  /// The policy's buttons, in the row at the top. Neither discloses anything.
   navigation?: React.ReactNode;
 };
 
@@ -104,63 +105,83 @@ export function ConsentScreen({
   // verification" fires onDeny. Single-tap accidental cancels are
   // turned into a two-step intentional cancel.
   const [confirmingDeny, setConfirmingDeny] = useState(false);
-  return (
-    <main
-      className="flex min-h-dvh flex-col bg-background px-6 text-foreground"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1.5rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
+  const sideways = useTopSide() !== null;
+
+  const header = (
+    <header>
+      <h1 className="text-[22px] leading-tight font-semibold">
+        {requesterName ? <>Disclose to “{requesterName}”?</> : "Disclose these details?"}
+      </h1>
+      <p className="mt-1.5 text-sm leading-normal text-frame-muted">
+        Check each detail. Disclose only if nothing looks wrong.
+      </p>
+    </header>
+  );
+  const reason = reasonText !== null && (
+    <div
+      className={cn("rounded-[10px] border border-frame-border px-3 py-2.5", !sideways && "mt-4")}
     >
-      <header className="mt-4 flex flex-col items-center gap-3 text-center">
-        <div className="flex size-14 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <ShieldCheck className="size-7" />
+      <p className="text-xs text-frame-muted">
+        {requesterName ? <>Reason given by “{requesterName}”</> : "Reason given"}
+      </p>
+      <p className="mt-1 text-[15px] leading-snug">{reasonText}</p>
+    </div>
+  );
+  const list = (
+    <ul className={cn("flex flex-col gap-2", (!sideways || reason) && "mt-3")}>
+      {fields.map((f, i) => (
+        <FieldRow key={i} field={f} />
+      ))}
+    </ul>
+  );
+  const answers = (
+    <div className="mt-auto space-y-3 pt-6">
+      <Button
+        variant="outline"
+        size="lg"
+        className="h-12 w-full border-frame-foreground/25 bg-transparent text-base text-frame-foreground hover:bg-frame-foreground/5 hover:text-frame-foreground"
+        onClick={() => setConfirmingDeny(true)}
+        disabled={sending}
+      >
+        Don't disclose
+      </Button>
+      <SlideToConfirm
+        label="Slide to disclose"
+        sendingLabel="Disclosing…"
+        onConfirm={onAllow}
+        sending={sending}
+      />
+    </div>
+  );
+
+  // The screen is the platform's alone: drawn on the frame, not on a card. On
+  // a phone held sideways: the heading on the left; the reason, the details
+  // and both answers beside it, the answers after the details, as upright.
+  return (
+    <main className="flex min-h-0 flex-1 flex-col text-frame-foreground">
+      {sideways ? (
+        <div className="flex min-h-0 flex-1 gap-7 px-5">
+          <div className="flex w-72.5 shrink-0 flex-col overflow-y-auto pt-1 pb-3.5">
+            {navigation}
+            {header}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto pt-1 pb-3.5">
+            {reason}
+            {list}
+            {answers}
+          </div>
         </div>
-        <h1 className="text-xl font-semibold">Disclosure request</h1>
-        <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
-          {requesterName ? (
-            <>
-              <span className="font-semibold text-foreground">
-                {requesterName}
-              </span>{" "}
-              is asking for the details below.
-            </>
-          ) : (
-            "The website that requested your verification is asking for the details below."
-          )}{" "}
-          Check each one — disclose only if nothing looks suspicious.
-        </p>
-        {reasonText !== null && (
-          <p className="max-w-md rounded-md bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
-            <span className="font-medium">Purpose:</span> {reasonText}
-          </p>
-        )}
-      </header>
-
-      <ul className="mt-6 mb-4 space-y-2">
-        {fields.map((f, i) => (
-          <FieldRow key={i} field={f} />
-        ))}
-      </ul>
-
-      <div className="mt-auto space-y-3">
-        <SlideToConfirm
-          label="Slide to disclose"
-          sendingLabel="Disclosing…"
-          onConfirm={onAllow}
-          sending={sending}
-        />
-        <Button
-          variant="outline"
-          size="lg"
-          className="h-12 w-full text-base"
-          onClick={() => setConfirmingDeny(true)}
-          disabled={sending}
-        >
-          Don't disclose
-        </Button>
-        {navigation}
-      </div>
+      ) : (
+        <>
+          {navigation}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-3 pb-3.5">
+            {header}
+            {reason}
+            {list}
+            {answers}
+          </div>
+        </>
+      )}
 
       <AlertDialog
         open={confirmingDeny}
@@ -184,7 +205,7 @@ export function ConsentScreen({
               These details won't be disclosed to{" "}
               {requesterName ? (
                 <span className="font-medium text-foreground">
-                  {requesterName}
+                  “{requesterName}”
                 </span>
               ) : (
                 "the service"
@@ -237,47 +258,30 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
   const hiddenCount = codePoints.length - VALUE_COLLAPSE_THRESHOLD;
   const label = field.label;
   return (
-    <li className="rounded-lg border border-border bg-card px-4 py-3">
-      <div className="mb-1.5 flex items-start justify-between gap-3">
-        <p className="text-xs font-medium text-muted-foreground">{label}</p>
-        {overflows && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Badge
-              render={<button type="button" />}
-              onClick={() => setShowFull(true)}
-              variant="secondary"
-              aria-haspopup="dialog"
-              className="cursor-pointer"
-            >
-              <Eye />
-              {codePoints.length} chars
-            </Badge>
-          </div>
-        )}
+    <li className="flex flex-col gap-1 rounded-[10px] bg-frame-raised px-3 py-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 text-[13px] text-frame-muted">{label}</p>
+        <p
+          className="max-w-[60%] text-right font-mono text-xs break-all text-frame-muted"
+          style={LTR_STYLE}
+        >
+          {field.key}
+        </p>
       </div>
-      <p
-        className="mb-1 font-mono text-[11px] break-all text-muted-foreground"
-        style={LTR_STYLE}
-      >
-        {field.key}
-      </p>
-      <p
-        className="font-mono text-sm break-all text-foreground"
-        style={LTR_STYLE}
-      >
+      <p className="font-mono text-[15px] font-medium break-all" style={LTR_STYLE}>
         {preview}
         {overflows && "…"}
       </p>
       {overflows && (
         <>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-1 h-auto px-0 py-1 text-xs text-muted-foreground hover:bg-transparent"
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            className="self-start py-1 text-xs text-frame-muted underline-offset-2 hover:underline"
             onClick={() => setShowFull(true)}
           >
             Show full (+{hiddenCount} chars)
-          </Button>
+          </button>
           <Dialog open={showFull} onOpenChange={setShowFull}>
             {/* Viewer modal — Dialog (not AlertDialog) so backdrop
                 click and Escape both dismiss. Semantically a

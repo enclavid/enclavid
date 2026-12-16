@@ -669,6 +669,12 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
+    --color-frame: var(--frame);
+    --color-frame-foreground: var(--frame-foreground);
+    --color-frame-soft: var(--frame-soft);
+    --color-frame-muted: var(--frame-muted);
+    --color-frame-border: var(--frame-border);
+    --color-frame-raised: var(--frame-raised);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -680,22 +686,30 @@
 
 :root {
     --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
+    --foreground: oklch(0.264 0 0);
     --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
+    --card-foreground: oklch(0.264 0 0);
     --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.264 0 0);
+    --primary: oklch(0.325 0 0);
     --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
+    --secondary-foreground: oklch(0.264 0 0);
     --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
+    --muted-foreground: oklch(0.475 0 0);
     --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
+    --accent-foreground: oklch(0.264 0 0);
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
+    --input: oklch(0.871 0.006 286.286);
+    /* The page's frame — the strip, the status sheet, the disclosure screen —
+       around the light card the session's screens sit on. */
+    --frame: oklch(0.21 0.006 285.885);
+    --frame-foreground: oklch(0.985 0 0);
+    --frame-soft: oklch(0.92 0.004 286.32);
+    --frame-muted: oklch(0.705 0.015 286.067);
+    --frame-border: oklch(0.37 0.013 285.805);
+    --frame-raised: oklch(0.274 0.006 286.033);
     --ring: oklch(0.708 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
@@ -755,7 +769,7 @@
      drawing screen or a swipe on the welcome moves what it is on, not the
      page — nor the page's container in an in-app browser. */
   body {
-    @apply bg-background text-foreground overscroll-none;
+    @apply bg-frame text-foreground overscroll-none;
     }
   html {
     @apply font-sans overscroll-none;

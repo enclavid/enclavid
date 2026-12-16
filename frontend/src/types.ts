@@ -38,7 +38,17 @@ export type ConsentFieldView = {
 
 // --- Suspended request shapes (mirror RequestView) ---
 
-export type CameraFacing = "front" | "rear" | "any";
+export type CameraFacing = "front" | "rear";
+
+/// What a capture asks of the camera and of how the device is held (mirror
+/// `PreferencesView`).
+export type CapturePreferences = {
+  camera: CameraFacing;
+  /// Whether the page offers switching to the other camera.
+  camera_switch: boolean;
+  /// How the device may be held: both when the policy named neither.
+  orientations: { portrait: boolean; landscape: boolean };
+};
 
 /// A shape drawn over the camera, which the page does not read (mirror
 /// `ShapeView`).
@@ -147,10 +157,13 @@ export type CaptureKind =
     };
 
 /// What a capture's camera screen shows and asks: the short text over the
-/// camera, the camera, and what it records.
+/// camera, the camera and whether the applicant may switch it, how the device
+/// may be held, and what it records.
 type CameraScreen = {
   label: string;
   camera: CameraFacing;
+  camera_switch: boolean;
+  orientations: CapturePreferences["orientations"];
 };
 
 export type PhotoSpec = CameraScreen & Extract<CaptureKind, { kind: "photo" }>;
@@ -291,7 +304,8 @@ export type RequestView =
       instructions: string;
       /// Short on-camera overlay text shown during capture.
       camera_label: string;
-      camera: CameraFacing;
+      /// The camera, and how the device is held.
+      preferences: CapturePreferences;
       /// What the capture records; null in a prompt with a time limit the
       /// page has not started: the start gives it. The capture is POSTed to
       /// `/input/<awaiting_seq>/media`.

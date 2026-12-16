@@ -5,10 +5,11 @@
 // field, or over the actions for the whole form; an error of the policy's
 // arrives with the form.
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { ArtifactIcon } from "@/components/ArtifactIcon";
 import { Formatted } from "@/components/Formatted";
+import { Card } from "@/components/Frame";
 import { PhoneField } from "@/components/PhoneField";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { useTopSide } from "@/lib/orientation";
 import { cn } from "@/lib/utils";
 import type {
   ActionView,
@@ -53,7 +55,7 @@ type Props = {
   sending: boolean;
   /// The action pressed, with the answers for one that validates.
   onSend: (action: ActionView, answers: Answers | null) => void;
-  /// The policy's buttons, at the bottom.
+  /// The policy's buttons, in a row at the top; none where it gives neither.
   navigation?: ReactNode;
 };
 
@@ -79,78 +81,115 @@ export function FormScreen({
   const submitter = actions.find((action) => action.submit) ?? null;
   const faults = new Map(refusal?.faults.map((f) => [f.key, f.fault]));
   const formFault = refusal?.form ?? null;
+  const sideways = useTopSide() !== null;
+  // The actions sit outside the form on a phone held sideways, so they name it.
+  const formId = useId();
 
+  // The first field with an error comes into view, focused: as the form
+  // arrives with the policy's errors, and as the platform refuses answers.
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    focusFirstError(formRef.current);
+  }, []);
+  useEffect(() => {
+    if (refusal !== null) focusFirstError(formRef.current);
+  }, [refusal]);
+
+  const heading = (
+    <h1 className={cn("text-2xl leading-tight font-semibold", sideways && "line-clamp-3")}>
+      {title}
+    </h1>
+  );
+  const describe = (className: string) =>
+    description !== null && (
+      <Formatted
+        text={description}
+        className={cn("text-[15px] leading-normal text-muted-foreground", className)}
+      />
+    );
+  const buttons = (
+    <div className={cn("mt-auto space-y-3", sideways ? "px-5 pt-4" : "pt-8")}>
+      {formFault !== null && (
+        <p role="alert" className="text-sm text-destructive">
+          {faultText(formFault, null)}
+        </p>
+      )}
+      {actions.map((action) => (
+        <Button
+          key={action.key}
+          type={action === submitter ? "submit" : "button"}
+          form={formId}
+          variant={VARIANTS[action.style]}
+          size="lg"
+          className={cn("w-full text-base", action.style === "primary" ? "h-13" : "h-12")}
+          disabled={sending}
+          onClick={action === submitter ? undefined : () => send(action)}
+        >
+          {action.icon !== null && <ArtifactIcon name={action.icon} className="size-5" />}
+          {action.label}
+        </Button>
+      ))}
+    </div>
+  );
+
+  // A phone held sideways: the buttons that leave, the heading, at most three
+  // lines, and the actions under it on the left; the description and the
+  // fields beside them.
   return (
-    <main
-      className="flex min-h-dvh flex-col bg-background px-6 text-foreground"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1.5rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 2rem)",
-      }}
-    >
-      <header className="mt-10">
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        {description !== null && (
-          <Formatted
-            text={description}
-            className="mt-2 text-base leading-relaxed text-muted-foreground"
-          />
-        )}
-      </header>
-
-      <form
-        noValidate
-        className="mt-8 flex flex-1 flex-col"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (submitter !== null && !sending) send(submitter);
-        }}
-      >
-        <FieldGroup>
-          {fields.map((field) => {
-            const fault = faults.get(field.key);
-            return (
-              <FormField
-                key={field.key}
-                field={field}
-                draft={drafts[field.key]}
-                onDraft={(draft) => setDrafts((all) => ({ ...all, [field.key]: draft }))}
-                error={fault !== undefined ? faultText(fault, field) : field.error}
-                disabled={sending}
-              />
-            );
-          })}
-        </FieldGroup>
-
-        <div className="mt-auto space-y-3 pt-8">
-          {formFault !== null && (
-            <p role="alert" className="text-sm text-destructive">
-              {faultText(formFault, null)}
-            </p>
-          )}
-          {actions.map((action) => (
-            <Button
-              key={action.key}
-              type={action === submitter ? "submit" : "button"}
-              variant={VARIANTS[action.style]}
-              size="lg"
-              className={cn(
-                "w-full text-base",
-                action.style === "primary" ? "h-14" : "h-12",
-              )}
-              disabled={sending}
-              onClick={action === submitter ? undefined : () => send(action)}
-            >
-              {action.icon !== null && (
-                <ArtifactIcon name={action.icon} className="size-5" />
-              )}
-              {action.label}
-            </Button>
-          ))}
+    <Card className={sideways ? "flex-row" : undefined}>
+      {sideways ? (
+        <div className="flex w-75 shrink-0 flex-col overflow-y-auto pb-5">
           {navigation}
+          <div className={cn("px-5", navigation ? "pt-1" : "pt-6")}>{heading}</div>
+          {buttons}
         </div>
-      </form>
-    </main>
+      ) : (
+        navigation
+      )}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-y-auto pb-5",
+          sideways ? "min-w-0 pt-6 pr-6 pl-1" : cn("px-5", navigation ? "pt-2" : "pt-6"),
+        )}
+      >
+        {!sideways && (
+          <header>
+            {heading}
+            {describe("mt-1.5")}
+          </header>
+        )}
+        {sideways && describe("mb-6")}
+
+        <form
+          id={formId}
+          ref={formRef}
+          noValidate
+          className={cn("flex flex-1 flex-col", !sideways && "mt-6")}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (submitter !== null && !sending) send(submitter);
+          }}
+        >
+          <FieldGroup>
+            {fields.map((field) => {
+              const fault = faults.get(field.key);
+              return (
+                <FormField
+                  key={field.key}
+                  field={field}
+                  draft={drafts[field.key]}
+                  onDraft={(draft) => setDrafts((all) => ({ ...all, [field.key]: draft }))}
+                  error={fault !== undefined ? faultText(fault, field) : field.error}
+                  disabled={sending}
+                />
+              );
+            })}
+          </FieldGroup>
+
+          {!sideways && buttons}
+        </form>
+      </div>
+    </Card>
   );
 }
 
@@ -159,6 +198,22 @@ const VARIANTS = {
   secondary: "outline",
   tertiary: "ghost",
 } as const;
+
+/// Bring the first field in `form` that shows an error into view, whole, and
+/// focus its control: the picked option of a radio group, else its first
+/// control. The id a checkbox or a radio is given sits on a hidden input, so
+/// the control is found by its role.
+function focusFirstError(form: HTMLFormElement | null) {
+  const field = form?.querySelector<HTMLElement>('[data-invalid="true"]');
+  if (!field) return;
+  field.scrollIntoView({ block: "nearest" });
+  const control =
+    field.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+    field.querySelector<HTMLElement>(
+      'input:not([type="hidden"]):not([aria-hidden="true"]), textarea, select, [role="checkbox"], [role="radio"]',
+    );
+  control?.focus({ preventScroll: true });
+}
 
 function FormField({
   field,

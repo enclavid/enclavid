@@ -13,12 +13,15 @@ type Props = {
   /// The session was taken over from a code this page showed: `refused`, the
   /// key this page asked with, opens it no more.
   onMoved: (refused: Uint8Array) => void;
+  /// Offered on a device without a mouse too, where this one cannot take the
+  /// capture: another device scans the code off its screen.
+  anywhere?: boolean;
 };
 
 /// "Continue on your phone": a QR code that hands the session over to a phone's
 /// camera — for an applicant on a computer, who would rather take the photos
-/// with the phone. Offered only where the pointer is a mouse; a phone already
-/// has the camera.
+/// with the phone. Offered where the pointer is a mouse, and with `anywhere` on
+/// any device, the code then being for another one.
 ///
 /// The code is a hand-over api made for this page's key (see `lib/handoff.ts`):
 /// the phone that scans it takes the session over with a key of its own. While
@@ -26,7 +29,7 @@ type Props = {
 /// the session, without claiming it. When the code is put away untaken, the
 /// page takes its own session over with a fresh key, and every code it showed
 /// dies with that; until that take lands, no other code is made.
-export function ContinueOnPhone({ sessionId, onMoved }: Props) {
+export function ContinueOnPhone({ sessionId, onMoved, anywhere }: Props) {
   const [handoff, setHandoff] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [puttingAway, setPuttingAway] = useState(false);
@@ -90,7 +93,9 @@ export function ContinueOnPhone({ sessionId, onMoved }: Props) {
     [],
   );
 
-  if (!window.matchMedia("(pointer: fine)").matches) return null;
+  const mouse = window.matchMedia("(pointer: fine)").matches;
+  if (!mouse && !anywhere) return null;
+  const title = mouse ? "Continue on your phone" : "Continue on another device";
 
   async function show() {
     const key = loadKey(sessionId);
@@ -115,15 +120,15 @@ export function ContinueOnPhone({ sessionId, onMoved }: Props) {
       <Button
         variant="ghost"
         size="lg"
-        className="w-full text-muted-foreground"
+        className="h-12 w-full text-[15px] text-current/70 hover:bg-current/10 hover:text-current"
         onClick={() => void show()}
         disabled={making || puttingAway || failed === "never"}
       >
         <Smartphone />
-        Continue on your phone
+        {title}
       </Button>
       {failed && (
-        <p className="mt-2 text-center text-xs text-muted-foreground">
+        <p className="mt-2 text-center text-xs text-current/70">
           {failed === "never"
             ? "This verification can't move to another device any more."
             : "Couldn't make a code. Try again in a moment."}
@@ -145,12 +150,10 @@ export function ContinueOnPhone({ sessionId, onMoved }: Props) {
               "transition-all duration-200 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
             )}
           >
-            <Dialog.Title className="text-lg font-semibold">
-              Continue on your phone
-            </Dialog.Title>
+            <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
             <Dialog.Description className="text-sm text-muted-foreground">
-              Scan this code with your phone's camera to pick up right where
-              you are.
+              Scan this code with {mouse ? "your phone's" : "another device's"}{" "}
+              camera to pick up right where you are.
             </Dialog.Description>
             {handoff && (
               <QRCodeSVG
@@ -158,13 +161,13 @@ export function ContinueOnPhone({ sessionId, onMoved }: Props) {
                 size={224}
                 marginSize={2}
                 className="rounded-lg bg-white"
-                title="Your session, for your phone"
+                title="Your session, for your other device"
               />
             )}
             <p className="text-xs leading-relaxed text-muted-foreground">
               Whoever scans this code takes the verification over from this
-              page, so show it only to your own phone. The code works once, for
-              a few minutes.
+              page, so show it only to your own device. The code works once,
+              for a few minutes.
             </p>
             <Dialog.Close
               render={<Button variant="outline" className="w-full" />}

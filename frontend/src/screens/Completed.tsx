@@ -24,6 +24,7 @@
 
 import { useState } from "react";
 import { Check, Clock, RotateCcw, X } from "lucide-react";
+import { Card } from "@/components/Frame";
 import { Button } from "@/components/ui/button";
 import type { Decision } from "@/types";
 
@@ -110,14 +111,8 @@ export function Completed({ decision, onTryAgain }: Props) {
   }
 
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
-      <div className="flex max-w-sm flex-col items-center gap-4">
+    <Card className="items-center overflow-y-auto px-6 py-8 text-center">
+      <div className="m-auto flex max-w-sm flex-col items-center gap-4">
         <div
           className={`flex size-14 items-center justify-center rounded-full ${v.iconBg} ${v.iconText}`}
         >
@@ -130,7 +125,7 @@ export function Completed({ decision, onTryAgain }: Props) {
         {retry && (
           <Button
             size="lg"
-            className="mt-2 h-12 w-full text-base"
+            className="mt-2 h-13 w-full text-base"
             onClick={() => void tryAgain()}
             disabled={trying}
           >
@@ -143,6 +138,6 @@ export function Completed({ decision, onTryAgain }: Props) {
           </p>
         )}
       </div>
-    </main>
+    </Card>
   );
 }

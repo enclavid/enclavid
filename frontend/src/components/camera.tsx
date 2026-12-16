@@ -1,5 +1,8 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { SwitchCamera } from "lucide-react";
+import { PhoneTurn } from "@/components/icons";
 import type { Hint } from "@/lib/guides";
+import { type Held, type Side, useHeld } from "@/lib/orientation";
 import { cn } from "@/lib/utils";
 import type { CameraFacing, Shape } from "@/types";
 
@@ -23,6 +26,138 @@ export function cameraConstraints(camera: CameraFacing): MediaStreamConstraints 
     },
     audio: false,
   };
+}
+
+/// The camera that is not `camera`.
+export function otherCamera(camera: CameraFacing): CameraFacing {
+  return camera === "front" ? "rear" : "front";
+}
+
+/// Whether the device has more than one camera, as the browser lists them
+/// once one is open.
+export async function hasTwoCameras(): Promise<boolean> {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.filter((d) => d.kind === "videoinput").length > 1;
+  } catch {
+    return false;
+  }
+}
+
+/// The button that switches to the other camera, in the camera bar's right
+/// column.
+export function SwitchCameraButton({
+  onClick,
+  disabled,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label="Switch camera"
+      className="flex size-11 items-center justify-center justify-self-center rounded-full bg-white/14 text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <SwitchCamera className="size-5.5" aria-hidden />
+    </button>
+  );
+}
+
+/// The way a capture asks the device to be turned: `ask`, the way to turn it,
+/// while it is held in one the capture does not name and the applicant has
+/// not chosen to go on as it is.
+export function useTurnAsk(orientations: Record<Held, boolean>): {
+  ask: Held | null;
+  goOn: () => void;
+} {
+  const held = useHeld();
+  const [asIs, setAsIs] = useState(false);
+  const ask =
+    held === null || orientations[held] || asIs
+      ? null
+      : held === "portrait"
+        ? "landscape"
+        : "portrait";
+  return { ask, goOn: () => setAsIs(true) };
+}
+
+/// The camera's card: its bar under the picture on a phone held upright, or
+/// beside it at the phone's bottom when held sideways.
+export function cameraCard(top: Side | null): string | undefined {
+  if (top === null) return undefined;
+  return top === "left" ? "flex-row" : "flex-row-reverse";
+}
+
+/// The camera's bar of buttons: under the picture, or, held sideways, beside
+/// it, its ends turned with the phone; the same size whatever it holds.
+/// `three`: the capture's bar, the shutter in its middle.
+export function cameraBar(top: Side | null, three: boolean): string {
+  if (top === null) {
+    return three
+      ? "grid h-28 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2"
+      : "flex h-28 shrink-0 items-center justify-between px-2";
+  }
+  return cn(
+    "flex w-36 shrink-0 items-center justify-between px-2 py-3",
+    top === "left" ? "flex-col-reverse" : "flex-col",
+  );
+}
+
+/// A face capture's instruction on the camera's bar: large, green while it is
+/// held, with `mark` over it and `note` under it.
+export function BarInstruction({
+  instruction,
+  note,
+  held,
+  mark,
+}: {
+  instruction: string | null;
+  note: string | null;
+  held: boolean;
+  mark?: ReactNode;
+}) {
+  return (
+    <div className="flex max-w-44 flex-col items-center gap-2 text-center">
+      {mark}
+      {instruction && (
+        <p
+          className={cn(
+            "text-lg leading-snug font-semibold",
+            held ? "text-emerald-400" : "text-white",
+          )}
+        >
+          {instruction}
+        </p>
+      )}
+      {note && <p className="text-xs leading-snug text-white/70">{note}</p>}
+    </div>
+  );
+}
+
+/// Over the camera: a request to turn the device to `to`, and a way to go on
+/// as it is held.
+export function TurnAsk({ to, onGoOn }: { to: Held; onGoOn: () => void }) {
+  const device =
+    Math.min(window.screen.width, window.screen.height) < 600 ? "phone" : "tablet";
+  const way = to === "portrait" ? "vertically" : "horizontally";
+  return (
+    <div
+      role="alert"
+      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/80 px-8 text-center text-white"
+    >
+      <PhoneTurn to={to} className="size-14" />
+      <p className="text-lg font-semibold">Rotate your {device}</p>
+      <p className="max-w-xs text-sm text-white/75">
+        This step works best with the {device} held {way}.
+      </p>
+      <button type="button" className={cn(CAMERA_BUTTON, "mt-1")} onClick={onGoOn}>
+        Continue as is
+      </button>
+    </div>
+  );
 }
 
 /// The longer side of a picture the platform decodes at its own size, at most
@@ -75,6 +210,9 @@ export type FrameBox = { left: number; top: number; width: number; height: numbe
 /// changes; `null` until the camera says its size.
 export function useFrameBox(
   videoRef: RefObject<HTMLVideoElement | null>,
+  /// Changes whenever the video element itself is replaced, so the new one is
+  /// measured.
+  mount: number,
 ): FrameBox | null {
   const [box, setBox] = useState<FrameBox | null>(null);
   useEffect(() => {
@@ -105,8 +243,76 @@ export function useFrameBox(
       video.removeEventListener("resize", measure);
       observer.disconnect();
     };
-  }, [videoRef]);
+  }, [videoRef, mount]);
   return box;
+}
+
+/// Whether the page runs on iOS 27, where every browser is WebKit: Safari
+/// names its own version (`Version/27`, its iOS version frozen at an older
+/// one), the other browsers there the system's (`OS 27_`). iPadOS calls
+/// itself a Mac, and its touch screen tells it apart.
+const IOS_27 =
+  (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1)) &&
+  /Version\/27\b|OS 27_/.test(navigator.userAgent);
+
+/// When a camera's picture on iOS 27 is laid out anew, in milliseconds after
+/// the camera shows or its frame changes size: every 50 through the first
+/// second, then seldom; and how often after the last.
+const NUDGES_MS = [...Array.from({ length: 21 }, (_, i) => i * 50), 1500, 2000, 3000];
+const NUDGE_EVERY_MS = 2000;
+
+/// On iOS 27, while the camera shows, lays its video out at a new size now and
+/// then: often at first and after each change of the frame's size, seldom
+/// after. WebKit there sizes a camera picture's layer from the frame before it
+/// turns, and only a new size from a layout puts it right, as a turn of the
+/// phone does (WebKit bugs 329624, 330932); until then the picture is painted
+/// as a narrow strip. The video is a pixel larger each way for one frame, so
+/// the picture's own size changes whichever side fits the view.
+export function useCameraLayoutNudge(
+  videoRef: RefObject<HTMLVideoElement | null>,
+  showing: boolean,
+) {
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!IOS_27 || !video || !showing) return;
+    let timer = 0;
+    let frame = 0;
+    const nudge = () => {
+      cancelAnimationFrame(frame);
+      video.style.width = video.style.height = "calc(100% + 1px)";
+      // Back two frames on: the frame between is laid out at the larger size.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          video.style.width = video.style.height = "";
+        });
+      });
+    };
+    const schedule = (step: number) => {
+      const delay =
+        step === 0
+          ? NUDGES_MS[0]
+          : step < NUDGES_MS.length
+            ? NUDGES_MS[step] - NUDGES_MS[step - 1]
+            : NUDGE_EVERY_MS;
+      timer = window.setTimeout(() => {
+        nudge();
+        schedule(step + 1);
+      }, delay);
+    };
+    const restart = () => {
+      clearTimeout(timer);
+      schedule(0);
+    };
+    restart();
+    video.addEventListener("resize", restart);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      video.removeEventListener("resize", restart);
+      video.style.width = video.style.height = "";
+    };
+  }, [videoRef, showing]);
 }
 
 /// How far a hold that began at `heldAt`, on the page's clock, is through
@@ -129,6 +335,10 @@ export function useHoldFill(heldAt: number | null, holdMs: number): number | und
   return fill;
 }
 
+/// A text button under the camera.
+export const CAMERA_BUTTON =
+  "h-11 rounded-[10px] px-4 text-[17px] text-white outline-none transition-colors hover:bg-white/10 focus-visible:ring-3 focus-visible:ring-white/40 disabled:pointer-events-none disabled:opacity-50";
+
 /// The round shutter: a white disc in a ring. Given `fill`, from 0 to 1, the
 /// disc fills that far round instead, while what it took is held.
 export function ShutterButton({
@@ -150,14 +360,14 @@ export function ShutterButton({
       disabled={disabled || filling}
       onClick={onClick}
       className={cn(
-        "flex size-16 items-center justify-center rounded-full border-4 transition-all duration-150",
-        filling ? "cursor-default border-white/40" : "border-white/80",
+        "flex size-19 items-center justify-center rounded-full border-4 transition-all duration-150",
+        filling ? "cursor-default border-white/40" : "border-white",
         !disabled && !filling && "active:scale-95",
         disabled && "cursor-not-allowed opacity-40",
       )}
     >
       <span
-        className={cn("block size-12 rounded-full", !filling && "bg-white")}
+        className={cn("block size-15 rounded-full", !filling && "bg-white")}
         style={
           filling
             ? {
@@ -494,16 +704,13 @@ export function hintText(hint: Hint, lead: string): string {
   }
 }
 
-/// Pick a sensible `facingMode` ideal for `getUserMedia` from the
-/// WIT camera-facing variant. `any` lets the browser default kick in
-/// — useful for laptops without a rear lens.
+/// The `facingMode` `getUserMedia` is asked for: an ideal, so a device
+/// without that camera opens the one it has.
 function cameraFacingHint(c: CameraFacing): MediaTrackConstraints["facingMode"] {
   switch (c) {
     case "front":
       return { ideal: "user" };
     case "rear":
       return { ideal: "environment" };
-    case "any":
-      return undefined;
   }
 }

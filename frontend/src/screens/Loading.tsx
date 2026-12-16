@@ -1,3 +1,4 @@
+import { Card } from "@/components/Frame";
 import { Spinner } from "@/components/icons";
 
 /// Minimal in-flight screen shown while App is fetching `/status` —
@@ -7,8 +8,8 @@ import { Spinner } from "@/components/icons";
 /// a loading state when nothing's actually broken.
 export function Loading() {
   return (
-    <main className="flex min-h-dvh items-center justify-center">
+    <Card className="items-center justify-center">
       <Spinner className="size-6 text-muted-foreground" />
-    </main>
+    </Card>
   );
 }
