@@ -24,8 +24,12 @@
 //! minus the handful of invisible Default_Ignorable codepoints that
 //! masquerade as marks / letters. Length / field-count limits on a
 //! disclosure are enforced at the action boundary (`runner::convert`).
+//!
+//! A disclosure value also takes one form ([`canonical_text`]): two values
+//! that read the same on the consent screen are the same string.
 
 use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::limits::MAX_TEXT_VALUE_SOFT_CHARS;
 
@@ -69,6 +73,27 @@ pub fn sanitize_string(s: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// A disclosure value in the one form its look has, from what
+/// [`sanitize_string`] gave: composed (Unicode NFC), every space separator a
+/// plain space, a run of them one, none at either end — so two values that
+/// read the same on the consent screen are the same string.
+pub fn canonical_text(s: &str) -> String {
+    let mut text = String::with_capacity(s.len());
+    for c in s.nfc() {
+        // A braille cell with no dots is a symbol that draws as a space.
+        let space = c == '\u{2800}' || get_general_category(c) == GeneralCategory::SpaceSeparator;
+        if !space {
+            text.push(c);
+        } else if !text.is_empty() && !text.ends_with(' ') {
+            text.push(' ');
+        }
+    }
+    if text.ends_with(' ') {
+        text.pop();
+    }
+    text
 }
 
 /// Whitelist predicate: is `c` a VISIBLE content character safe to show ==
@@ -135,6 +160,26 @@ fn is_allowed(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value that reads the same is one string: its spaces plain and single,
+    /// none at either end, a blank braille cell a space, its letters composed.
+    #[test]
+    fn a_value_that_reads_the_same_is_one_string() {
+        for written in [
+            "Jane Q. Citizen",
+            "Jane  Q.\u{00A0}Citizen",
+            " Jane\u{2007}Q.\u{3000} Citizen\u{2800}",
+            "Jane\u{2800}Q.   Citizen",
+        ] {
+            assert_eq!(
+                canonical_text(&sanitize_string(written)),
+                "Jane Q. Citizen",
+                "{written:?}"
+            );
+        }
+        assert_eq!(canonical_text("Jose\u{0301}"), "Jos\u{00E9}");
+        assert_eq!(canonical_text("\u{2800}\u{2800}"), "");
+    }
 
     // --- blacklist-era cases still hold ---
 

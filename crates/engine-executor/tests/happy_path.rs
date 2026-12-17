@@ -526,8 +526,9 @@ async fn passport_selfie_consent_accept_reaches_approved_over_the_rendered_field
         7,
         "the consent screen must carry all seven rendered fields",
     );
-    // Values survive verbatim (the long address triggers the runtime's
-    // sanitise path but is plain ASCII, so it round-trips unchanged).
+    // Values reach the screen in their one form: the policy writes the name
+    // with two spaces and a no-break one (the long address triggers the
+    // runtime's sanitise path but is plain ASCII, so it round-trips unchanged).
     assert!(
         screen.fields.iter().any(|f| f.value == "Jane Q. Citizen"),
         "rendered fields must include the full_name value",

@@ -19,6 +19,8 @@ serde_bytes = "0.11"
 # invisible-character covert channel robustly instead of via an ever-incomplete
 # blacklist. Small table-driven crate; leaf-safe (no wasmtime).
 unicode-general-category = "1"
+# A disclosure value's one form: its letters composed (NFC).
+unicode-normalization = "0.1"
 # Owns the wire-format cardinality caps re-exported by `limits`, the text
 # model, and the reader the registry reads a catalog with; a leaf (no
 # wasmtime) so it does not compromise this crate's leaf-ness.

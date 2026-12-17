@@ -99,8 +99,9 @@ struct TestPolicy;
 // label, capture instruction, guide and icon is owned by the well-known
 // plugin.
 
-/// The name the consent fields are of.
-const HOLDER: &str = "Jane Q. Citizen";
+/// The name the consent fields are of, written with two spaces and a no-break
+/// one: the screen shows it, and seals it, with plain single spaces.
+const HOLDER: &str = "Jane  Q.\u{00A0}Citizen";
 
 // ~500-char value (labelled by the well-known `address` helper) — well past
 // the consent screen's 200-char collapse threshold, exercising the

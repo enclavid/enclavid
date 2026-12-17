@@ -83,9 +83,10 @@ interface disclosure {
 interface values {
   use enclavid:host/refs@0.1.0.{disclosure-field-value-ref};
 
-  /// A text, as the policy writes it. Sanitised host-side (control chars,
-  /// BIDI overrides, zero-width and Unicode-tag chars stripped); its format
-  /// is the policy's call.
+  /// A text, in the one form its look has: sanitised host-side (control
+  /// chars, BIDI overrides, zero-width and Unicode-tag chars stripped),
+  /// composed (Unicode NFC), every space a plain one and a run of them one.
+  /// Its format is the policy's call.
   @since(version = 0.2.0)
   text: func(value: string) -> disclosure-field-value-ref;
 }

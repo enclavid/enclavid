@@ -1,18 +1,20 @@
 // Consent screen for Extract Mode — the ONLY surface where personal data is
 // shown to the user before being released to the requesting service.
 //
-// Security constraints (see docs/match-mode-and-report.md):
-// - value cell forced monospace (homoglyph attacks become visually apparent)
-// - `break-all` so long values wrap fully visible — never truncate or
-//   ellipsize what the user is agreeing to share; the server-side
-//   length cap (`MAX_VALUE_LENGTH = 200` in `sanitize.rs`) keeps any
-//   single field manageable on screen
+// Security constraints:
+// - a value is drawn as sent, its spaces kept (`whitespace-pre-wrap`), in
+//   monospace, in the one form the TEE gives it (NFC, plain single spaces);
+//   monospace does not tell apart lookalike letters of different scripts
+//   (Latin A, Cyrillic А)
+// - `break-all` so long values wrap; one past VALUE_COLLAPSE_THRESHOLD code
+//   points shows its start and a viewer with all of it
 // - direction ltr + unicodeBidi plaintext (neutralize RTL-override tricks)
 // - text rendered as JSX children (React auto-escapes; no HTML injection)
 //
-// Sanitization of invisible/control/bidi/zero-width/Unicode-tag codepoints
-// is performed server-side in `crates/engine/src/sanitize.rs` before the
-// fields reach this component.
+// Sanitization of invisible/control/bidi/zero-width/Unicode-tag codepoints,
+// and a value's one form, are done in the TEE
+// (`crates/engine-types/src/sanitize.rs`) before the fields reach this
+// component.
 //
 // Key visibility:
 // Each field carries a policy-declared `key` text-ref. The raw `key`
@@ -268,7 +270,10 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
           {field.key}
         </p>
       </div>
-      <p className="font-mono text-[15px] font-medium break-all" style={LTR_STYLE}>
+      <p
+        className="font-mono text-[15px] font-medium break-all whitespace-pre-wrap"
+        style={LTR_STYLE}
+      >
         {preview}
         {overflows && "…"}
       </p>
@@ -294,7 +299,7 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
                 </DialogDescription>
               </DialogHeader>
               <div
-                className="max-h-[60vh] overflow-y-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-sm break-all text-foreground"
+                className="max-h-[60vh] overflow-y-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
                 style={LTR_STYLE}
               >
                 {field.value}
