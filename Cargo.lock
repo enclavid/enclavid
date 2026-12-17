@@ -1631,6 +1631,7 @@ dependencies = [
  "hyper-util",
  "oci-client",
  "reqwest 0.13.5",
+ "rustix",
  "safe-logger",
  "serde",
  "serde_json",

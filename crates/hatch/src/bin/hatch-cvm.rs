@@ -172,6 +172,26 @@ fn required(key: &'static str) -> String {
     })
 }
 
+/// The soft limit on open descriptors raised to the hard one: the kernel's
+/// default soft limit, 1024, is what every pull, broker leg, webhook and hook
+/// share, and nothing else in the image raises it.
+fn raise_descriptor_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if let (Some(soft), Some(hard)) = (limit.current, limit.maximum)
+        && soft < hard
+        && let Err(e) = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(hard),
+                maximum: Some(hard),
+            },
+        )
+    {
+        debug!("descriptor limit: {e}");
+    }
+}
+
 #[tokio::main]
 async fn main() {
     safe_logger::install();
@@ -180,6 +200,7 @@ async fn main() {
     // clock; the guest ends once the kernel stops vouching for it.
     #[cfg(feature = "vsock")]
     timesync::guard();
+    raise_descriptor_limit();
 
     let mut launch = Settings::load("hatch").unwrap_or_else(|e| refused(e));
     let manifests: usize = setting(

@@ -112,11 +112,12 @@ impl Client {
     /// A client held to `hosts`, whose connections open within `connect` and
     /// whose every request ends within `total`. It makes its reqwest client
     /// itself, so nothing given it can follow a redirect or answer a name
-    /// another way.
+    /// another way. It keeps no connection past its answer, as [`Registry`].
     pub fn new(hosts: Hosts, connect: Duration, total: Duration) -> Result<Self, BuildError> {
         let builder = reqwest::Client::builder()
             .no_proxy()
             .redirect(Policy::none())
+            .pool_max_idle_per_host(0)
             .connect_timeout(connect)
             .timeout(total);
         let builder = match &hosts.resolver {
@@ -150,10 +151,12 @@ pub type SendError = Box<dyn std::error::Error + Send + Sync>;
 /// The HTTP a registry pull goes out through, held as [`Client`] is: through
 /// no proxy, and to no host its [`Hosts`] does not send to — a request whose
 /// host is written as one it does not send to, a token realm's say, is refused
-/// unsent. Unlike [`Client`], it follows a registry's redirects, at most
-/// [`REGISTRY_REDIRECTS`]: never from TLS to the clear, which would carry the
-/// consumer's bearer in it, and never to a host written as one it does not send
-/// to.
+/// unsent. Unlike [`Client`], it follows a registry's redirects, as
+/// [`refused_hop`] allows.
+///
+/// It keeps no connection past its answer: every pull shares it, and a pool
+/// would keep one connection open for every host and port a consumer's
+/// registry redirects to, until the hatch has no descriptor left for anyone.
 #[derive(Clone)]
 pub struct Registry {
     follow: reqwest::Client,
@@ -169,6 +172,7 @@ impl Registry {
         let builder = || {
             let builder = reqwest::Client::builder()
                 .no_proxy()
+                .pool_max_idle_per_host(0)
                 .connect_timeout(connect)
                 .read_timeout(read);
             match &hosts.resolver {
@@ -177,8 +181,7 @@ impl Registry {
             }
         };
         let redirects = Policy::custom(move |attempt| {
-            let previous = attempt.previous();
-            match refused_hop(previous.last(), attempt.url(), previous.len(), public_only) {
+            match refused_hop(attempt.previous(), attempt.url(), public_only) {
                 Some(why) => attempt.error(why),
                 None => attempt.follow(),
             }
@@ -204,18 +207,25 @@ impl Registry {
     }
 }
 
-/// Why a registry's redirect to `to`, given by `from` after `sent` requests, is
-/// not followed; none where it is.
-fn refused_hop(
-    from: Option<&Url>,
-    to: &Url,
-    sent: usize,
-    public_only: bool,
-) -> Option<&'static str> {
-    if sent > REGISTRY_REDIRECTS {
+/// Why a registry's redirect to `to` is not followed, after requests to
+/// `previous` (the registry's first, the one that redirects last); none where
+/// it is. At most [`REGISTRY_REDIRECTS`]; never from TLS to the clear, which
+/// would carry the consumer's bearer in it; never within a host past the
+/// registry's, as reqwest puts the bearer back on a hop that stays on the host
+/// of the hop before; and never to a host written as one the hatch does not
+/// send to.
+fn refused_hop(previous: &[Url], to: &Url, public_only: bool) -> Option<&'static str> {
+    let from = previous.last();
+    let past_registry = previous
+        .first()
+        .zip(from)
+        .is_some_and(|(registry, from)| registry.origin() != from.origin());
+    if previous.len() > REGISTRY_REDIRECTS {
         Some("too many redirects")
     } else if from.is_some_and(|from| from.scheme() == "https") && to.scheme() != "https" {
         Some("a redirect from TLS to the clear")
+    } else if past_registry && from.is_some_and(|from| from.origin() == to.origin()) {
+        Some("a redirect within a host past the registry's")
     } else if public_only && !public_as_written(to.as_str()) {
         Some("a redirect to a host the hatch does not send to")
     } else {
@@ -351,22 +361,149 @@ mod tests {
     }
 
     /// A registry's redirect is followed within its bound, never from TLS to
-    /// the clear, and, held to public addresses, never to a host written as
-    /// one that is not.
+    /// the clear, never within a host past the registry's, and, held to public
+    /// addresses, never to a host written as one that is not.
     #[test]
     fn a_registry_redirect_is_followed_only_where_it_may_go() {
         let url = |s: &str| Url::parse(s).unwrap();
         let tls = url("https://registry.example/v2/p/blobs/sha256:00");
         let clear = url("http://registry.example/v2/p/blobs/sha256:00");
         let cdn = url("https://cdn.example/blob");
-        assert_eq!(refused_hop(Some(&tls), &cdn, 1, true), None);
-        assert_eq!(refused_hop(Some(&clear), &cdn, 1, true), None);
-        assert_eq!(refused_hop(Some(&clear), &clear, 1, false), None);
-        assert!(refused_hop(Some(&tls), &clear, 1, false).is_some());
-        assert!(refused_hop(Some(&tls), &cdn, REGISTRY_REDIRECTS + 1, false).is_some());
+        let (from_tls, from_clear) = (std::slice::from_ref(&tls), std::slice::from_ref(&clear));
+        assert_eq!(refused_hop(from_tls, &cdn, true), None);
+        assert_eq!(refused_hop(from_clear, &cdn, true), None);
+        assert_eq!(refused_hop(from_clear, &clear, false), None);
+        assert!(refused_hop(from_tls, &clear, false).is_some());
+        let long = vec![tls.clone(); REGISTRY_REDIRECTS + 1];
+        assert!(refused_hop(&long, &cdn, false).is_some());
         let private = url("https://10.0.0.5/blob");
-        assert!(refused_hop(Some(&tls), &private, 1, true).is_some());
-        assert_eq!(refused_hop(Some(&tls), &private, 1, false), None);
+        assert!(refused_hop(from_tls, &private, true).is_some());
+        assert_eq!(refused_hop(from_tls, &private, false), None);
+
+        // Within the registry's host a hop may stay; past it, a hop goes on
+        // only to another host.
+        let again = url("https://registry.example/v2/p/blobs/other");
+        assert_eq!(
+            refused_hop(&[tls.clone(), again.clone()], &tls, false),
+            None
+        );
+        let away = [tls.clone(), cdn.clone()];
+        assert!(refused_hop(&away, &url("https://cdn.example/other"), false).is_some());
+        assert_eq!(
+            refused_hop(&away, &url("https://storage.example/b"), false),
+            None
+        );
+    }
+
+    /// A bearer sent to a registry never reaches a second request within the
+    /// host it redirected to: that hop is not made.
+    #[tokio::test]
+    async fn a_bearer_does_not_follow_a_redirect_within_another_host() {
+        let reached = Arc::new(AtomicBool::new(false));
+        let seen = reached.clone();
+        let cdn_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cdn = format!("http://{}", cdn_listener.local_addr().unwrap());
+        let cdn_app = Router::new()
+            .route(
+                "/first",
+                get(|| async { (StatusCode::TEMPORARY_REDIRECT, [("location", "/second")]) }),
+            )
+            .route(
+                "/second",
+                get(move || async move { seen.store(true, Ordering::SeqCst) }),
+            );
+        tokio::spawn(async move { axum::serve(cdn_listener, cdn_app).await });
+        let first = format!("{cdn}/first");
+        let registry_app = Router::new().route(
+            "/v2/p/blobs/b",
+            get(move || async move { (StatusCode::TEMPORARY_REDIRECT, [("location", first)]) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let blob = Url::parse(&format!(
+            "http://{}/v2/p/blobs/b",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        tokio::spawn(async move { axum::serve(listener, registry_app).await });
+
+        let registry = Registry::new(
+            &hosts(false),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let mut request = reqwest::Request::new(Method::GET, blob);
+        request
+            .headers_mut()
+            .insert("authorization", "Bearer t".parse().unwrap());
+        assert!(registry.send(request, true).await.is_err());
+        assert!(!reached.load(Ordering::SeqCst));
+    }
+
+    /// Serves one answer at a new address, and tells whether the client
+    /// closed its connection once it had read it.
+    async fn closed_once_answered<F, Fut>(send: F) -> bool
+    where
+        F: FnOnce(Url) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut head, mut piece) = (Vec::new(), [0u8; 1024]);
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut piece).await.unwrap();
+                head.extend_from_slice(&piece[..n]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            // The client's end closes, or stays open for its pool.
+            tokio::time::timeout(Duration::from_secs(2), socket.read(&mut piece)).await
+        });
+        send(url).await;
+        server.await.unwrap().is_ok()
+    }
+
+    /// No connection is kept past its answer, by a registry's HTTP or by the
+    /// client for webhooks and broker legs: a consumer that names many hosts
+    /// or ports leaves nothing open behind it.
+    #[tokio::test]
+    async fn a_connection_is_closed_once_answered() {
+        let registry = Registry::new(
+            &hosts(false),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let client = client(false);
+        // Both outlive their answers, as the hatch's do: a pool of theirs would
+        // hold the connection open while they last.
+        let (registry, client) = (&registry, &client);
+        let pulled = closed_once_answered(|url| async move {
+            let answer = registry
+                .send(reqwest::Request::new(Method::GET, url), true)
+                .await
+                .unwrap();
+            assert_eq!(answer.bytes().await.unwrap(), "{}");
+        })
+        .await;
+        assert!(pulled, "a registry connection was kept open");
+        let sent = closed_once_answered(|url| async move {
+            let answer = client
+                .request(Method::POST, url.as_str())
+                .await
+                .unwrap()
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(answer.bytes().await.unwrap(), "{}");
+        })
+        .await;
+        assert!(sent, "a webhook connection was kept open");
     }
 
     /// Held to public addresses, a registry request to a host written as any
