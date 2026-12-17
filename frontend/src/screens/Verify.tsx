@@ -140,14 +140,11 @@ function RequestRenderer({
   // Compared with the wait on screen rather than reset when it changes, so
   // the render that brings a new wait already shows its instructions: a
   // reset after the fact would leave one frame of the old capture screen,
-  // its "Use photo" live, under the new one. A prompt with a time limit that
-  // was started before this page opened, its time running, goes straight to
-  // its camera, as after a reload.
-  const [startedFor, setStartedFor] = useState<number | null>(() =>
-    request.kind === "media" && request.remaining_ms !== null && request.capture !== null
-      ? awaitingSeq
-      : null,
-  );
+  // its "Use photo" live, under the new one. A page opened on a prompt with
+  // a time limit already started shows its instructions too, its time
+  // running, and its camera opens after a start as every prompt's does: a
+  // reload does not tell which prompts have a limit.
+  const [startedFor, setStartedFor] = useState<number | null>(null);
   const startedCapture = startedFor === awaitingSeq;
   // What the platform refused of a form's answers, and for which wait: a new
   // wait's form starts with none.
@@ -254,8 +251,8 @@ function RequestRenderer({
       void answer("timed-out", () => new FormData(), "Could not reach the server.");
     };
 
-    // Counted down from what each answer says is left, over the camera: a
-    // prompt with a time limit, once started, is not shown its intro again.
+    // Counted down from what each answer says is left, over the camera and
+    // over the intro of a prompt with a time limit once it is started.
     const clock =
       request.remaining_ms === null ? null : (
         <TimeLeft
@@ -266,10 +263,10 @@ function RequestRenderer({
       );
 
     // The intro, shown before the camera turns on and again when it is
-    // cancelled; a prompt the start has not yet given stays on it. The
-    // policy's buttons sit here until a prompt with a time limit is started:
-    // from then on what it asks has been shown, and leaving it is its time
-    // running out.
+    // cancelled or the page reloaded; a prompt the start has not yet given
+    // stays on it. The policy's buttons sit here until a prompt with a time
+    // limit is started: from then on what it asks has been shown, and its
+    // time runs on here, as over the camera, until it is sent or runs out.
     const capture = request.capture;
     if (!startedCapture || capture === null) {
       return (
@@ -280,6 +277,7 @@ function RequestRenderer({
             instructions={request.instructions}
             timeLimitSecs={request.remaining_ms === null ? request.time_limit_secs : null}
             timed={clock !== null}
+            resumes={request.remaining_ms !== null}
             onStart={() => void begin()}
             // A rear camera is a phone's: a computer offers the phone.
             secondaryAction={
@@ -296,10 +294,9 @@ function RequestRenderer({
     }
 
     // The camera's own cancel goes back to the intro, and the policy hears
-    // nothing of it; once a prompt with a time limit is started, leaving its
-    // camera leaves the prompt, and its time runs out.
-    const cancel =
-      request.remaining_ms === null ? () => setStartedFor(null) : timedOut;
+    // nothing of it, a prompt with a time limit or not: whether a prompt has
+    // one is not told by leaving its camera.
+    const cancel = () => setStartedFor(null);
     const screen = {
       label: request.camera_label,
       camera: request.preferences.camera,

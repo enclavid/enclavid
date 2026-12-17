@@ -46,6 +46,9 @@ type Props = {
   timeLimitSecs: number | null;
   /// Whether the time left is shown over the top of the card.
   timed: boolean;
+  /// Whether the capture was started and its time runs on: the button goes
+  /// back to its camera.
+  resumes?: boolean;
   onStart: () => void;
   /// Another way to take this capture, under the main one — continuing on a
   /// phone, for an applicant on a computer.
@@ -60,13 +63,14 @@ export function MediaInstructions({
   instructions,
   timeLimitSecs,
   timed,
+  resumes = false,
   onStart,
   secondaryAction,
   navigation,
 }: Props) {
   const hasIcon = icon != null;
   const note = (className: string) =>
-    timeLimitSecs !== null && (
+    (timeLimitSecs !== null || resumes) && (
       <p
         className={cn(
           "flex items-center gap-2.5 rounded-xl bg-muted px-3.5 py-2.5 text-sm leading-snug text-foreground/85",
@@ -74,13 +78,15 @@ export function MediaInstructions({
         )}
       >
         <Clock className="size-4.5 shrink-0" aria-hidden />
-        You will have {duration(timeLimitSecs)} once you start.
+        {timeLimitSecs !== null
+          ? `You will have ${duration(timeLimitSecs)} once you start.`
+          : "Your time is still running."}
       </p>
     );
   const start = (
     <>
       <Button size="lg" className="h-13 w-full text-base" onClick={onStart}>
-        Start capture
+        {resumes ? "Continue capture" : "Start capture"}
       </Button>
       {secondaryAction && <div className="mt-2">{secondaryAction}</div>}
     </>
