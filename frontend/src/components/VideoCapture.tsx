@@ -892,15 +892,19 @@ export function VideoCapture({
             >
               Cancel
             </button>
-          ) : textOnBar && topSide !== null && phase.kind === "recording" ? (
+          ) : phase.kind === "recording" && (shutter || topSide !== null) ? (
+            // A recording is marked for as long as it runs: here, unless the
+            // instruction on the bar carries the mark.
             <div className="flex flex-col items-center gap-2">
               {recordingMark}
-              <div className="h-1 w-24 overflow-hidden rounded-full bg-white/20">
-                <div
-                  className="h-full bg-white"
-                  style={{ width: `${Math.min(100, phase.progress * 100)}%` }}
-                />
-              </div>
+              {topSide !== null && (
+                <div className="h-1 w-24 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="h-full bg-white"
+                    style={{ width: `${Math.min(100, phase.progress * 100)}%` }}
+                  />
+                </div>
+              )}
             </div>
           ) : (
             <span />
