@@ -74,7 +74,7 @@ fn env_auth_for(registry: &str, value: &str) -> Result<Option<RegistryAuth>> {
 pub fn needs_credentials(e: &OciDistributionError) -> bool {
     match e {
         OciDistributionError::UnauthorizedError { .. }
-        | OciDistributionError::AuthenticationFailure(_) => true,
+        | OciDistributionError::AuthenticationFailure { .. } => true,
         OciDistributionError::ServerError { code, .. } => matches!(code, 401 | 403),
         OciDistributionError::RegistryError { envelope, .. } => envelope
             .errors

@@ -1,17 +1,18 @@
 //! Where the hatch sends what a consumer names — a webhook, a broker's leg, a
-//! registry's pull — and the client the first two go out through.
+//! registry's pull — and the clients they go out through.
 //!
 //! Held to the public internet, as the attested build holds it, the hatch
 //! checks every host it is to send to by [`Hosts::check`], the same for all
 //! three: a host written as an address must be a public one, and a name must
-//! have addresses, every one of them public. The client for webhooks and broker
-//! legs holds its connections to the same, by the same resolver: it connects
-//! only to the public addresses a name resolves to, so a name that answers the
-//! check one way and the connection another gets nowhere, and it follows no
-//! redirect, which would take it to a host no check saw. A registry is pulled
-//! from by a client the hatch cannot hold so: past the check, where a registry
-//! redirects to and the realm it names for a token are the registry's own. A
-//! developer's build sends where it is told, loopback included.
+//! have addresses, every one of them public. The clients hold their connections
+//! to the same, by the same resolver: they connect only to the public addresses
+//! a name resolves to, so a name that answers the check one way and the
+//! connection another gets nowhere. The client for webhooks and broker legs
+//! follows no redirect, which would take it to a host no check saw. A
+//! registry's follows redirects, which registries send blobs through, as
+//! [`Registry`] says, and sends nothing — a token realm's request or a
+//! redirect's included — to a host written as one the hatch does not send to.
+//! A developer's build sends where it is told, loopback included.
 //!
 //! Names are looked up for their IPv4 addresses alone: the hatch has no IPv6,
 //! so an IPv6 address a name has is one no connection of its could use.
@@ -140,6 +141,88 @@ impl Client {
     }
 }
 
+/// The redirects one registry request is followed through, at most.
+const REGISTRY_REDIRECTS: usize = 10;
+
+/// Why a request to a registry got no answer.
+pub type SendError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The HTTP a registry pull goes out through, held as [`Client`] is: through
+/// no proxy, and to no host its [`Hosts`] does not send to — a request whose
+/// host is written as one it does not send to, a token realm's say, is refused
+/// unsent. Unlike [`Client`], it follows a registry's redirects, at most
+/// [`REGISTRY_REDIRECTS`]: never from TLS to the clear, which would carry the
+/// consumer's bearer in it, and never to a host written as one it does not send
+/// to.
+#[derive(Clone)]
+pub struct Registry {
+    follow: reqwest::Client,
+    stop: reqwest::Client,
+    public_only: bool,
+}
+
+impl Registry {
+    /// A registry's HTTP held to `hosts`, whose connections open within
+    /// `connect` and wait at most `read` between two reads.
+    pub fn new(hosts: &Hosts, connect: Duration, read: Duration) -> Result<Self, BuildError> {
+        let public_only = hosts.resolver.is_some();
+        let builder = || {
+            let builder = reqwest::Client::builder()
+                .no_proxy()
+                .connect_timeout(connect)
+                .read_timeout(read);
+            match &hosts.resolver {
+                Some(resolver) => builder.dns_resolver(PublicNames(resolver.clone())),
+                None => builder,
+            }
+        };
+        let redirects = Policy::custom(move |attempt| {
+            let previous = attempt.previous();
+            match refused_hop(previous.last(), attempt.url(), previous.len(), public_only) {
+                Some(why) => attempt.error(why),
+                None => attempt.follow(),
+            }
+        });
+        Ok(Self {
+            follow: builder().redirect(redirects).build()?,
+            stop: builder().redirect(Policy::none()).build()?,
+            public_only,
+        })
+    }
+
+    /// Sends `request`, following the registry's redirects where `follow`.
+    pub async fn send(
+        &self,
+        request: reqwest::Request,
+        follow: bool,
+    ) -> Result<reqwest::Response, SendError> {
+        if self.public_only && !public_as_written(request.url().as_str()) {
+            return Err("a host the hatch does not send to".into());
+        }
+        let client = if follow { &self.follow } else { &self.stop };
+        Ok(client.execute(request).await?)
+    }
+}
+
+/// Why a registry's redirect to `to`, given by `from` after `sent` requests, is
+/// not followed; none where it is.
+fn refused_hop(
+    from: Option<&Url>,
+    to: &Url,
+    sent: usize,
+    public_only: bool,
+) -> Option<&'static str> {
+    if sent > REGISTRY_REDIRECTS {
+        Some("too many redirects")
+    } else if from.is_some_and(|from| from.scheme() == "https") && to.scheme() != "https" {
+        Some("a redirect from TLS to the clear")
+    } else if public_only && !public_as_written(to.as_str()) {
+        Some("a redirect to a host the hatch does not send to")
+    } else {
+        None
+    }
+}
+
 /// A name's addresses with every one that is not public dropped: a name left
 /// with none does not resolve.
 struct PublicNames(TokioResolver);
@@ -171,7 +254,7 @@ mod tests {
 
     use axum::Router;
     use axum::http::StatusCode;
-    use axum::routing::post;
+    use axum::routing::{get, post};
 
     use super::*;
 
@@ -265,6 +348,51 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status(), StatusCode::TEMPORARY_REDIRECT);
         assert!(!reached.load(Ordering::SeqCst));
+    }
+
+    /// A registry's redirect is followed within its bound, never from TLS to
+    /// the clear, and, held to public addresses, never to a host written as
+    /// one that is not.
+    #[test]
+    fn a_registry_redirect_is_followed_only_where_it_may_go() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        let tls = url("https://registry.example/v2/p/blobs/sha256:00");
+        let clear = url("http://registry.example/v2/p/blobs/sha256:00");
+        let cdn = url("https://cdn.example/blob");
+        assert_eq!(refused_hop(Some(&tls), &cdn, 1, true), None);
+        assert_eq!(refused_hop(Some(&clear), &cdn, 1, true), None);
+        assert_eq!(refused_hop(Some(&clear), &clear, 1, false), None);
+        assert!(refused_hop(Some(&tls), &clear, 1, false).is_some());
+        assert!(refused_hop(Some(&tls), &cdn, REGISTRY_REDIRECTS + 1, false).is_some());
+        let private = url("https://10.0.0.5/blob");
+        assert!(refused_hop(Some(&tls), &private, 1, true).is_some());
+        assert_eq!(refused_hop(Some(&tls), &private, 1, false), None);
+    }
+
+    /// Held to public addresses, a registry request to a host written as any
+    /// other — a token realm on a private network, say — is not sent; not
+    /// held, it is.
+    #[tokio::test]
+    async fn a_registry_request_goes_only_where_its_hosts_send() {
+        let reached = Arc::new(AtomicBool::new(false));
+        let seen = reached.clone();
+        let app = Router::new().route(
+            "/token",
+            get(move || async move { seen.store(true, Ordering::SeqCst) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let token =
+            Url::parse(&format!("http://{}/token", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let (connect, read) = (Duration::from_secs(5), Duration::from_secs(5));
+        let request = || reqwest::Request::new(Method::GET, token.clone());
+        let held = Registry::new(&hosts(true), connect, read).unwrap();
+        assert!(held.send(request(), false).await.is_err());
+        assert!(!reached.load(Ordering::SeqCst));
+        let open = Registry::new(&hosts(false), connect, read).unwrap();
+        assert!(open.send(request(), false).await.is_ok());
+        assert!(reached.load(Ordering::SeqCst));
     }
 
     /// A connection's name resolves to its public addresses alone: a name with

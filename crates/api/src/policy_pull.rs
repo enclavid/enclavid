@@ -382,9 +382,7 @@ where
         req.vouch(reason!(
             AuthN::Identified,
             "the consumer's reference and bearer, read by the hatch this leg pins and sent \
-             on over TLS that ends inside it; only the registry can send the bearer on in \
-             the clear, by redirecting to plain http on its own host and port, which the \
-             hatch's client follows"
+             on over TLS that ends inside it; the hatch follows no redirect off TLS"
         ))
     }
 }

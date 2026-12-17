@@ -273,9 +273,16 @@ async fn main() {
                 reason!("a constant")
             )
         });
+    let pulls = Pulls::new(manifests, blobs, hosts).unwrap_or_else(|e| {
+        debug!("{e}");
+        safe_logger::error_and_panic!(
+            "hatch-cvm: cannot build the registry client. Stopping.",
+            reason!("a constant")
+        )
+    });
     let hatch = Arc::new(Hatch {
         hooks: Hooks::new(authorize_hook.clone(), limits_hook.clone(), hook_deadline),
-        pulls: Pulls::new(manifests, blobs, hosts),
+        pulls,
         kbs,
         webhooks,
     });
