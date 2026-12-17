@@ -246,9 +246,13 @@ function RequestRenderer({
     };
 
     // The limit ran out before the capture was sent: the session is told,
-    // and shows whatever its policy does next.
-    const timedOut = () =>
+    // and shows whatever its policy does next. A capture already on its way
+    // is left to arrive: the server takes it whole by its deadline, or
+    // answers that the time ran out.
+    const timedOut = () => {
+      if (submitting) return;
       void answer("timed-out", () => new FormData(), "Could not reach the server.");
+    };
 
     // Counted down from what each answer says is left, over the camera: a
     // prompt with a time limit, once started, is not shown its intro again.

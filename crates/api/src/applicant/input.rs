@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::multipart::Field;
 use axum::extract::{DefaultBodyLimit, Multipart, Path};
@@ -10,12 +11,15 @@ use session_types::{
     Capture, CaptureKind, Event, FrameRange, MAX_MEDIA_BYTES, MediaResult, Navigation,
     NavigationAction, PhotoCapture, Prompt, SessionState, VideoCapture, VideoGuide, with_answers,
 };
+use tokio::time::timeout;
 
-use crate::limits::{APPLICANT_INPUT_BODY_LIMIT, MAX_FORM_VALUES_BYTES, MAX_GUIDES_PART_BYTES};
+use crate::limits::{
+    APPLICANT_INPUT_BODY_LIMIT, MAX_FORM_VALUES_BYTES, MAX_GUIDES_PART_BYTES, UPLOAD_GRACE_MS,
+};
 use crate::state::AppState;
 
 use super::round::SessionRunCtx;
-use super::views::{awaiting, remaining_ms};
+use super::views::awaiting;
 use super::{consent, form};
 
 /// Route factory. Auth attached at router level via
@@ -37,10 +41,11 @@ pub(super) fn post_input() -> MethodRouter<Arc<AppState>> {
 /// `slot_id` shapes:
 ///   * `media` — the capture the current `Prompt::Media` asks for (see
 ///     [`read_capture`]); builds an [`Event::Media`]. A prompt with a time
-///     limit the capture can no longer meet — one not started, or started
-///     more than its limit ago, by this side's clock — runs the round with an
-///     [`Event::TimedOut`] instead, its body unread: the page keeps the time,
-///     and this side holds it to it.
+///     limit takes the capture only whole by its deadline, by this side's
+///     clock ([`capture_deadline_ms`]); past it — one not started, or one
+///     still arriving — the round runs with an [`Event::TimedOut`] instead,
+///     whatever is unread dropped: the page keeps the time, and this side
+///     holds it to it.
 ///   * `consent` — text part `accepted=true|false` plus a `disclosure_hash`
 ///     (the host-minted digest of the screen the applicant confirmed); builds
 ///     an [`Event::ConsentDisclosure`]. On accept the digest must match the
@@ -87,10 +92,18 @@ async fn input(
         return moved_on(&session_state, &ctx);
     }
     let event: Result<Event, Refused> = match slot_id.as_str() {
-        "media" if past_limit(&session_state, super::now_ms()) => Ok(Event::TimedOut),
-        "media" => media_event(&session_state, multipart)
-            .await
-            .map_err(Refused::from),
+        "media" => match capture_deadline_ms(&session_state) {
+            Some(deadline) => {
+                by_deadline(
+                    deadline,
+                    super::now_ms(),
+                    media_event(&session_state, multipart),
+                )
+                .await
+            }
+            None => media_event(&session_state, multipart).await,
+        }
+        .map_err(Refused::from),
         "consent" => consent_event(&session_state, multipart)
             .await
             .map_err(Refused::from),
@@ -131,19 +144,35 @@ impl IntoResponse for Refused {
     }
 }
 
-/// Whether the session awaits a media prompt with a time limit that its
-/// capture can no longer meet at `now_ms`: one not started, or started more
-/// than its limit ago.
-fn past_limit(session_state: &SessionState, now_ms: u64) -> bool {
+/// When the capture of a media prompt with a time limit must be whole, by this
+/// side's clock: its start, its limit, and [`UPLOAD_GRACE_MS`] for what the
+/// page recorded to arrive; 0 for one the page has not started. None for a
+/// prompt without a limit.
+fn capture_deadline_ms(session_state: &SessionState) -> Option<u64> {
     let Some(Prompt::Media(spec)) = session_state.current_prompt.as_ref() else {
-        return false;
+        return None;
     };
-    let Some(limit) = spec.time_limit_secs else {
-        return false;
-    };
-    session_state
-        .started_at_ms
-        .is_none_or(|started| remaining_ms(limit, started, now_ms) == 0)
+    let limit = spec.time_limit_secs?;
+    Some(session_state.started_at_ms.map_or(0, |started| {
+        started
+            .saturating_add(u64::from(limit) * 1000)
+            .saturating_add(UPLOAD_GRACE_MS)
+    }))
+}
+
+/// The capture `read` yields, or [`Event::TimedOut`] where it has not by
+/// `deadline_ms`, `now_ms` being this side's clock now: nothing is read past
+/// it, and what was is dropped.
+async fn by_deadline(
+    deadline_ms: u64,
+    now_ms: u64,
+    read: impl Future<Output = Result<Event, StatusCode>>,
+) -> Result<Event, StatusCode> {
+    if deadline_ms <= now_ms {
+        return Ok(Event::TimedOut);
+    }
+    let left = Duration::from_millis(deadline_ms - now_ms);
+    timeout(left, read).await.unwrap_or(Ok(Event::TimedOut))
 }
 
 /// The refusal of an answer to where the session no longer is: 409, with the
@@ -675,10 +704,11 @@ mod tests {
         assert_eq!(pressed(capture(None), Some(5_000)), Ok(back));
     }
 
-    /// A prompt with a time limit is past it when not started, or once its
-    /// limit has run since the start; one without a limit never is.
+    /// A prompt with a time limit has its capture's deadline at its start, its
+    /// limit and the upload's grace on; one not started, already; one without
+    /// a limit, none.
     #[test]
-    fn a_timed_prompt_is_past_its_limit_unstarted_or_once_run() {
+    fn a_timed_capture_is_due_by_its_start_limit_and_grace() {
         let waiting = |time_limit_secs, started_at_ms| SessionState {
             current_prompt: Some(Prompt::Media(session_types::MediaSpec {
                 time_limit_secs,
@@ -687,10 +717,28 @@ mod tests {
             started_at_ms,
             ..Default::default()
         };
-        assert!(past_limit(&waiting(Some(30), None), 5_000));
-        assert!(!past_limit(&waiting(Some(30), Some(5_000)), 34_999));
-        assert!(past_limit(&waiting(Some(30), Some(5_000)), 35_000));
-        assert!(!past_limit(&waiting(None, None), 99_000));
-        assert!(!past_limit(&SessionState::default(), 99_000));
+        assert_eq!(capture_deadline_ms(&waiting(Some(30), None)), Some(0));
+        assert_eq!(
+            capture_deadline_ms(&waiting(Some(30), Some(5_000))),
+            Some(35_000 + UPLOAD_GRACE_MS)
+        );
+        assert_eq!(capture_deadline_ms(&waiting(None, None)), None);
+        assert_eq!(capture_deadline_ms(&SessionState::default()), None);
+    }
+
+    /// A capture whole by its deadline is taken; one still arriving at it is
+    /// cut there and becomes a time-out, however early its request began; and
+    /// past the deadline nothing is read at all.
+    #[tokio::test]
+    async fn a_capture_still_arriving_at_its_deadline_is_a_time_out() {
+        let whole = async { Ok(Event::Navigation(NavigationAction::Back)) };
+        assert_eq!(
+            by_deadline(50, 0, whole).await,
+            Ok(Event::Navigation(NavigationAction::Back))
+        );
+        let trickling = std::future::pending::<Result<Event, StatusCode>>();
+        assert_eq!(by_deadline(50, 0, trickling).await, Ok(Event::TimedOut));
+        let unread = async { panic!("a body read past its deadline") };
+        assert_eq!(by_deadline(50, 50, unread).await, Ok(Event::TimedOut));
     }
 }

@@ -27,6 +27,12 @@
 /// assertion below.
 pub const APPLICANT_INPUT_BODY_LIMIT: usize = 12 * 1024 * 1024;
 
+/// How long past a timed capture's limit what the page recorded may still be
+/// arriving: the page sends a video only once its recording ends, and a
+/// minute of one is some megabytes on a phone's connection. The capture must
+/// be whole by then, whenever its request began.
+pub const UPLOAD_GRACE_MS: u64 = 30_000;
+
 /// The most bytes of a video capture's `guides` part: where the page saw each
 /// of the prompt's guides held, as JSON pairs of frame indices — at most
 /// [`engine_types::limits::MAX_VIDEO_GUIDES`] of them, a couple of dozen
