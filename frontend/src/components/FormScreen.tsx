@@ -1,9 +1,11 @@
 // A form of the policy's: its fields, the actions that send it under them, and
 // the policy's buttons. Texts arrive resolved to the user's locale; icons are
-// drawn from the frontend's bundled library. The platform checks the answers
-// when they are sent, and what it refuses comes back as a fault under its
-// field, or over the actions for the whole form; an error of the policy's
-// arrives with the form.
+// drawn from the frontend's bundled library. The page checks the answers by
+// the platform's rules before it sends them (`lib/rules`), and sends none it
+// would refuse; what the platform refuses still, as the whole form's answers
+// past what the session keeps, comes back as a fault under its field, or
+// over the actions for the whole form. An error of the policy's arrives with
+// the form.
 
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
@@ -26,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { useTopSide } from "@/lib/orientation";
+import { faults as ruleFaults } from "@/lib/rules";
 import { cn } from "@/lib/utils";
 import type {
   ActionView,
@@ -74,26 +77,39 @@ export function FormScreen({
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, initial(field)])),
   );
-  const send = (action: ActionView) =>
-    onSend(action, action.validate ? answers(fields, drafts) : null);
+  // What the page found against the platform's rules in the answers of the
+  // last press, which it then did not send; null for nothing.
+  const [found, setFound] = useState<FormRefusal | null>(null);
+  const send = (action: ActionView) => {
+    const sent = action.validate ? answers(fields, drafts) : null;
+    const broken = sent === null ? [] : ruleFaults(fields, sent);
+    if (broken.length > 0) {
+      setFound({ faults: broken });
+      return;
+    }
+    setFound(null);
+    onSend(action, sent);
+  };
   // Enter in a field presses the first action the policy marked `submit`, and
   // none where it marked none.
   const submitter = actions.find((action) => action.submit) ?? null;
-  const faults = new Map(refusal?.faults.map((f) => [f.key, f.fault]));
-  const formFault = refusal?.form ?? null;
+  const shown = found ?? refusal;
+  const faults = new Map(shown?.faults.map((f) => [f.key, f.fault]));
+  const formFault = shown?.form ?? null;
   const sideways = useTopSide() !== null;
   // The actions sit outside the form on a phone held sideways, so they name it.
   const formId = useId();
 
   // The first field with an error comes into view, focused: as the form
-  // arrives with the policy's errors, and as the platform refuses answers.
+  // arrives with the policy's errors, and as the page or the platform refuses
+  // answers.
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     focusFirstError(formRef.current);
   }, []);
   useEffect(() => {
-    if (refusal !== null) focusFirstError(formRef.current);
-  }, [refusal]);
+    if (found !== null || refusal !== null) focusFirstError(formRef.current);
+  }, [found, refusal]);
 
   const heading = (
     <h1 className={cn("text-2xl leading-tight font-semibold", sideways && "line-clamp-3")}>
