@@ -61,8 +61,9 @@ use crate::boundary::ExecutionWorker;
 /// padding. The other four are not framed, and the reason for each is that
 /// nobody with something to hide chose its shape:
 ///
-///   * the event is `Start`, a consent reply of one bit, or the applicant's own
-///     capture, whose length the host watched arrive as the request it came in;
+///   * the event is `Start`, a consent reply of one bit, a time-out, a press of
+///     the screen's navigation, or the applicant's own answers or capture, whose
+///     length the host watched arrive as the request it came in;
 ///   * the key is 64 hex characters api computed before any round ran;
 ///   * the ceiling is the session's terms, which the operator's limits gave at
 ///     its creation;

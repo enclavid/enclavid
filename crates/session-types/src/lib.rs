@@ -846,7 +846,7 @@ pub enum Event {
     /// Reply to [`Prompt::Media`] — the capture.
     Media(MediaResult),
     /// Reply to a [`Prompt::Media`] with a time limit whose capture was not
-    /// sent within it, or that the applicant left once it was started.
+    /// sent within it.
     TimedOut,
     /// Reply to [`Prompt::Form`] — what the applicant sent.
     Form(FormSubmission),
