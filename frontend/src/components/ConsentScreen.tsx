@@ -3,9 +3,12 @@
 //
 // Security constraints:
 // - a value is drawn as sent, its spaces kept (`whitespace-pre-wrap`), in
-//   monospace, in the one form the TEE gives it (NFC, plain single spaces);
-//   monospace does not tell apart lookalike letters of different scripts
-//   (Latin A, Cyrillic А)
+//   monospace, in the one form the TEE gives it (NFC, plain single spaces)
+// - letters alike in look but of different scripts (Latin A, Cyrillic А)
+//   read the same, so the TEE finds the letters of another writing system
+//   than the value's, and digits of another number system (`mixed`): they
+//   are underlined, and a quiet line under the value says what they are and,
+//   pressed, why
 // - `break-all` so long values wrap; one past VALUE_COLLAPSE_THRESHOLD code
 //   points shows its start and a viewer with all of it
 // - direction ltr + unicodeBidi plaintext (neutralize RTL-override tricks)
@@ -23,7 +26,7 @@
 // (key, label, value) triple is suppressed for cosmetic reasons.
 
 import { useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { Info, ShieldAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,7 +51,7 @@ import {
 import { SlideToConfirm } from "@/components/SlideToConfirm";
 import { useTopSide } from "@/lib/orientation";
 import { cn } from "@/lib/utils";
-import type { ConsentFieldView } from "@/types";
+import type { ConsentFieldView, MixedView } from "@/types";
 
 /// Visible-region threshold (in code points) for a single field's
 /// value before the row collapses behind a "Show full" toggle. Picked
@@ -58,6 +61,24 @@ import type { ConsentFieldView } from "@/types";
 /// expand to see the full value before consenting — this is purely a
 /// scanability gate, not a security boundary.
 const VALUE_COLLAPSE_THRESHOLD = 200;
+
+/// ISO 15924's code a styled letter (𝙹, ℝ, Ⅰ) goes by: it has no script.
+const STYLED = "Zmth";
+
+/// How a marked stretch is drawn: on the frame, and in the full value's
+/// viewer on the card.
+const FRAME_MARK =
+  "border-b-[1.5px] border-dotted border-frame-muted box-decoration-clone";
+const CARD_MARK =
+  "border-b-[1.5px] border-dotted border-muted-foreground box-decoration-clone";
+
+const scriptNames = (() => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "script" });
+  } catch {
+    return null;
+  }
+})();
 
 export type ConsentScreenProps = {
   fields: ConsentFieldView[];
@@ -132,7 +153,7 @@ export function ConsentScreen({
   const list = (
     <ul className={cn("flex flex-col gap-2", (!sideways || reason) && "mt-3")}>
       {fields.map((f, i) => (
-        <FieldRow key={i} field={f} />
+        <FieldRow key={i} field={f} requesterName={requesterName} />
       ))}
     </ul>
   );
@@ -247,18 +268,23 @@ export function ConsentScreen({
   );
 }
 
-function FieldRow({ field }: { field: ConsentFieldView }) {
+function FieldRow({
+  field,
+  requesterName,
+}: {
+  field: ConsentFieldView;
+  requesterName: string;
+}) {
   const [showFull, setShowFull] = useState(false);
   // Code-point slicing (via Array.from / spread) so we don't cut a
   // surrogate pair in half on emoji or non-BMP scripts. Safer than
   // `String.prototype.slice` which works on UTF-16 code units.
   const codePoints = [...field.value];
   const overflows = codePoints.length > VALUE_COLLAPSE_THRESHOLD;
-  const preview = overflows
-    ? codePoints.slice(0, VALUE_COLLAPSE_THRESHOLD).join("")
-    : field.value;
+  const shown = overflows ? VALUE_COLLAPSE_THRESHOLD : codePoints.length;
   const hiddenCount = codePoints.length - VALUE_COLLAPSE_THRESHOLD;
   const label = field.label;
+  const mixed = field.mixed;
   return (
     <li className="flex flex-col gap-1 rounded-[10px] bg-frame-raised px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
@@ -274,7 +300,12 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
         className="font-mono text-[15px] font-medium break-all whitespace-pre-wrap"
         style={LTR_STYLE}
       >
-        {preview}
+        <MarkedValue
+          codePoints={codePoints}
+          upTo={shown}
+          mixed={mixed}
+          mark={FRAME_MARK}
+        />
         {overflows && "…"}
       </p>
       {overflows && (
@@ -302,8 +333,21 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
                 className="max-h-[60vh] overflow-y-auto rounded-md border border-border bg-muted/30 p-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
                 style={LTR_STYLE}
               >
-                {field.value}
+                <MarkedValue
+                  codePoints={codePoints}
+                  upTo={codePoints.length}
+                  mixed={mixed}
+                  mark={CARD_MARK}
+                />
               </div>
+              {mixed !== null && (
+                <MixedNote
+                  mixed={mixed}
+                  shown={codePoints.length}
+                  requesterName={requesterName}
+                  onCard
+                />
+              )}
               <DialogFooter>
                 <DialogClose variant="default">Close</DialogClose>
               </DialogFooter>
@@ -311,6 +355,129 @@ function FieldRow({ field }: { field: ConsentFieldView }) {
           </Dialog>
         </>
       )}
+      {mixed !== null && (
+        <MixedNote mixed={mixed} shown={shown} requesterName={requesterName} />
+      )}
     </li>
   );
+}
+
+/// The value's first `upTo` code points, its marked stretches drawn `mark`.
+function MarkedValue({
+  codePoints,
+  upTo,
+  mixed,
+  mark,
+}: {
+  codePoints: string[];
+  upTo: number;
+  mixed: MixedView | null;
+  mark: string;
+}) {
+  const pieces: React.ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of mixed?.marked ?? []) {
+    const stop = Math.min(end, upTo);
+    if (start < at || start >= stop) continue;
+    pieces.push(codePoints.slice(at, start).join(""));
+    pieces.push(
+      <span key={start} className={mark}>
+        {codePoints.slice(start, stop).join("")}
+      </span>,
+    );
+    at = stop;
+  }
+  pieces.push(codePoints.slice(at, upTo).join(""));
+  return <>{pieces}</>;
+}
+
+/// The line under a value with marked stretches: what they are, and, pressed,
+/// why the page marks them. It says nothing of what to do; the applicant
+/// decides.
+function MixedNote({
+  mixed,
+  shown,
+  requesterName,
+  onCard = false,
+}: {
+  mixed: MixedView;
+  /// Code points of the value on screen; past them the value is cut.
+  shown: number;
+  requesterName: string;
+  /// In the full value's viewer, on the card rather than the frame.
+  onCard?: boolean;
+}) {
+  const [explaining, setExplaining] = useState(false);
+  const underlined: string[] = [];
+  if (mixed.letters !== null) {
+    underlined.push(
+      `${writingNames(mixed.letters.others)} letters among ${writingName(mixed.letters.main)} ones`,
+    );
+  }
+  if (mixed.digits) {
+    underlined.push("digits from another number system");
+  }
+  const cut = mixed.marked.some(([, end]) => end > shown);
+  const line = `${capitalized(underlined.join(" and "))} are underlined${cut ? " in the full value" : ""}.`;
+  const who = requesterName ? `“${requesterName}”` : "the service";
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        className={cn(
+          "mt-1 flex w-full items-start gap-1.5 text-left text-xs leading-[1.45]",
+          onCard ? "text-muted-foreground" : "text-frame-muted",
+        )}
+        onClick={() => setExplaining(true)}
+      >
+        <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        <span>{line}</span>
+      </button>
+      <Dialog open={explaining} onOpenChange={setExplaining}>
+        <DialogContent className="data-[size=default]:max-w-md data-[size=default]:sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Why it's underlined</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-sm text-muted-foreground">
+            <p>
+              Some characters look alike but are different, like Latin A and
+              Cyrillic {"А"}, or 0 and {"\u{1D7E2}"}. On screen you can't
+              tell them apart, yet {who} gets exactly the characters shown here.
+            </p>
+            <p>
+              Usually it's harmless: a name in two alphabets, or a typo. But
+              such characters can also carry information you can't see.
+            </p>
+          </div>
+          <DialogFooter>
+            <DialogClose variant="default">Close</DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/// A writing system's name, from its ISO 15924 code.
+function writingName(code: string): string {
+  if (code === STYLED) return "styled";
+  try {
+    return scriptNames?.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+function writingNames(codes: string[]): string {
+  const names = codes.map(writingName);
+  try {
+    return new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+  } catch {
+    return names.join(", ");
+  }
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

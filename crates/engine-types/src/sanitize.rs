@@ -26,7 +26,9 @@
 //! disclosure are enforced at the action boundary (`runner::convert`).
 //!
 //! A disclosure value also takes one form ([`canonical_text`]): two values
-//! that read the same on the consent screen are the same string.
+//! that read the same on the consent screen are the same string. Letters
+//! alike in look but of different scripts stay different; the consent page
+//! marks them ([`crate::writing`]).
 
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;

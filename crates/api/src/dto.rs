@@ -22,6 +22,7 @@
 
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use engine_types::writing::{self, Mixed};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -390,6 +391,43 @@ pub struct ConsentFieldView {
     pub key: String,
     pub label: String,
     pub value: String,
+    /// Where the value's letters are of more than one writing system, or its
+    /// digits of more than one number system; none when neither is.
+    pub mixed: Option<MixedView>,
+}
+
+/// The stretches of a consent value the page marks, found by api in the value
+/// it shows ([`engine_types::writing`]).
+#[derive(Serialize)]
+pub struct MixedView {
+    /// None when the letters are of one writing system.
+    pub letters: Option<LettersView>,
+    /// The digits are of more than one number system.
+    pub digits: bool,
+    /// Each as `[start, end)`, in characters (code points).
+    pub marked: Vec<[usize; 2]>,
+}
+
+/// Writing systems go by their ISO 15924 codes.
+#[derive(Serialize)]
+pub struct LettersView {
+    /// The one most of the letters are in.
+    pub main: &'static str,
+    /// Those of the marked letters.
+    pub others: Vec<&'static str>,
+}
+
+impl From<Mixed> for MixedView {
+    fn from(mixed: Mixed) -> Self {
+        MixedView {
+            letters: mixed.letters.map(|letters| LettersView {
+                main: letters.main,
+                others: letters.others,
+            }),
+            digits: mixed.digits,
+            marked: mixed.marked.into_iter().map(|r| [r.start, r.end]).collect(),
+        }
+    }
 }
 
 // --- domain → dto conversion ---
@@ -412,12 +450,14 @@ pub fn display_field_from_proto(f: &ProtoDisplayField) -> DisplayField {
 
 /// Consent-screen conversion. `f.key` is the machine identifier;
 /// `f.label` is the resolved translation set, locale-picked and
-/// sanitised. The value is policy free-text, displayed verbatim.
+/// sanitised. The value is policy free-text, displayed verbatim, with the
+/// stretches the page marks.
 pub fn consent_field_view_from_proto(f: &ProtoDisplayField, locale: &Locale) -> ConsentFieldView {
     ConsentFieldView {
         key: f.key.clone(),
         label: pick_localized(&f.label, locale),
         value: f.value.clone(),
+        mixed: writing::mixed(&f.value).map(MixedView::from),
     }
 }
 
@@ -519,6 +559,28 @@ mod tests {
             requester: loc("Acme Trading"),
             total_declared: 12,
         }
+    }
+
+    /// A consent value carries the stretches the page marks, found in the
+    /// value it shows; one in a single writing system carries none.
+    #[test]
+    fn a_consent_value_carries_its_marks() {
+        let view = |value: &str| {
+            serde_json::to_value(consent_field_view_from_proto(
+                &field("full_name", value),
+                &Locale::default(),
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            view("JO\u{041D}N SMITH")["mixed"],
+            serde_json::json!({
+                "letters": { "main": "Latn", "others": ["Cyrl"] },
+                "digits": false,
+                "marked": [[2, 3]],
+            })
+        );
+        assert_eq!(view("JOHN SMITH")["mixed"], serde_json::Value::Null);
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod limits;
 pub mod picture;
 pub mod props;
 pub mod sanitize;
+pub mod writing;
 
 /// The text model — what a `localized-ref` carries — owned by the schema
 /// crate the CLI shares.

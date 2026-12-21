@@ -34,6 +34,25 @@ export type ConsentFieldView = {
   key: string;
   label: string;
   value: string;
+  /// Where the value's letters are of more than one writing system, or its
+  /// digits of more than one number system; null when neither is.
+  mixed: MixedView | null;
+};
+
+/// The stretches of a consent value the page marks (mirror `dto::MixedView`).
+/// Writing systems go by their ISO 15924 codes.
+export type MixedView = {
+  /// Null when the letters are of one writing system.
+  letters: {
+    /// The one most of the letters are in.
+    main: string;
+    /// Those of the marked letters.
+    others: string[];
+  } | null;
+  /// The digits are of more than one number system.
+  digits: boolean;
+  /// Each as [start, end), in code points.
+  marked: [number, number][];
 };
 
 // --- Suspended request shapes (mirror RequestView) ---

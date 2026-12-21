@@ -21,6 +21,11 @@ serde_bytes = "0.11"
 unicode-general-category = "1"
 # A disclosure value's one form: its letters composed (NFC).
 unicode-normalization = "0.1"
+# The writing systems of a disclosure value's letters (`writing`): scripts by
+# Script_Extensions, and UTS #39's augmented sets that let Han mix with kana,
+# Hangul or Bopomofo.
+unicode-script = "0.5"
+unicode-security = "0.1"
 # Owns the wire-format cardinality caps re-exported by `limits`, the text
 # model, and the reader the registry reads a catalog with; a leaf (no
 # wasmtime) so it does not compromise this crate's leaf-ness.
