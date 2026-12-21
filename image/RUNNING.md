@@ -23,7 +23,7 @@ QEMU does not enter the digest — it constructs the VMSA, but what it construct
 is a function of the parameters, not of its own version. It is pinned all the
 same, because whether the guest boots at all depends on it: `sev-snp-guest`,
 `kernel-hashes`, `secure-tsc` and `vhost-vsock-pci` all have to be present, and
-`secure-tsc` is in no QEMU release up to 11.1.2.
+`secure-tsc` is in no QEMU release before 11.2.
 
 ### Firmware
 
@@ -39,14 +39,11 @@ taken against it, and none of them carry over.
 
 ### VMM
 
-`image/qemu`: QEMU 11.1.2 from the pinned nixpkgs' recipe, plus AMD's Secure TSC
-series — nine upstream commits, applied unchanged. The version matters to a
-measurement only through the VMSA it constructs, but it matters to whether the
-guest boots at all — `sev-snp-guest`, `kernel-hashes`, `secure-tsc` and
-`vhost-vsock-pci` all have to be present.
-
-The patches go with QEMU 11.2, the first release to carry the series: moving
-`image/qemu` to it leaves a version and a hash, and the nine files are deleted.
+`image/qemu`: QEMU 11.2.0 from the pinned nixpkgs' recipe — the first release
+with AMD's Secure TSC series. The version matters to a measurement only through
+the VMSA it constructs, but it matters to whether the guest boots at all —
+`sev-snp-guest`, `kernel-hashes`, `secure-tsc` and `vhost-vsock-pci` all have
+to be present.
 
 ## Building the images
 
