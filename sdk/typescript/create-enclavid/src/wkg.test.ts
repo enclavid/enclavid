@@ -23,7 +23,7 @@ function read(path: string): unknown {
   return JSON.parse(JSON.stringify(parse(readFileSync(path, "utf8"))));
 }
 
-const MAPPED = { enclavid: REGISTRY, "enclavid-ext": REGISTRY };
+const MAPPED = { enclavid: REGISTRY };
 
 test("the config is the one wkg reads", () => {
   const home = "/home/me";
@@ -38,7 +38,7 @@ test("the config is the one wkg reads", () => {
 
 test("a config there is none of is made, mapping enclavid's namespaces", () => {
   const path = config();
-  assert.deepEqual(mapNamespaces(path), { added: ["enclavid", "enclavid-ext"], elsewhere: {} });
+  assert.deepEqual(mapNamespaces(path), { added: ["enclavid"], elsewhere: {} });
   assert.deepEqual(read(path), { namespace_registries: MAPPED });
 });
 
@@ -69,13 +69,10 @@ wasi = "wasi.dev" # kept
 auth = { username = "me", password = "secret" }
 `;
   const path = config(before);
-  assert.deepEqual(mapNamespaces(path), { added: ["enclavid", "enclavid-ext"], elsewhere: {} });
+  assert.deepEqual(mapNamespaces(path), { added: ["enclavid"], elsewhere: {} });
   assert.equal(
     readFileSync(path, "utf8"),
-    before.replace(
-      "# each namespace's registry\n",
-      `# each namespace's registry\nenclavid = "${REGISTRY}"\nenclavid-ext = "${REGISTRY}"\n`,
-    ),
+    before.replace("# each namespace's registry\n", `# each namespace's registry\nenclavid = "${REGISTRY}"\n`),
   );
 });
 
@@ -85,14 +82,14 @@ test("a config written with CRLF gains its lines with CRLF", () => {
   mapNamespaces(path);
   assert.equal(
     readFileSync(path, "utf8"),
-    `[namespace_registries]\r\nenclavid = "${REGISTRY}"\r\nenclavid-ext = "${REGISTRY}"\r\nwasi = "wasi.dev"\r\n`,
+    `[namespace_registries]\r\nenclavid = "${REGISTRY}"\r\nwasi = "wasi.dev"\r\n`,
   );
 });
 
 test("a table its sub-tables alone define gains a header of its own", () => {
   const before = '[namespace_registries.acme]\nregistry = "acme.dev"\nmetadata = { preferredProtocol = "oci" }\n';
   const path = config(before);
-  assert.deepEqual(mapNamespaces(path), { added: ["enclavid", "enclavid-ext"], elsewhere: {} });
+  assert.deepEqual(mapNamespaces(path), { added: ["enclavid"], elsewhere: {} });
   assert.ok(readFileSync(path, "utf8").startsWith(before));
   assert.deepEqual(read(path), {
     namespace_registries: {
@@ -103,15 +100,15 @@ test("a table its sub-tables alone define gains a header of its own", () => {
 });
 
 test("a namespace the config maps elsewhere is kept so", () => {
-  const path = config('[namespace_registries]\nenclavid = "localhost:5001"\n');
-  assert.deepEqual(mapNamespaces(path), { added: ["enclavid-ext"], elsewhere: { enclavid: "localhost:5001" } });
-  assert.deepEqual(read(path), { namespace_registries: { enclavid: "localhost:5001", "enclavid-ext": REGISTRY } });
+  const before = '[namespace_registries]\nenclavid = "localhost:5001"\n';
+  const path = config(before);
+  assert.deepEqual(mapNamespaces(path), { added: [], elsewhere: { enclavid: "localhost:5001" } });
+  assert.equal(readFileSync(path, "utf8"), before);
 });
 
-test("a config that maps both already is not written", () => {
+test("a config that maps it already is not written", () => {
   const before = `[namespace_registries]
-enclavid = "${REGISTRY}"
-enclavid-ext = { registry = "${REGISTRY}", metadata = { preferredProtocol = "oci" } }
+enclavid = { registry = "${REGISTRY}", metadata = { preferredProtocol = "oci" } }
 `;
   const path = config(before);
   assert.deepEqual(mapNamespaces(path), { added: [], elsewhere: {} });

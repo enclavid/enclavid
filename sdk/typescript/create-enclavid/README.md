@@ -20,9 +20,9 @@ against with [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
 0.16.3 or later, which it needs on the path.
 
 wkg finds enclavid's packages through `enclavid.com`, so the project is made
-with the namespaces `enclavid` and `enclavid-ext` mapped to it in wkg's config
-— `~/.config/wasm-pkg/config.toml`, `%APPDATA%\wasm-pkg\config.toml` on
-Windows, or the file `WKG_CONFIG_FILE` names — where they map to nothing yet.
+with the namespace `enclavid` mapped to it in wkg's config —
+`~/.config/wasm-pkg/config.toml`, `%APPDATA%\wasm-pkg\config.toml` on Windows,
+or the file `WKG_CONFIG_FILE` names — where it maps to nothing yet.
 The rest of the file stays as it is written; a file the lines cannot be added
 to is left alone, and the command says what to add.
 
