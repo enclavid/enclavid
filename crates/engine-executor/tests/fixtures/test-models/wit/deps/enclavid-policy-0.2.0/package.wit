@@ -1,0 +1,167 @@
+package enclavid:policy@0.2.0;
+
+/// Value shapes the policy handles: the inbound `event`, the outbound
+/// `action`, and the records they carry. Kept separate from the behavioural
+/// `policy` interface (WASI-style types-vs-behaviour split) so helper plugins
+/// can `use` the records without importing the `handle` export.
+@since(version = 0.2.0)
+interface types {
+  use enclavid:host-capture/photo@0.2.0.{guide as photo-guide};
+  use enclavid:host-capture/video@0.2.0.{guide as video-guide};
+  use enclavid:host-disclosure/disclosure@0.2.0.{disclosure};
+  use enclavid:host-prompt/prompt@0.1.0.{field-value, navigation-action, prompt};
+  use enclavid:host/media@0.1.0.{photo, video};
+
+  /// Terminal outcome carried by `action::finish`. The platform renders
+  /// UI from this fixed enum — policy controls no free text. The consumer
+  /// reads it from the session unconditionally: no consent screen stands
+  /// before it, so it is the one thing the policy hands the consumer
+  /// without the applicant's accept.
+  @since(version = 0.2.0)
+  enum decision {
+    approved,
+    rejected,
+    rejected-retryable,
+    review,
+  }
+
+  /// Where the page saw one guide of a video held, by frame index into the
+  /// video.
+  @since(version = 0.2.0)
+  record frame-range {
+    /// The guide the capture asked for, copied by the runtime from the
+    /// prompt.
+    guide: video-guide,
+    /// The first frame the guide was held in: the page's word, which a
+    /// check verifies against the frames.
+    first: u32,
+    /// The last frame the guide was held in, the page's word as `first`
+    /// is.
+    last: u32,
+  }
+
+  /// A photo capture.
+  @since(version = 0.2.0)
+  record photo-capture {
+    /// The applicant's photo: the one they kept on the review screen,
+    /// where the capture has one.
+    photo: photo,
+    /// The guide the capture drew, copied by the runtime from the prompt;
+    /// none where it drew none.
+    guide: option<photo-guide>,
+  }
+
+  /// A video capture.
+  @since(version = 0.2.0)
+  record video-capture {
+    /// The applicant's video.
+    video: video,
+    /// One range for each guide of the capture, in the prompt's order:
+    /// the page's account of the video. A message of the platform, not
+    /// the applicant's material, so it is not stored with the video: a
+    /// policy that needs it in a later round keeps it in its `state`.
+    guides: list<frame-range>,
+  }
+
+  /// The capture, of the kind the prompt asked for, held by the host: the
+  /// policy is a pure router, forwarding it to a verification plugin, which
+  /// reads what it needs. A capture of an earlier round is opened again by
+  /// its hash, which the policy keeps in its `state`.
+  @since(version = 0.2.0)
+  variant capture {
+    /// The photo, and the guide it was taken to.
+    photo(photo-capture),
+    /// The video, and where each of its guides was held.
+    video(video-capture),
+  }
+
+  /// Why a media prompt was answered with no capture.
+  @since(version = 0.2.0)
+  enum media-error {
+    /// Its time limit ran out before the capture was sent, or the
+    /// applicant left it once it was started.
+    timed-out,
+  }
+
+  /// A form, as the applicant sent it.
+  @since(version = 0.2.0)
+  record form-submission {
+    /// The key of the action that sent it.
+    action: string,
+    /// The answers, each with its field's key, in the form's order. A
+    /// checkbox always has one; any other field left empty has none, and
+    /// an action that does not `validate` sends none at all.
+    values: list<tuple<string, field-value>>,
+  }
+
+  /// INBOUND: the result of a prior `action`, fed by the runtime to
+  /// `handle`, one per call.
+  @since(version = 0.2.0)
+  variant event {
+    /// Genesis: a run of the session begins. Its props come through
+    /// `enclavid-ext:policy/props`, and how many runs came before through
+    /// `enclavid:host-session/session`.
+    start,
+    /// The reply to `action::disclose`: accepted? `true` means the
+    /// disclosure is already sealed.
+    consent-disclosure(bool),
+    /// The reply to a media prompt: the capture, or why there is none.
+    media(result<capture, media-error>),
+    /// The reply to a form: what the applicant sent.
+    form(form-submission),
+    /// The applicant pressed a button of a prompt's `navigation`, or the
+    /// `back` button of a consent screen: given only for one that has it.
+    /// On the consent screen it seals nothing.
+    navigation(navigation-action),
+    /// The reply to a prompt that takes no answer, once what it asks for
+    /// has happened.
+    continue,
+  }
+
+  /// OUTBOUND: the action the policy returns from `handle`. The round ends
+  /// in exactly one of two outward states: awaiting applicant input, or
+  /// done. Data leaves to the consumer only through `disclose`, sealed by
+  /// the runtime only on accept, so what the applicant audits is exactly
+  /// what leaves. The `decision` in `finish` is the exception: the consumer
+  /// learns it whatever the applicant accepted.
+  @since(version = 0.2.0)
+  variant action {
+    /// A prompt made in this round's `init`, as made or filled in with
+    /// the applicant's answers, shown to the applicant; its reply arrives
+    /// as a future `event`.
+    render(prompt),
+    /// A consent screen made in this round by `enclavid:host-disclosure`'s
+    /// `create`; ON ACCEPT the runtime seals it to the consumer. The reply
+    /// is `event::consent-disclosure`.
+    disclose(disclosure),
+    /// Terminal; the decision reaches the consumer unconditionally.
+    finish(decision),
+  }
+}
+
+/// The policy's behaviour. Each round runs on an instance of its own: `init`,
+/// then `handle`.
+@since(version = 0.2.0)
+interface policy {
+  use enclavid:host-prompt/prompt@0.1.0.{on-init-token};
+  use types.{event, action};
+
+  /// The round's first call, on the instance `handle` then runs on. Nothing
+  /// of the session has reached the policy yet, so the prompts it makes
+  /// cannot depend on the applicant. They are made only here, with the token
+  /// it is lent for the call, which no call after it can use. It may draw the
+  /// round's random values, read the round's time and the consumer's props,
+  /// mint texts and icons, and call plugins, lending them the token; what
+  /// reads the session or the applicant's material — `field-value`'s,
+  /// `photo`'s and `video`'s constructors, `enclavid:host-session`'s
+  /// `resets` — traps here.
+  @since(version = 0.2.0)
+  init: func(token: borrow<on-init-token>);
+
+  /// Reacts to one `event` and returns a new opaque `state` plus an `action`
+  /// for the runtime to perform. A pure function: the runtime owns the
+  /// mailbox, persistence, and effects.
+  @since(version = 0.2.0)
+  handle: func(state: list<u8>, event: event) -> tuple<list<u8>, action>;
+}
+

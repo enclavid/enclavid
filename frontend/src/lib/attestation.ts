@@ -9,7 +9,7 @@
 // These are the checks enclavid's own verifier makes of a quote
 // (`crates/attestation/src/snp.rs`), on Milan, the product line it pins. What no
 // page can check is which key its own connection uses, so the gateway's quote
-// is not tied here to the connection it arrived on: `AttestationModal` says so,
+// is not tied here to the connection it arrived on: `StatusSheet` says so,
 // and where to check it without this page.
 //
 // Free of the page's own modules, so it runs as it is in Node as well.

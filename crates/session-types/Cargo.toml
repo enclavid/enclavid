@@ -20,3 +20,5 @@ ciborium = "0.2"
 # The compile's refusal and the props' problems, kept whole in the metadata as
 # the session's init error. A wasmtime-free leaf.
 engine-types = { path = "../engine-types" }
+# The address of a form's answer in the session's record (`Answer::hash`).
+blake3 = "1"

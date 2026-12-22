@@ -44,7 +44,8 @@ use engine_executor::{
 use engine_types::composition::ModelLayer;
 use engine_types::text::Localized;
 use session_types::{
-    Capture, Decision, Event, MediaResult, PhotoCapture, Prompt, SessionState as Session,
+    Answer, Capture, Decision, Event, FieldKind, FieldValue, FormSubmission, MediaResult,
+    NavigationAction, OptionStyle, PhotoCapture, Prompt, Screen, SessionState as Session,
     VideoCapture,
 };
 use xtask::fixtures;
@@ -432,16 +433,17 @@ impl PersistListener {
         );
     }
 
-    /// Content-address the event's captures and store them — what api does
+    /// Content-address the event's capture and store it — what api does
     /// before the round, over the bytes it is about to send.
     fn capture(&self, event: &Event) {
         let Event::Media(result) = event else {
             return;
         };
-        let mut store = self.media.lock().unwrap();
-        for blob in result.blobs() {
-            store.insert(blake3::hash(blob).into(), Arc::new(blob.to_vec()));
-        }
+        let blob = result.blob();
+        self.media
+            .lock()
+            .unwrap()
+            .insert(blake3::hash(blob).into(), Arc::new(blob.to_vec()));
     }
 }
 
@@ -524,8 +526,9 @@ async fn passport_selfie_consent_accept_reaches_approved_over_the_rendered_field
         7,
         "the consent screen must carry all seven rendered fields",
     );
-    // Values survive verbatim (the long address triggers the runtime's
-    // sanitise path but is plain ASCII, so it round-trips unchanged).
+    // Values reach the screen in their one form: the policy writes the name
+    // with two spaces and a no-break one (the long address triggers the
+    // runtime's sanitise path but is plain ASCII, so it round-trips unchanged).
     assert!(
         screen.fields.iter().any(|f| f.value == "Jane Q. Citizen"),
         "rendered fields must include the full_name value",
@@ -558,8 +561,8 @@ async fn passport_selfie_consent_accept_reaches_approved_over_the_rendered_field
     assert_eq!(english(&screen.fields[2].label), "Nationality");
     assert_eq!(english(&screen.fields[6].label), "Estimated age");
     assert_eq!(
-        english(&screen.reason),
-        "Identity verification for the test policy."
+        screen.reason.as_ref().map(english),
+        Some("Identity verification for the test policy.")
     );
     assert_eq!(english(&screen.requester), "EXTRA-PLUGIN-TAG");
 
@@ -671,7 +674,11 @@ async fn the_selfie_age_is_read_by_vendor_models() {
     let (status, _) = h
         .run(session, Event::Media(capture_of(photo)), &listener)
         .await;
-    let RunStatus::AwaitingInput(Prompt::ConsentDisclosure(screen)) = status else {
+    let RunStatus::AwaitingInput(Screen {
+        prompt: Prompt::ConsentDisclosure(screen),
+        ..
+    }) = status
+    else {
         panic!("a face found and read leads to the consent screen");
     };
     let age: i32 = screen
@@ -753,13 +760,13 @@ fn square_column(frame: &Probed) -> f64 {
     moment / weight
 }
 
-/// The video `webm`, recorded at a one-step media prompt.
+/// The video `webm`, recorded at a media prompt.
 fn video(webm: &[u8]) -> Event {
     Event::Media(MediaResult {
-        captures: vec![Capture::Video(VideoCapture {
+        capture: Capture::Video(VideoCapture {
             video: webm.to_vec(),
             guides: Vec::new(),
-        })],
+        }),
     })
 }
 
@@ -1260,25 +1267,6 @@ async fn from_blob_ref_is_lazy_load_on_bytes() {
 }
 
 #[tokio::test]
-async fn a_passport_without_a_photo_is_retryable() {
-    let h = Harness::new();
-    let listener = Arc::new(PersistListener::default());
-
-    // genesis → render media(passport)
-    let (status, session) = h.run(Session::default(), Event::Start, &listener).await;
-    assert_media(&status, "genesis (passport)");
-
-    // Feed a capture with NO photo. The policy finds no photo among the
-    // captures and returns a retryable rejection.
-    let empty = MediaResult { captures: vec![] };
-    let (status, _session) = h.run(session, Event::Media(empty), &listener).await;
-    match status {
-        RunStatus::Completed(Decision::RejectedRetryable) => {}
-        _ => panic!("a passport without a photo must yield Completed(RejectedRetryable)"),
-    }
-}
-
-#[tokio::test]
 async fn an_empty_selfie_is_retryable() {
     let h = Harness::new();
     let listener = Arc::new(PersistListener::default());
@@ -1449,6 +1437,181 @@ async fn a_round_reads_how_many_times_its_session_was_started_over() {
     assert_eq!(session.state, 3u32.to_be_bytes());
 }
 
+/// The test policy's props that ask for the document from genesis, in
+/// well-known's form.
+const FORM_PROBE: &[u8] = b"{form-probe: some(true)}";
+
+/// The answer to the document form's one field.
+fn document(picked: &str) -> Answer {
+    Answer {
+        key: "document-type".into(),
+        value: FieldValue::Selected(picked.into()),
+    }
+}
+
+/// The document form sent by its "Continue" with `picked` chosen.
+fn continued(picked: &str) -> Event {
+    Event::Form(FormSubmission {
+        action: "continue".into(),
+        values: vec![document(picked)],
+    })
+}
+
+/// A form renders with its field, its action and its buttons, every label
+/// well-known's own and resolved, the buttons kept beside the prompt; an
+/// answer, a back and a forward each reach the policy as what they are (the
+/// reply is the state), and only an answer is kept.
+#[tokio::test]
+async fn a_form_and_its_buttons_reach_the_policy() {
+    let h = Harness::new();
+    let listener = Arc::new(PersistListener::default());
+    let (status, asked) = h
+        .round(Session::default(), Event::Start, FORM_PROBE, &listener)
+        .await
+        .expect("the form renders");
+    let RunStatus::AwaitingInput(Screen {
+        prompt: Prompt::Form(form),
+        navigation: Some(navigation),
+    }) = status
+    else {
+        panic!("genesis expected a form with buttons");
+    };
+    assert_eq!(english(&form.title), "Your document");
+    assert_eq!(form.description, None);
+    let [field] = &form.fields[..] else {
+        panic!("one field: {:?}", form.fields);
+    };
+    assert_eq!(field.key, "document-type");
+    assert_eq!(
+        english(&field.label),
+        "Which document do you have with you?"
+    );
+    assert!(field.required);
+    assert_eq!((&field.error, &field.value), (&None, &None));
+    let FieldKind::RadioGroup { options, style } = &field.kind else {
+        panic!("a radio group: {:?}", field.kind);
+    };
+    assert_eq!(*style, OptionStyle::Cards);
+    let options: Vec<_> = options
+        .iter()
+        .map(|o| (o.value.as_str(), english(&o.label), o.icon.as_deref()))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            ("passport", "Passport", Some("passport")),
+            ("id-card", "ID card", Some("id-card")),
+        ]
+    );
+    let [action] = &form.actions[..] else {
+        panic!("one action: {:?}", form.actions);
+    };
+    assert_eq!(
+        (action.key.as_str(), english(&action.label)),
+        ("continue", "Continue")
+    );
+    assert!(action.validate && action.submit);
+    assert_eq!(navigation.back.as_ref().map(english), Some("Back"));
+    assert_eq!(navigation.forward.as_ref().map(english), Some("Skip"));
+    assert_eq!(asked.current_prompt, Some(Prompt::Form(form)));
+    assert_eq!(asked.navigation, Some(navigation));
+
+    for (reply, state, answers) in [
+        (
+            continued("passport"),
+            &b"\x08\x00continue:passport"[..],
+            vec![document("passport")],
+        ),
+        (Event::Navigation(NavigationAction::Back), &[8, 1], vec![]),
+        (
+            Event::Navigation(NavigationAction::Forward),
+            &[8, 2],
+            vec![],
+        ),
+    ] {
+        let (status, session) = h
+            .round(asked.clone(), reply, FORM_PROBE, &listener)
+            .await
+            .expect("the reply runs");
+        assert!(matches!(status, RunStatus::Completed(Decision::Review)));
+        assert_eq!(session.state, state);
+        assert_eq!(session.answers, answers);
+        assert_eq!(session.navigation, None, "a finish leaves no buttons");
+    }
+}
+
+/// A form shown again carries the error `init` made for its field and the
+/// answer the applicant gave, and is otherwise the form it was; the session
+/// keeps every answer sent.
+#[tokio::test]
+async fn a_form_shown_again_carries_its_error_and_its_answer() {
+    let h = Harness::new();
+    let listener = Arc::new(PersistListener::default());
+    let (status, asked) = h
+        .round(Session::default(), Event::Start, FORM_PROBE, &listener)
+        .await
+        .expect("the form renders");
+    let RunStatus::AwaitingInput(first) = status else {
+        panic!("genesis expected the form");
+    };
+
+    let (status, again) = h
+        .round(asked, continued("id-card"), FORM_PROBE, &listener)
+        .await
+        .expect("an ID card shows the form again");
+    let RunStatus::AwaitingInput(Screen {
+        prompt: Prompt::Form(mut form),
+        navigation,
+    }) = status
+    else {
+        panic!("an ID card expected the form again");
+    };
+    let field = &mut form.fields[0];
+    assert_eq!(
+        field.error.as_ref().map(english),
+        Some("This test takes a passport.")
+    );
+    assert_eq!(field.value, Some(FieldValue::Selected("id-card".into())));
+    field.error = None;
+    field.value = None;
+    assert_eq!(
+        Screen {
+            prompt: Prompt::Form(form),
+            navigation,
+        },
+        first
+    );
+    assert_eq!(again.answers, [document("id-card")]);
+
+    let (status, done) = h
+        .round(again, continued("passport"), FORM_PROBE, &listener)
+        .await
+        .expect("a passport ends it");
+    assert!(matches!(status, RunStatus::Completed(Decision::Review)));
+    assert_eq!(done.state, b"\x08\x00continue:passport");
+    assert_eq!(done.answers, [document("id-card"), document("passport")]);
+}
+
+/// The token `init` is lent goes when it returns: a prompt made with it in
+/// `handle` traps the round, and nothing is persisted. The same props without
+/// the keeping run, so it is the keeping that traps.
+#[tokio::test]
+async fn a_token_kept_past_init_traps_the_round() {
+    let h = Harness::new();
+    let listener = Arc::new(PersistListener::default());
+    let round = |props: &'static [u8]| h.round(Session::default(), Event::Start, props, &listener);
+    round(b"{token-kept: some(false)}")
+        .await
+        .expect("a token left alone");
+    let fired = *listener.fires.lock().unwrap();
+    assert!(round(b"{token-kept: some(true)}").await.is_err());
+    assert_eq!(
+        *listener.fires.lock().unwrap(),
+        fired,
+        "the trapped round persisted"
+    );
+}
+
 /// STATIC consumption: fuse the policy and every plugin into one artifact
 /// before the session, as a consumer may with plain `wac` — a fusion that
 /// knows nothing of the slots — then feed it back with NO runtime plugins.
@@ -1478,7 +1641,7 @@ async fn static_fused_artifact_resolves_strictly() {
         [
             "enclavid-ext:extra/i18n@0.1.0",
             "enclavid-ext:policy/i18n@0.1.0",
-            "enclavid-ext:well-known/i18n@0.1.0",
+            "enclavid-ext:well-known/i18n@0.1.1",
         ],
     );
 
@@ -1524,10 +1687,7 @@ async fn static_fused_artifact_resolves_strictly() {
     let (status, _session) = round(session, Event::Media(fake_capture()))
         .await
         .expect("static round 3");
-    match &status {
-        RunStatus::AwaitingInput(Prompt::ConsentDisclosure(_)) => {}
-        _ => panic!("static: round 3 expected AwaitingInput(ConsentDisclosure)"),
-    }
+    assert_consent(&status, "static: round 3");
 }
 
 /// Whether any catalog of `registry` holds `text` as a text.
@@ -1555,10 +1715,7 @@ async fn strict_routing_isolates_colliding_i18n_key() {
     // Round 1: start → render media(passport). The spec's label is the
     // text well-known minted through its own slot.
     let (status, _session) = h.run(Session::default(), Event::Start, &listener).await;
-    let spec = match status {
-        RunStatus::AwaitingInput(Prompt::Media(spec)) => spec,
-        _ => panic!("round 1 expected AwaitingInput(Media)"),
-    };
+    let spec = media_spec(status, "round 1");
 
     // The engine resolved `spec.label` at the action boundary; the domain
     // carries the text whole, no registry lookup needed.
@@ -1583,19 +1740,17 @@ async fn strict_routing_isolates_colliding_i18n_key() {
     );
 }
 
-/// A capture step's icon is the host's own: well-known calls
+/// A capture's icon is the host's own: well-known calls
 /// `icons::passport()` of `enclavid:host-icons/icons`, the host mints its
 /// ref, and the prompt carries the name the frontend draws.
 #[tokio::test]
-async fn a_capture_step_carries_the_icon_it_named() {
+async fn a_capture_carries_the_icon_it_named() {
     let h = Harness::new();
     let listener = Arc::new(PersistListener::default());
 
     let (status, _session) = h.run(Session::default(), Event::Start, &listener).await;
-    let RunStatus::AwaitingInput(Prompt::Media(spec)) = status else {
-        panic!("round 1 expected AwaitingInput(Media)");
-    };
-    assert_eq!(spec.captures[0].icon.as_deref(), Some("passport"));
+    let spec = media_spec(status, "round 1");
+    assert_eq!(spec.icon.as_deref(), Some("passport"));
 }
 
 /// HYBRID composition: a pre-fused core (policy + well-known baked) plus a
@@ -1680,7 +1835,10 @@ async fn hybrid_core_plus_runtime_plugin_resolves_strictly() {
         .await
         .expect("hybrid round 3");
     let disclosure = match status {
-        RunStatus::AwaitingInput(Prompt::ConsentDisclosure(d)) => d,
+        RunStatus::AwaitingInput(Screen {
+            prompt: Prompt::ConsentDisclosure(d),
+            ..
+        }) => d,
         _ => panic!("hybrid round 3 expected AwaitingInput(ConsentDisclosure)"),
     };
 
@@ -1832,10 +1990,7 @@ impl Harness {
         let (status, session) = self
             .run(session, Event::Media(fake_capture()), listener)
             .await;
-        match &status {
-            RunStatus::AwaitingInput(Prompt::ConsentDisclosure(_)) => {}
-            _ => panic!("round 3 expected AwaitingInput(ConsentDisclosure)"),
-        }
+        assert_consent(&status, "round 3");
         // The runtime must have persisted the consent prompt as
         // `current_prompt` — that's what gates the seal on the next round.
         assert!(
@@ -1848,26 +2003,49 @@ impl Harness {
 
 fn assert_media(status: &RunStatus, ctx: &str) {
     match status {
-        RunStatus::AwaitingInput(Prompt::Media(_)) => {}
+        RunStatus::AwaitingInput(Screen {
+            prompt: Prompt::Media(_),
+            ..
+        }) => {}
         _ => panic!("{ctx} expected AwaitingInput(Media)"),
     }
 }
 
-/// A single-step fake capture result (both passport and selfie specs are
-/// one photo step). The photo is a REAL encoded JPEG so the host's decode →
-/// detect → estimate pipeline (run on the selfie round) has something to
-/// decode.
+fn assert_consent(status: &RunStatus, ctx: &str) {
+    match status {
+        RunStatus::AwaitingInput(Screen {
+            prompt: Prompt::ConsentDisclosure(_),
+            ..
+        }) => {}
+        _ => panic!("{ctx} expected AwaitingInput(ConsentDisclosure)"),
+    }
+}
+
+/// The media spec the round awaits.
+fn media_spec(status: RunStatus, ctx: &str) -> session_types::MediaSpec {
+    match status {
+        RunStatus::AwaitingInput(Screen {
+            prompt: Prompt::Media(spec),
+            ..
+        }) => spec,
+        _ => panic!("{ctx} expected AwaitingInput(Media)"),
+    }
+}
+
+/// A fake capture (both passport and selfie specs are one photo). The photo
+/// is a REAL encoded JPEG so the host's decode → detect → estimate pipeline
+/// (run on the selfie round) has something to decode.
 fn fake_capture() -> MediaResult {
     capture_of(jpeg_frame())
 }
 
-/// A single-step capture of the photo `jpeg`, taken to no guide.
+/// A capture of the photo `jpeg`, taken to no guide.
 fn capture_of(jpeg: Vec<u8>) -> MediaResult {
     MediaResult {
-        captures: vec![Capture::Photo(PhotoCapture {
+        capture: Capture::Photo(PhotoCapture {
             photo: jpeg,
             guide: None,
-        })],
+        }),
     }
 }
 

@@ -19,13 +19,28 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// toolchains' runtimes import beside them, served empty: the environment,
 /// stdio, the filesystem with nothing opened. Nothing of `wasi:sockets` or
 /// `wasi:http`, so a composition importing them is refused.
-pub const HOST_INTERFACES: [&str; 29] = [
+pub const HOST_INTERFACES: [&str; 44] = [
     "enclavid:host/refs@0.1.0",
     "enclavid:host/media@0.1.0",
     TENSORS,
     "enclavid:host-session/session@0.1.0",
-    "enclavid:host-capture/constants@0.1.0",
-    "enclavid:host-disclosure/values@0.1.0",
+    "enclavid:host-prompt/prompt@0.1.0",
+    "enclavid:host-capture/capture@0.2.0",
+    "enclavid:host-capture/constants@0.2.0",
+    EARLIER_CONSTANTS[0],
+    "enclavid:host-form/form@0.1.0",
+    "enclavid:host-form/text-input@0.1.0",
+    "enclavid:host-form/textarea@0.1.0",
+    "enclavid:host-form/email-input@0.1.0",
+    "enclavid:host-form/phone-input@0.1.0",
+    "enclavid:host-form/number-input@0.1.0",
+    "enclavid:host-form/date-picker@0.1.0",
+    "enclavid:host-form/checkbox@0.1.0",
+    "enclavid:host-form/radio-group@0.1.0",
+    "enclavid:host-form/checkbox-group@0.1.0",
+    "enclavid:host-form/dropdown@0.1.0",
+    "enclavid:host-disclosure/disclosure@0.2.0",
+    "enclavid:host-disclosure/values@0.2.0",
     crate::icons::INTERFACE,
     POLICY_PROPS,
     POLICY_DISCLOSURE_FIELDS,
@@ -51,10 +66,20 @@ pub const HOST_INTERFACES: [&str; 29] = [
     "wasi:cli/terminal-stderr@0.2.12",
 ];
 
+/// `enclavid:host-capture/constants` at host-capture's earlier lines, which the
+/// host serves beside the current one: functions alone, the same in each line,
+/// so a plugin built against one of them runs without being built again.
+pub const EARLIER_CONSTANTS: [&str; 1] = ["enclavid:host-capture/constants@0.1.0"];
+
 /// The version the host serves the extension interfaces at, those of every
 /// `enclavid-ext:<slot>` package: one number for them all, so every slot's
 /// texts are served alike.
 pub const EXTENSIONS_VERSION: &str = "0.1.0";
+
+/// The interface the host calls a policy through each round, `init` then
+/// `handle`: a composition must export it, at this version or a
+/// semver-compatible one.
+pub const POLICY_EXPORT: &str = "enclavid:policy/policy@0.2.0";
 
 /// The interface a policy imports to read its props.
 pub const POLICY_PROPS: &str = "enclavid-ext:policy/props@0.1.0";
@@ -154,6 +179,9 @@ pub enum CompileFault {
     Unsatisfied(InterfaceName),
     /// What serves this import is not of the type it is imported as.
     Mismatched(InterfaceName),
+    /// Fused, the composition does not export this interface, which the host
+    /// calls: the policy is of another line, or not a policy.
+    MissingExport(InterfaceName),
     /// The artifact's model files are not the models it imports: a file no
     /// function is for, or a function without its graph.
     ModelsMismatched(Artifact),
@@ -170,8 +198,9 @@ pub enum CompileFault {
 }
 
 impl CompileFault {
-    /// A fault about the import `name`, or [`Invalid`](Self::Invalid) for a name
-    /// no [`InterfaceName`] holds — which fusion and validation never produce.
+    /// A fault about the interface `name`, or [`Invalid`](Self::Invalid) for a
+    /// name no [`InterfaceName`] holds — which fusion and validation never
+    /// produce.
     pub fn about(name: &str, fault: fn(InterfaceName) -> Self) -> Self {
         InterfaceName::new(name).map_or(Self::Invalid, fault)
     }
@@ -186,6 +215,7 @@ impl std::fmt::Display for CompileFault {
             Self::CatalogsPastCap => f.write_str("the embedded catalogs are past their cap"),
             Self::Unsatisfied(i) => write!(f, "nothing serves the import `{}`", i.as_str()),
             Self::Mismatched(i) => write!(f, "the import `{}` is served another type", i.as_str()),
+            Self::MissingExport(i) => write!(f, "nothing exports `{}`", i.as_str()),
             Self::ModelsMismatched(a) => {
                 write!(f, "the {a:?}'s model files are not the models it imports")
             }

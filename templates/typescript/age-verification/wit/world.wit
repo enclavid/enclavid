@@ -5,18 +5,19 @@ package local:policy@0.1.0;
 // implementation of each plugin package (here `enclavid:well-known`,
 // `enclavid:face-detect` and `enclavid:face-age`) when it creates a session.
 world policy {
-    // The selfie's capture spec.
-    import enclavid:well-known/photo@0.1.0;
+    // The selfie's capture spec, and the prompt `init` makes of it.
+    import enclavid:well-known/photo@0.2.0;
+    import enclavid:host-capture/capture@0.2.0;
     // The face read in the selfie's image against the guide it was taken to,
     // and the age read from it; face-age takes the face as face-detect gives
     // it.
-    import enclavid:face-detect/photo@0.1.0;
+    import enclavid:face-detect/photo@0.1.1;
     import enclavid:face-age/image@0.1.0;
     import enclavid-ext:policy/props@0.1.0;
     // The round's randomness, which `@enclavid/policy-quickjs` serves
     // `Math.random` and `crypto.getRandomValues` from.
     import wasi:random/random@0.2.12;
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }
 
 // The policy's slot: what the host serves this policy, of types that are its

@@ -6,5 +6,5 @@ package enclavid:test-models@0.1.0;
 world policy {
     import enclavid-ext:policy/models@0.1.0;
 
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }

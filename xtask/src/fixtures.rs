@@ -22,7 +22,7 @@ use crate::Role;
 
 /// WIT package id the policy imports its capture / disclosure-field helpers
 /// from; used as the plugin descriptor label at compose time.
-pub const WELL_KNOWN_PACKAGE: &str = "enclavid:well-known@0.1.0";
+pub const WELL_KNOWN_PACKAGE: &str = "enclavid:well-known@0.2.0";
 /// Package id of the minimal second plugin the policy imports (its `tag::get()`
 /// supplies the consent requester).
 pub const EXTRA_PACKAGE: &str = "enclavid:extra@0.1.0";
@@ -30,7 +30,7 @@ pub const EXTRA_PACKAGE: &str = "enclavid:extra@0.1.0";
 pub const FACE_AGE_PACKAGE: &str = "enclavid:face-age@0.1.0";
 /// Package id of the face-detect plugin — locates the `face` in the host's
 /// image of the selfie, which the policy threads to face-age.
-pub const FACE_DETECT_PACKAGE: &str = "enclavid:face-detect@0.1.0";
+pub const FACE_DETECT_PACKAGE: &str = "enclavid:face-detect@0.1.1";
 /// Package id of the face-liveness plugin, which the policy asks on a probe
 /// whether the faces of a photo or of a video's frames are live.
 pub const FACE_LIVENESS_PACKAGE: &str = "enclavid:face-liveness@0.1.0";

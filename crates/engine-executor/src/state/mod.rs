@@ -14,4 +14,5 @@
 
 pub(crate) mod host;
 
+pub(crate) use host::Phase;
 pub use host::{HostState, RunInputs};

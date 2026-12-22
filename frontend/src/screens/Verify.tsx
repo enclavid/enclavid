@@ -1,18 +1,31 @@
 import { useState } from "react";
 import { ConsentScreen } from "@/components/ConsentScreen";
 import { ContinueOnPhone } from "@/components/ContinueOnPhone";
+import { type Answers, FormScreen } from "@/components/FormScreen";
+import { Card } from "@/components/Frame";
 import { MediaCapture } from "@/components/MediaCapture";
 import { MediaInstructions } from "@/components/MediaInstructions";
+import {
+  type Direction,
+  NavigationButtons,
+  hasButtons,
+} from "@/components/NavigationButtons";
 import { TimeLeft } from "@/components/TimeLeft";
 import { VideoCapture } from "@/components/VideoCapture";
 import { Spinner } from "@/components/icons";
+import { FormRefused } from "@/lib/api";
 import { fitPhotos } from "@/lib/photos";
 import { Completed } from "@/screens/Completed";
-import type { RequestView, SessionProgress } from "@/types";
+import type {
+  ActionView,
+  FormRefusal,
+  Navigation,
+  RequestView,
+  SessionProgress,
+} from "@/types";
 
 type Props = {
-  /// The session on screen — what a capture step offers to continue on a
-  /// phone.
+  /// The session on screen — what a capture offers to continue on a phone.
   sessionId: string;
   progress: SessionProgress | null;
   error: string | null;
@@ -20,14 +33,16 @@ type Props = {
   /// to api/v1/sessions/:id/input/:awaiting_seq/:slot_id as
   /// multipart/form-data. App owns the network call + key + state
   /// update; Verify just hands it the wait the screen was rendered for,
-  /// the slot identifier and the assembled FormData (one step's capture for
-  /// media, as `media-<step>` — a `photo` part, or a `video` part and a
-  /// `guides` part; an `accepted` text part for consent).
+  /// the slot identifier and the assembled FormData (the capture for
+  /// `media` — a `photo` part, or a `video` part and a `guides` part; an
+  /// `accepted` text part for `consent`; an `action` part, then a `values`
+  /// part for one that validates, for `form`; none for `back`, `forward` and
+  /// `timed-out`).
   onSubmit: (awaitingSeq: number, slotId: string, form: FormData) => Promise<void>;
   /// Start the media prompt of the wait the screen was rendered for, as its
   /// camera is about to open (api/v1/sessions/:id/start/:awaiting_seq).
   onStart: (awaitingSeq: number) => Promise<void>;
-  /// The session was taken over from a code a capture step showed: `refused`,
+  /// The session was taken over from a code a capture showed: `refused`,
   /// the key this page asked with, opens it no more.
   onMoved: (refused: Uint8Array) => void;
 };
@@ -61,6 +76,7 @@ export function Verify({
       sessionId={sessionId}
       awaitingSeq={progress.awaiting_seq}
       request={progress.request}
+      navigation={progress.navigation}
       error={error}
       onSubmit={onSubmit}
       onStart={onStart}
@@ -71,37 +87,27 @@ export function Verify({
 
 function Loading() {
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
+    <Card className="items-center justify-center gap-4 px-6 text-center">
       <Spinner className="size-7 text-muted-foreground" />
       <p className="text-sm text-muted-foreground">
         Loading verification session…
       </p>
-    </main>
+    </Card>
   );
 }
 
 function ConnectError({ message }: { message: string }) {
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
-      <h1 className="text-xl font-semibold">Can't start verification</h1>
-      <p className="text-sm text-muted-foreground">{message}</p>
-      <p className="text-xs text-muted-foreground">
-        Try reloading the page. If the problem persists, request a new
-        link from the service that sent you here.
-      </p>
-    </main>
+    <Card className="items-center overflow-y-auto px-6 py-8 text-center">
+      <div className="m-auto flex max-w-sm flex-col items-center gap-3">
+        <h1 className="text-xl font-semibold">Can't start verification</h1>
+        <p className="text-sm text-muted-foreground">{message}</p>
+        <p className="text-xs text-muted-foreground">
+          Try reloading the page. If the problem persists, request a new
+          link from the service that sent you here.
+        </p>
+      </div>
+    </Card>
   );
 }
 
@@ -109,6 +115,7 @@ function RequestRenderer({
   sessionId,
   awaitingSeq,
   request,
+  navigation,
   error,
   onSubmit,
   onStart,
@@ -119,6 +126,8 @@ function RequestRenderer({
   /// it, whatever wait the session has moved on to since.
   awaitingSeq: number;
   request: RequestView;
+  /// The policy's buttons on this screen.
+  navigation: Navigation;
   error: string | null;
   onSubmit: (awaitingSeq: number, slotId: string, form: FormData) => Promise<void>;
   onStart: (awaitingSeq: number) => Promise<void>;
@@ -127,73 +136,105 @@ function RequestRenderer({
   const [submitting, setSubmitting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  // The step on screen: the first whose capture the server does not hold yet,
-  // so a reload carries on from where the applicant was.
-  const index = request.kind === "media" ? request.next_step : 0;
-  // The step whose instruction screen the user has tapped "Start" on —
-  // the wait and the step together. Compared with the step on screen
-  // rather than reset when it changes, so the render that brings a new
-  // step already shows its instructions: a reset after the fact would
-  // leave one frame of the old step's capture screen, its "Use photo"
-  // live, under the new step.
-  const stepKey = `${awaitingSeq}/${index}`;
-  const [startedFor, setStartedFor] = useState<string | null>(null);
-  const startedCapture = startedFor === stepKey;
+  // The wait whose instruction screen the user has tapped "Start" on.
+  // Compared with the wait on screen rather than reset when it changes, so
+  // the render that brings a new wait already shows its instructions: a
+  // reset after the fact would leave one frame of the old capture screen,
+  // its "Use photo" live, under the new one. A page opened on a prompt with
+  // a time limit already started shows its instructions too, its time
+  // running, and its camera opens after a start as every prompt's does: a
+  // reload does not tell which prompts have a limit.
+  const [startedFor, setStartedFor] = useState<number | null>(null);
+  const startedCapture = startedFor === awaitingSeq;
+  // What the platform refused of a form's answers, and for which wait: a new
+  // wait's form starts with none.
+  const [refused, setRefused] = useState<{ seq: number; refusal: FormRefusal } | null>(
+    null,
+  );
+
+  // Send the answer `form` makes to `slot`. A failed send leaves the screen
+  // as it is, to send again; answers a form refuses go to `onRefused`.
+  const answer = async (
+    slot: string,
+    form: () => FormData | Promise<FormData>,
+    failed: string,
+    onRefused?: (refusal: FormRefusal) => void,
+  ) => {
+    setLocalError(null);
+    setSubmitting(true);
+    try {
+      await onSubmit(awaitingSeq, slot, await form());
+    } catch (e) {
+      if (onRefused && e instanceof FormRefused) {
+        onRefused(e.refusal);
+      } else {
+        setLocalError(e instanceof Error ? e.message : failed);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // A press of one of the policy's buttons, which ends the wait as any
+  // answer does.
+  const leave = (direction: Direction) =>
+    void answer(direction, () => new FormData(), "Could not reach the server.");
+  const buttons = hasButtons(navigation) ? (
+    <NavigationButtons
+      navigation={navigation}
+      disabled={submitting}
+      onLeave={leave}
+    />
+  ) : undefined;
+  const status = (
+    <StatusOverlay submitting={submitting} message={localError ?? error} />
+  );
+  // A camera shows its own sending: over it, only what went wrong.
+  const cameraStatus = (
+    <StatusOverlay submitting={false} message={submitting ? null : (localError ?? error)} />
+  );
 
   if (request.kind === "media") {
-    const total = request.captures.length;
-    const step = request.captures[index];
-    // What this step's capture may be: its share of what the steps not sent
-    // yet may hold together.
-    const share = Math.floor(request.max_upload_bytes / (total - index));
-
-    // Each step's capture is sent as it is taken. The last step's runs the
-    // round; any other's leaves the session at the next step. A failed send
-    // leaves the step on screen, its capture still there to send again or
-    // take again.
-    const send = async (form: () => Promise<FormData>, failed: string) => {
-      setLocalError(null);
-      setSubmitting(true);
-      try {
-        await onSubmit(awaitingSeq, `media-${index}`, await form());
-      } catch (e) {
-        setLocalError(e instanceof Error ? e.message : failed);
-      } finally {
-        setSubmitting(false);
-      }
-    };
-
-    // A photo, fitted under the step's share.
+    // A photo, fitted under what the capture may be.
     const keep = (photo: Blob) =>
-      send(async () => {
-        const [fitted] = await fitPhotos([photo], share).catch(() => {
-          throw new Error("This photo is too large to send.");
-        });
-        const form = new FormData();
-        form.append("photo", fitted, `${index}.jpg`);
-        return form;
-      }, "Could not submit the photo.");
+      void answer(
+        "media",
+        async () => {
+          const [fitted] = await fitPhotos([photo], request.max_upload_bytes).catch(
+            () => {
+              throw new Error("This photo is too large to send.");
+            },
+          );
+          const form = new FormData();
+          form.append("photo", fitted, "photo.jpg");
+          return form;
+        },
+        "Could not submit the photo.",
+      );
 
-    // A video, recorded under the step's share, and the frames each of its
-    // guides was held in.
+    // A video, and the frames each of its guides was held in.
     const sendVideo = (video: Blob, guides: [number, number][]) =>
-      send(async () => {
-        const form = new FormData();
-        form.append("video", video, `${index}.webm`);
-        form.append("guides", JSON.stringify(guides));
-        return form;
-      }, "Could not submit the video.");
+      void answer(
+        "media",
+        () => {
+          const form = new FormData();
+          form.append("video", video, "video.webm");
+          form.append("guides", JSON.stringify(guides));
+          return form;
+        },
+        "Could not submit the video.",
+      );
 
     // Every media prompt is started as its camera is about to open, with a
     // time limit or not, so a start says nothing of which it has. One with a
-    // limit is given its steps whole then, and its time runs.
+    // limit is given what it asks then, and its time runs.
     const begin = async () => {
       if (starting) return;
       setLocalError(null);
       setStarting(true);
       try {
         await onStart(awaitingSeq);
-        setStartedFor(stepKey);
+        setStartedFor(awaitingSeq);
       } catch (e) {
         setLocalError(e instanceof Error ? e.message : "Could not start.");
       } finally {
@@ -201,91 +242,86 @@ function RequestRenderer({
       }
     };
 
-    // The limit ran out before the steps were all sent: the session is told,
-    // and shows whatever its policy does next.
-    const timedOut = async () => {
-      setLocalError(null);
-      setSubmitting(true);
-      try {
-        await onSubmit(awaitingSeq, "timed-out", new FormData());
-      } catch (e) {
-        setLocalError(e instanceof Error ? e.message : "Could not reach the server.");
-      } finally {
-        setSubmitting(false);
-      }
+    // The limit ran out before the capture was sent: the session is told,
+    // and shows whatever its policy does next. A capture already on its way
+    // is left to arrive: the server takes it whole by its deadline, or
+    // answers that the time ran out.
+    const timedOut = () => {
+      if (submitting) return;
+      void answer("timed-out", () => new FormData(), "Could not reach the server.");
     };
 
-    // Counted down from what each answer says is left, on the intro as on the
-    // camera: the time runs from the start whichever is on screen.
+    // Counted down from what each answer says is left, over the camera and
+    // over the intro of a prompt with a time limit once it is started.
     const clock =
       request.remaining_ms === null ? null : (
         <TimeLeft
           key={`${awaitingSeq}/${request.remaining_ms}`}
           remainingMs={request.remaining_ms}
-          onExpired={() => void timedOut()}
+          onExpired={timedOut}
         />
       );
 
-    if (!step) {
-      // A spec of no steps — the runtime refuses to render one, but
-      // better to surface than crash silently.
-      return (
-        <main className="flex min-h-dvh items-center justify-center px-6 text-sm text-destructive">
-          Unexpected capture state. Please refresh.
-        </main>
-      );
-    }
-
-    // Per-step intro: shown before the camera turns on for EVERY
-    // step. `startedCapture` holds only for the step it was tapped
-    // on — each step gets its own intro screen, then its own camera,
-    // then its own preview. Multi-step captures get "now flip to the
-    // back" framing between shots instead of jumping directly
-    // into a different camera view. A step the start has not yet
-    // given stays on its intro.
-    if (!startedCapture || step.kind === undefined) {
+    // The intro, shown before the camera turns on and again when it is
+    // cancelled or the page reloaded; a prompt the start has not yet given
+    // stays on it. The policy's buttons sit here until a prompt with a time
+    // limit is started: from then on what it asks has been shown, and its
+    // time runs on here, as over the camera, until it is sent or runs out.
+    const capture = request.capture;
+    if (!startedCapture || capture === null) {
       return (
         <>
           <MediaInstructions
             artifactLabel={request.label}
-            icon={step.icon}
-            instructions={step.instructions}
-            stepNumber={index + 1}
-            totalSteps={total}
+            icon={request.icon}
+            instructions={request.instructions}
+            timeLimitSecs={request.remaining_ms === null ? request.time_limit_secs : null}
+            timed={clock !== null}
+            resumes={request.remaining_ms !== null}
             onStart={() => void begin()}
+            // A rear camera is a phone's: a computer offers the phone.
             secondaryAction={
-              <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />
+              request.preferences.camera === "rear" ? (
+                <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />
+              ) : undefined
             }
+            navigation={request.remaining_ms === null ? buttons : undefined}
           />
           {clock}
-          <StatusOverlay
-            submitting={submitting}
-            message={localError ?? error}
-          />
+          {status}
         </>
       );
     }
 
-    if (step.kind === "video") {
+    // The camera's own cancel goes back to the intro, and the policy hears
+    // nothing of it, a prompt with a time limit or not: whether a prompt has
+    // one is not told by leaving its camera.
+    const cancel = () => setStartedFor(null);
+    const screen = {
+      label: request.camera_label,
+      camera: request.preferences.camera,
+      camera_switch: request.preferences.camera_switch,
+      orientations: request.preferences.orientations,
+    };
+
+    if (capture.kind === "video") {
       return (
         <>
           {clock}
           <VideoCapture
-            // A step of its own, as a photo step is.
-            key={stepKey}
+            key={awaitingSeq}
             promptLabel={request.label}
-            step={step}
-            stepNumber={index + 1}
-            totalSteps={total}
-            maxBytes={share}
-            onRecorded={(video, guides) => void sendVideo(video, guides)}
+            spec={{ ...screen, ...capture }}
+            maxBytes={request.max_upload_bytes}
+            onRecorded={sendVideo}
             sending={submitting}
-            instead={<ContinueOnPhone sessionId={sessionId} onMoved={onMoved} />}
+            instead={
+              <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} anywhere />
+            }
+            onCancel={cancel}
+            timed={clock !== null}
           />
-          <StatusOverlay
-            submitting={submitting}
-            message={localError ?? error}
-          />
+          {cameraStatus}
         </>
       );
     }
@@ -294,85 +330,88 @@ function RequestRenderer({
       <>
         {clock}
         <MediaCapture
-          // A step of its own: photo, preview and buttons start over, so
-          // nothing taken for one step can be sent for the next.
-          key={stepKey}
+          // A capture of its own: photo, preview and buttons start over, so
+          // nothing taken for one wait can be sent for the next.
+          key={awaitingSeq}
           promptLabel={request.label}
-          step={step}
-          stepNumber={index + 1}
-          totalSteps={total}
-          onCapture={(photo) => void keep(photo)}
+          spec={{ ...screen, ...capture }}
+          onCapture={keep}
           sending={submitting}
+          onCancel={cancel}
+          instead={
+            <ContinueOnPhone sessionId={sessionId} onMoved={onMoved} anywhere />
+          }
+          timed={clock !== null}
         />
-        <StatusOverlay
-          submitting={submitting}
-          message={localError ?? error}
-        />
+        {cameraStatus}
       </>
     );
   }
 
-  if (request.kind === "consent") {
-    const submit = async (accepted: boolean) => {
-      setLocalError(null);
-      setSubmitting(true);
-      try {
+  if (request.kind === "form") {
+    // The action pressed, and each field's answer by its key for one that
+    // validates.
+    const send = (action: ActionView, answers: Answers | null) => {
+      setRefused(null);
+      void answer(
+        "form",
+        () => {
+          const form = new FormData();
+          form.append("action", action.key);
+          if (answers !== null) form.append("values", JSON.stringify(answers));
+          return form;
+        },
+        "Could not send the form.",
+        (refusal) => setRefused({ seq: awaitingSeq, refusal }),
+      );
+    };
+    return (
+      <>
+        <FormScreen
+          // A form of its own: what was typed for one wait is not kept for
+          // the next.
+          key={awaitingSeq}
+          title={request.title}
+          description={request.description}
+          fields={request.fields}
+          actions={request.actions}
+          refusal={refused?.seq === awaitingSeq ? refused.refusal : null}
+          sending={submitting}
+          onSend={send}
+          navigation={buttons}
+        />
+        {status}
+      </>
+    );
+  }
+
+  const submit = (accepted: boolean) =>
+    void answer(
+      "consent",
+      () => {
         const form = new FormData();
         form.append("accepted", accepted ? "true" : "false");
         // Echo the digest of the exact disclosure screen shown, so the TEE
         // seals only what the applicant audited (show == seal). If the flow
         // advanced since this screen rendered, the TEE rejects the accept.
         form.append("disclosure_hash", request.disclosure_digest);
-        await onSubmit(awaitingSeq, "consent", form);
-      } catch (e) {
-        setLocalError(
-          e instanceof Error ? e.message : "Could not submit consent.",
-        );
-      } finally {
-        setSubmitting(false);
-      }
-    };
-    return (
-      <>
-        <ConsentScreen
-          fields={request.fields}
-          reasonText={request.reason}
-          requesterName={request.requester}
-          sending={submitting}
-          onAllow={() => void submit(true)}
-          onDeny={() => void submit(false)}
-        />
-        <StatusOverlay
-          submitting={submitting}
-          message={localError ?? error}
-        />
-      </>
+        return form;
+      },
+      "Could not submit consent.",
     );
-  }
-
-  // verification_set still renders as JSON — own UI in a subsequent
-  // iteration once the tree-walk state machine settles.
   return (
-    <main
-      className="flex min-h-dvh flex-col gap-4 px-6 py-6"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
-      <h1 className="text-xl font-semibold">Verification</h1>
-      {error && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          {error}
-        </div>
-      )}
-      <p className="text-sm text-muted-foreground">
-        UI for this step is under construction. Latest request:
-      </p>
-      <pre className="overflow-auto rounded-lg border border-border bg-muted p-3 text-xs">
-        {JSON.stringify(request, null, 2)}
-      </pre>
-    </main>
+    <>
+      <ConsentScreen
+        fields={request.fields}
+        reasonText={request.reason}
+        requesterName={request.requester}
+        sending={submitting}
+        onAllow={() => submit(true)}
+        onDeny={() => submit(false)}
+        navigation={buttons}
+      />
+      {status}
+    </>
   );
 }
 

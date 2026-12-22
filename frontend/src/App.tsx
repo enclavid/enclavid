@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Route, Router, Switch, useLocation } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
+import { Frame } from "@/components/Frame";
 import { SessionRequired } from "@/screens/SessionRequired";
 import { Loading } from "@/screens/Loading";
 import { Welcome } from "@/screens/Welcome";
@@ -31,6 +32,7 @@ import {
   submitInput,
   warmup,
   ApiError,
+  FormRefused,
 } from "@/lib/api";
 import type { Decision, SessionProgress } from "@/types";
 
@@ -70,7 +72,13 @@ function SessionFromLocation({ handoff }: { handoff: string | null }) {
   // The path is fixed for the page's life: another session is another
   // address, and so another page load.
   const sessionId = getSessionId(window.location.pathname);
-  if (!sessionId) return <SessionRequired />;
+  if (!sessionId) {
+    return (
+      <Frame status={false}>
+        <SessionRequired />
+      </Frame>
+    );
+  }
   return <Session sessionId={sessionId} handoff={handoff} />;
 }
 
@@ -313,7 +321,8 @@ function Session({
         setTerminal("elsewhere");
       } else if (e instanceof ApiError && e.status === 410) {
         endHere();
-      } else {
+      } else if (!(e instanceof FormRefused)) {
+        // What a form refuses is shown under its fields, not here.
         setError(
           e instanceof ApiError
             ? `Server returned ${e.status}.`
@@ -478,17 +487,16 @@ function Session({
   );
 }
 
+// The screen in the frame, which stays as the screens under it change.
 function wrap(key: string, child: ReactNode) {
-  // Caps the content column on wide screens. The flow is mobile-first
-  // so a desktop user sees the same proportions instead of a button
-  // sprawling edge-to-edge across a 27" monitor. `w-full` lets it
-  // collapse below the cap on phones; `mx-auto` centres the column.
   return (
-    <div
-      key={key}
-      className="mx-auto w-full max-w-md animate-in fade-in slide-in-from-bottom-2 duration-300 fill-mode-both"
-    >
-      {child}
-    </div>
+    <Frame>
+      <div
+        key={key}
+        className="flex min-h-0 flex-1 flex-col animate-in fade-in slide-in-from-bottom-2 duration-300 fill-mode-both"
+      >
+        {child}
+      </div>
+    </Frame>
   );
 }

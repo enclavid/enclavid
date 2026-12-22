@@ -122,7 +122,7 @@ mod tests {
         let hosts = egress::Hosts::new(false).unwrap();
         Hatch {
             hooks,
-            pulls: Pulls::new(1, 1, hosts.clone()),
+            pulls: Pulls::new(1, 1, hosts.clone()).unwrap(),
             kbs: crate::kbs::client(hosts.clone()).unwrap(),
             webhooks: crate::webhook::client(
                 hosts,

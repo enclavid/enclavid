@@ -19,6 +19,7 @@
 use super::store::{
     DisclosureFieldKeyRef, DisclosureFieldValueRef, IconRef, LocalizedRef, RefKind,
 };
+use crate::sanitize;
 use crate::state::HostState;
 use wasmtime::component::Resource;
 
@@ -52,11 +53,12 @@ impl crate::enclavid::host::refs::HostDisclosureFieldValueRef for HostState {
     }
 }
 
-/// A field's value, minted as the policy or a plugin writes it; the sanitising
-/// and the bound are the action boundary's, where the field is read
-/// (`runner::convert`).
+/// A field's value, minted from what the policy or a plugin writes in its one
+/// form, so what reads the same on the screen is what is sealed. The bound is
+/// the action boundary's, where the field is read (`runner::convert`).
 impl crate::enclavid::host_disclosure::values::Host for HostState {
     async fn text(&mut self, value: String) -> wasmtime::Result<Resource<DisclosureFieldValueRef>> {
+        let value = sanitize::canonical_text(&sanitize::sanitize_string(&value));
         Ok(self.table.push(DisclosureFieldValueRef(value))?)
     }
 }

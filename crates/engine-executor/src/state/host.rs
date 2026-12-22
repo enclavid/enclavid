@@ -71,6 +71,32 @@ pub struct HostState {
     /// How many times the session was started over before this run, which
     /// `enclavid:host-session/session.resets` returns.
     pub(crate) resets: u32,
+    /// Which call of the policy's the round is in.
+    pub(crate) phase: Phase,
+    /// How many prompts the round's `init` has made.
+    pub(crate) prompts_made: usize,
+    /// How many fields the round's `init` has made.
+    pub(crate) fields_made: usize,
+    /// How many field errors the round's `init` has made.
+    pub(crate) field_errors_made: usize,
+    /// How many field errors the round's `init` has made for each of its
+    /// prompts, by the prompt's number.
+    pub(crate) field_errors_by_prompt: Vec<usize>,
+    /// The answers the session keeps, which `field-value`'s constructor finds
+    /// by their hashes.
+    pub(crate) answers: Vec<session_types::Answer>,
+}
+
+/// Which call of the policy's a round is in. What `init` may make, and what it
+/// may not read, is decided by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// The component is being instantiated: neither call has begun.
+    Instantiating,
+    /// `init`: nothing of the session has reached the policy.
+    Init,
+    /// `handle`, with the session's state and its event.
+    Handle,
 }
 
 /// Per-run inputs handed to [`Executor::run`](crate::Executor::run) once per
@@ -114,6 +140,7 @@ impl HostState {
         picture_bounds: PictureBounds,
         round: Round,
         resets: u32,
+        answers: Vec<session_types::Answer>,
     ) -> Self {
         Self {
             props,
@@ -127,12 +154,30 @@ impl HostState {
             decodes: Decodes::default(),
             round,
             resets,
+            phase: Phase::Instantiating,
+            prompts_made: 0,
+            fields_made: 0,
+            field_errors_made: 0,
+            field_errors_by_prompt: Vec::new(),
+            answers,
         }
+    }
+
+    /// Trap unless the round is in `handle`: `what` reads the session, which
+    /// `init` has nothing of.
+    pub(crate) fn in_handle(&self, what: &str) -> wasmtime::Result<()> {
+        if self.phase != Phase::Handle {
+            return Err(wasmtime::Error::msg(format!(
+                "{what} reads the session, which only `handle` has"
+            )));
+        }
+        Ok(())
     }
 }
 
 impl crate::enclavid::host_session::session::Host for HostState {
     async fn resets(&mut self) -> wasmtime::Result<u32> {
+        self.in_handle("`resets`")?;
         Ok(self.resets)
     }
 }
@@ -147,9 +192,8 @@ impl crate::enclavid::host_capture::constants::Host for HostState {
 // traits via `bindgen!`. Implementing them on `HostState` satisfies the
 // linker bound — there's nothing to actually implement.
 impl crate::enclavid::policy::types::Host for HostState {}
-impl crate::enclavid::host_capture::capture::Host for HostState {}
 impl crate::enclavid::host_capture::photo::Host for HostState {}
 impl crate::enclavid::host_capture::video::Host for HostState {}
-impl crate::enclavid::host_disclosure::disclosure::Host for HostState {}
 // `enclavid:host/refs::Host` + the three ref-resource destructors live
-// in `embedded::host`, next to the resolvers that mint them.
+// in `embedded::host`, next to the resolvers that mint them. The prompts, the
+// forms and the consent screen are `prompt`'s, `form`'s and `disclosure`'s.

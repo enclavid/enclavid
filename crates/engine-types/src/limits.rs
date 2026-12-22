@@ -42,10 +42,10 @@
 //! set low would sort sessions by their content. The host may therefore only
 //! raise it, from [`STATE_MAX_FLOOR_BYTES`], which is all a consumer can
 //! count on. What meets the threshold is the whole encoded `SessionState` —
-//! the state, the prompt and the steps sent — against the frame the cap gives:
-//! a session whose encoding fits the floor's frame meets no threshold the host
-//! chose, while one past it, which only a raised cap admits, is open to the
-//! bit on every request that frames it, again between rounds.
+//! the state, the screen and when it was started — against the frame the cap
+//! gives: a session whose encoding fits the floor's frame meets no threshold
+//! the host chose, while one past it, which only a raised cap admits, is open
+//! to the bit on every request that frames it, again between rounds.
 //!
 //! For HTTP / multipart / external-input size caps see the api
 //! crate's `limits` module — same review discipline applies, but
@@ -133,14 +133,54 @@ pub const MAX_TEXT_VALUE_SOFT_CHARS: usize = 1000;
 
 // ----- The capture -----
 
-/// The most steps one media spec may have, and so the most captures one
-/// `event::media` carries: each a blob written and a resource minted in the
-/// round. A two-sided card is two; a document of many pages, a step a page.
-pub const MAX_CAPTURE_STEPS: usize = 16;
-
-/// The most guides one video step may show, and so the most frame ranges its
+/// The most guides one video may show, and so the most frame ranges its
 /// capture carries.
 pub const MAX_VIDEO_GUIDES: usize = 16;
+
+// ----- The prompts and the forms -----
+//
+// Every prompt, and every field of a form, is made in the policy's `init` and
+// held by the host outside the round's fuel and memory. The caps past the first
+// make a runaway `init` a clean trap.
+
+/// The most prompts one round's `init` makes, so which one `handle` renders
+/// tells at most 6 bits: the 65th traps.
+pub const MAX_ROUND_PROMPTS: usize = 64;
+
+/// The most fields one round's `init` makes, across its forms.
+pub const MAX_ROUND_FIELDS: usize = 256;
+
+/// The most field errors one round's `init` makes, across its forms.
+pub const MAX_ROUND_FIELD_ERRORS: usize = 64;
+
+/// The most fields one form shows.
+pub const MAX_FORM_FIELDS: usize = 32;
+
+/// The most field errors `init` makes for one form: which of them `handle`
+/// shows is all it picks, so they tell at most 32 bits of the form's render.
+pub const MAX_FORM_FIELD_ERRORS: usize = 32;
+
+/// The most actions one form has: the buttons under its fields.
+pub const MAX_FORM_ACTIONS: usize = 4;
+
+/// The most options one radio group, checkbox group or dropdown has: the
+/// world's countries, with room to spare.
+pub const MAX_FIELD_OPTIONS: usize = 300;
+
+/// The longest key a field or an action has, and the longest value an option
+/// gives, in bytes.
+pub const MAX_FORM_KEY_BYTES: usize = 64;
+
+/// The most characters a text input or an email input takes.
+pub const TEXT_INPUT_MAX_CHARS: u32 = 256;
+
+/// The most characters a textarea takes.
+pub const TEXTAREA_MAX_CHARS: u32 = 4096;
+
+/// The most bytes the session's stored answers come to, encoded. They sit in
+/// the session's sealed record, in the headroom of its frame beside the
+/// prompt.
+pub const MAX_ANSWERS_BYTES: usize = 128 * 1024;
 
 // ----- The decoding of a capture -----
 //
@@ -150,9 +190,10 @@ pub const MAX_VIDEO_GUIDES: usize = 16;
 // chose to send — costs the round no more than they allow.
 
 /// The most captures one round decodes, each in a process of its own: its
-/// descriptors, the capture's bytes and what its decoder holds. As many as a
-/// prompt has steps.
-pub const MAX_MEDIA_DECODES: usize = MAX_CAPTURE_STEPS;
+/// descriptors, the capture's bytes and what its decoder holds. A round opens
+/// its own capture and those of earlier rounds it reopens by their hashes — a
+/// document's sides and a selfie, say — so this counts both.
+pub const MAX_MEDIA_DECODES: usize = 16;
 
 /// The most frames of a video a decode reads: a minute at 15 a second. Past
 /// them the video ends.

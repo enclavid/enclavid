@@ -24,8 +24,14 @@
 //! minus the handful of invisible Default_Ignorable codepoints that
 //! masquerade as marks / letters. Length / field-count limits on a
 //! disclosure are enforced at the action boundary (`runner::convert`).
+//!
+//! A disclosure value also takes one form ([`canonical_text`]): two values
+//! that read the same on the consent screen are the same string. Letters
+//! alike in look but of different scripts stay different; the consent page
+//! marks them ([`crate::writing`]).
 
 use unicode_general_category::{GeneralCategory, get_general_category};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::limits::MAX_TEXT_VALUE_SOFT_CHARS;
 
@@ -36,12 +42,29 @@ use crate::limits::MAX_TEXT_VALUE_SOFT_CHARS;
 /// translation values).
 pub fn sanitize_text_value(s: &str) -> String {
     let cleaned: String = s.chars().filter(|c| is_allowed(*c)).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() <= MAX_TEXT_VALUE_SOFT_CHARS {
-        return trimmed.to_string();
+    within_budget(cleaned.trim())
+}
+
+/// [`sanitize_text_value`] for a text that takes formatting, which keeps its
+/// line breaks: its Markdown's paragraphs and lists are written with them. A
+/// carriage return, alone or before a line feed, becomes one line feed; every
+/// other character the whitelist drops is dropped here too.
+pub fn sanitize_formatted_text(s: &str) -> String {
+    let unified = s.replace("\r\n", "\n").replace('\r', "\n");
+    let cleaned: String = unified
+        .chars()
+        .filter(|c| *c == '\n' || is_allowed(*c))
+        .collect();
+    within_budget(cleaned.trim())
+}
+
+/// `text`, truncated to [`MAX_TEXT_VALUE_SOFT_CHARS`] characters.
+fn within_budget(text: &str) -> String {
+    if text.chars().count() <= MAX_TEXT_VALUE_SOFT_CHARS {
+        return text.to_string();
     }
     // Truncate by char count, not byte count — multi-byte unicode safe.
-    trimmed.chars().take(MAX_TEXT_VALUE_SOFT_CHARS).collect()
+    text.chars().take(MAX_TEXT_VALUE_SOFT_CHARS).collect()
 }
 
 /// Keep only whitelisted (visible-content) characters and trim. Applied to
@@ -52,6 +75,27 @@ pub fn sanitize_string(s: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+/// A disclosure value in the one form its look has, from what
+/// [`sanitize_string`] gave: composed (Unicode NFC), every space separator a
+/// plain space, a run of them one, none at either end — so two values that
+/// read the same on the consent screen are the same string.
+pub fn canonical_text(s: &str) -> String {
+    let mut text = String::with_capacity(s.len());
+    for c in s.nfc() {
+        // A braille cell with no dots is a symbol that draws as a space.
+        let space = c == '\u{2800}' || get_general_category(c) == GeneralCategory::SpaceSeparator;
+        if !space {
+            text.push(c);
+        } else if !text.is_empty() && !text.ends_with(' ') {
+            text.push(' ');
+        }
+    }
+    if text.ends_with(' ') {
+        text.pop();
+    }
+    text
 }
 
 /// Whitelist predicate: is `c` a VISIBLE content character safe to show ==
@@ -119,6 +163,26 @@ fn is_allowed(c: char) -> bool {
 mod tests {
     use super::*;
 
+    /// A value that reads the same is one string: its spaces plain and single,
+    /// none at either end, a blank braille cell a space, its letters composed.
+    #[test]
+    fn a_value_that_reads_the_same_is_one_string() {
+        for written in [
+            "Jane Q. Citizen",
+            "Jane  Q.\u{00A0}Citizen",
+            " Jane\u{2007}Q.\u{3000} Citizen\u{2800}",
+            "Jane\u{2800}Q.   Citizen",
+        ] {
+            assert_eq!(
+                canonical_text(&sanitize_string(written)),
+                "Jane Q. Citizen",
+                "{written:?}"
+            );
+        }
+        assert_eq!(canonical_text("Jose\u{0301}"), "Jos\u{00E9}");
+        assert_eq!(canonical_text("\u{2800}\u{2800}"), "");
+    }
+
     // --- blacklist-era cases still hold ---
 
     #[test]
@@ -137,6 +201,14 @@ mod tests {
     #[test]
     fn strips_control_chars() {
         assert_eq!(sanitize_string("ok\nmore\tdata\r"), "okmoredata");
+    }
+
+    #[test]
+    fn a_formatted_text_keeps_its_line_breaks_alone() {
+        assert_eq!(
+            sanitize_formatted_text("Read:\r\n\r\n- one\r- two\u{202E}\u{200B}\tx\u{2028}y\n"),
+            "Read:\n\n- one\n- twoxy"
+        );
     }
 
     #[test]

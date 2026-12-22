@@ -1,0 +1,25 @@
+{
+  "name": "my-policy",
+  "description": "An age check by a liveness video, asking for a document where the face alone does not settle the age.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "command -v wkg > /dev/null || { echo 'The WIT is fetched with wkg 0.16.3 or later: https://github.com/bytecodealliance/wasm-pkg-tools/releases' >&2; exit 1; }; wkg fetch",
+    "types": "wkg fetch && jco guest-types wit --world-name policy --variants-inline-cases -q -o types",
+    "build": "node -e \"for (const d of ['dist', 'types']) require('node:fs').rmSync(d, { recursive: true, force: true })\" && jco guest-types wit --world-name policy --variants-inline-cases -q -o types && tsc && componentize-qjs --wit wit --world policy --js dist/policy.js --module-root . --sync --opt-size -o dist/policy.component.wasm && enclavid policy embed dist/policy.component.wasm -o dist/policy.wasm",
+    "playground": "npm run build && enclavid oci push dist/policy.wasm playground.enclavid.com/policies --quiet | enclavid session create --policy - --props @props.json --api https://playground.enclavid.com --applicants https://verify.enclavid.com",
+    "format": "prettier --write src"
+  },
+  "dependencies": {
+    "@enclavid/policy": "^0.2.0",
+    "@enclavid/policy-quickjs": "^0.1.0"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco": "1.42.0",
+    "@enclavid/cli": "^0.1.0",
+    "componentize-qjs": "0.6.2",
+    "prettier": "3.10.1",
+    "typescript": "~6.0.3"
+  }
+}

@@ -93,18 +93,20 @@ fn build_plugins(dir: &Path) -> Result<()> {
 /// The WIT packages published, by directory and name, each after those it
 /// depends on: the platform's, each plugin's contract, and well-known's texts,
 /// which a policy may show.
-const WIT_PACKAGES: [(&str, &str); 11] = [
+const WIT_PACKAGES: [(&str, &str); 13] = [
     ("wit/host", "enclavid:host"),
     ("wit/host-session", "enclavid:host-session"),
     ("wit/host-icons", "enclavid:host-icons"),
+    ("wit/host-prompt", "enclavid:host-prompt"),
     ("wit/host-capture", "enclavid:host-capture"),
     ("wit/host-disclosure", "enclavid:host-disclosure"),
+    ("wit/host-form", "enclavid:host-form"),
     ("wit/policy", "enclavid:policy"),
     ("plugins/face-age/wit-public", "enclavid:face-age"),
     ("plugins/face-liveness/wit-public", "enclavid:face-liveness"),
     ("plugins/face-detect/wit-public", "enclavid:face-detect"),
     ("plugins/well-known/wit-public", "enclavid:well-known"),
-    ("plugins/well-known/wit", "enclavid-ext:well-known"),
+    ("plugins/well-known/wit-texts", "enclavid-ext:well-known"),
 ];
 
 /// What every published package says of itself. wkg writes a manifest's

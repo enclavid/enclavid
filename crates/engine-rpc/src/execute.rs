@@ -39,7 +39,7 @@ pub use serde_bytes::ByteBuf;
 
 use engine_types::limits::MAX_MODEL_FILE_BYTES;
 use engine_types::props::PropsRefusal;
-use session_types::{Decision, Event, Prompt, SessionState};
+use session_types::{Decision, Event, Screen, SessionState};
 
 use crate::BundleRef;
 use crate::keys::{CompatToken, CompositionKey};
@@ -52,10 +52,13 @@ use crate::stream::BundleStream;
 /// at the boundary; the orchestrator projects it into the applicant view, and
 /// checks a terminal one against the decision the round committed, without
 /// pulling wasmtime.
+// One a round: not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Serialize, Deserialize)]
 pub enum RunStatus {
-    /// Policy rendered a prompt and is awaiting the matching applicant input.
-    AwaitingInput(Prompt),
+    /// Policy rendered a screen — a prompt and its navigation — and is
+    /// awaiting the matching applicant input.
+    AwaitingInput(Screen),
     /// Policy finished with a terminal decision.
     Completed(Decision),
 }
@@ -316,12 +319,13 @@ pub struct RunRequest {
 #[derive(Serialize, Deserialize)]
 pub struct RoundProps(#[serde(with = "props")] pub Vec<u8>);
 
-/// What a round request carries besides the captures' bytes, the props' and the
+/// What a round request carries besides the capture's bytes, the props' and the
 /// state's frames, the guides its event copies from the prompt, and the bundle
 /// header: the key, the ceiling, the frames' CBOR heads, the event's CBOR around
-/// the captures and the guides — a video's frame indices with it — and remoc's
-/// own envelope with the reply, callback and two bundle-stream ports — some
-/// 47 KiB with every field at its bound; the rest is margin.
+/// the capture and its guides — a video's frame indices with it — and remoc's
+/// own envelope with the reply, callback and two bundle-stream ports. The
+/// request's CBOR besides the capture and the frames, guides included, is some
+/// 3.3 KiB with every field at its bound; the rest is margin.
 pub(crate) const RUN_REQUEST_HEADROOM: usize = 64 * 1024;
 
 /// The most a round request holds at its bounds under a state frame of
@@ -1387,11 +1391,10 @@ mod request_bound_tests {
     use super::*;
     use crate::MAX_CWASM_BYTES;
     use crate::padded::Framed;
-    use engine_types::limits::MAX_CAPTURE_STEPS;
     use engine_types::limits::MAX_PROPS_BYTES;
     use serde::Serialize;
     use serde_bytes::Bytes;
-    use session_types::{Capture, MediaResult, PhotoCapture};
+    use session_types::{Capture, MAX_MEDIA_BYTES, MediaResult, PhotoCapture};
 
     /// A stand-in with the same field names and no bounds, so a test can put on
     /// the wire what the real type will not produce.
@@ -1476,18 +1479,15 @@ mod request_bound_tests {
         assert!(req.props.open().is_err());
     }
 
-    /// The event's captures are bounded by their own type, and the request
-    /// decoder inherits that rather than restating it.
+    /// The event's capture is bounded by its own type, and the request decoder
+    /// inherits that rather than restating it.
     #[test]
-    fn an_event_over_the_capture_bound_is_refused() {
+    fn an_event_over_the_media_bound_is_refused() {
         let event = Event::Media(MediaResult {
-            captures: vec![
-                Capture::Photo(PhotoCapture {
-                    photo: vec![1u8],
-                    guide: None,
-                });
-                MAX_CAPTURE_STEPS + 1
-            ],
+            capture: Capture::Photo(PhotoCapture {
+                photo: vec![1u8; MAX_MEDIA_BYTES + 1],
+                guide: None,
+            }),
         });
         let props = props_frame(b"");
         assert!(decode(&loose(&a_key(), &props, event)).is_err());

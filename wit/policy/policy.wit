@@ -1,12 +1,27 @@
-package enclavid:policy@0.1.0;
+package enclavid:policy@0.2.0;
 
-/// The policy's behaviour. `handle` reacts to one `event` and returns a
-/// new opaque `state` plus an `action` for the runtime to perform. A pure
-/// function: the runtime owns the mailbox, persistence, and effects.
-@since(version = 0.1.0)
+/// The policy's behaviour. Each round runs on an instance of its own: `init`,
+/// then `handle`.
+@since(version = 0.2.0)
 interface policy {
+    use enclavid:host-prompt/prompt@0.1.0.{on-init-token};
     use types.{event, action};
 
-    @since(version = 0.1.0)
+    /// The round's first call, on the instance `handle` then runs on. Nothing
+    /// of the session has reached the policy yet, so the prompts it makes
+    /// cannot depend on the applicant. They are made only here, with the token
+    /// it is lent for the call, which no call after it can use. It may draw the
+    /// round's random values, read the round's time and the consumer's props,
+    /// mint texts and icons, and call plugins, lending them the token; what
+    /// reads the session or the applicant's material — `field-value`'s,
+    /// `photo`'s and `video`'s constructors, `enclavid:host-session`'s
+    /// `resets` — traps here.
+    @since(version = 0.2.0)
+    init: func(token: borrow<on-init-token>);
+
+    /// Reacts to one `event` and returns a new opaque `state` plus an `action`
+    /// for the runtime to perform. A pure function: the runtime owns the
+    /// mailbox, persistence, and effects.
+    @since(version = 0.2.0)
     handle: func(state: list<u8>, event: event) -> tuple<list<u8>, action>;
 }

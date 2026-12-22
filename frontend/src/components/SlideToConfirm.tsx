@@ -36,7 +36,7 @@
 //     the transition so dragX renders 1:1 with pointer/rAF updates.
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -218,7 +218,7 @@ export function SlideToConfirm({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       className={cn(
-        "relative h-14 w-full overflow-hidden rounded-full bg-primary select-none",
+        "relative h-14 w-full overflow-hidden rounded-full bg-frame-raised select-none",
         isLocked ? "cursor-not-allowed" : "cursor-grab active:cursor-grabbing",
         disabled && "opacity-60",
       )}
@@ -226,7 +226,7 @@ export function SlideToConfirm({
     >
       {/* Idle label — fades as the thumb moves right. */}
       <span
-        className="pointer-events-none absolute inset-0 flex items-center justify-center text-base font-medium text-primary-foreground"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center text-[15px] font-medium text-frame-foreground/85"
         style={{ opacity: labelHidden ? 0 : 1 - progress }}
         aria-hidden={labelHidden}
       >
@@ -235,7 +235,7 @@ export function SlideToConfirm({
       {/* Sending overlay label — replaces the idle label while the
           parent is submitting. */}
       {sending && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-base font-medium text-primary-foreground">
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[15px] font-medium text-frame-foreground/85">
           {sendingLabel}
         </span>
       )}
@@ -245,7 +245,7 @@ export function SlideToConfirm({
       <div
         aria-hidden
         className={cn(
-          "pointer-events-none absolute flex items-center justify-center rounded-full bg-white text-primary shadow",
+          "pointer-events-none absolute flex items-center justify-center rounded-full bg-frame-foreground text-frame shadow",
           dragging ? "transition-none" : "transition-transform duration-200",
         )}
         style={{
@@ -259,12 +259,12 @@ export function SlideToConfirm({
         {sending ? (
           <span
             aria-hidden
-            className="size-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary"
+            className="size-5 animate-spin rounded-full border-2 border-frame/30 border-t-frame"
           />
         ) : confirmedRef.current ? (
           <Check className="size-5" />
         ) : (
-          <ArrowRight className="size-5" />
+          <ChevronRight className="size-5" />
         )}
       </div>
     </div>

@@ -7,13 +7,37 @@
 #![cfg(target_os = "linux")]
 
 use engine_compiler::Compiler;
+use engine_types::compile::POLICY_EXPORT;
 use engine_types::composition::PluginInstance;
 use wasm_encoder::{
     Component, ConstExpr, DataSection, InstanceSection, MemorySection, MemoryType, Module,
     ModuleArg, ModuleSection,
 };
+use wit_component::{ComponentEncoder, StringEncoding, dummy_module, embed_component_metadata};
+use wit_parser::{ManglingAndAbi, Resolve};
 
 const DATA: usize = 128 << 20;
+
+/// A policy of nothing but the export the compile holds it to, by its name, so
+/// any function stands in for the policy's own.
+fn policy() -> Vec<u8> {
+    let mut resolve = Resolve::default();
+    let wit = format!(
+        "package test:policy;
+         world policy {{ export {POLICY_EXPORT}; }}
+         package enclavid:policy@0.2.0 {{ interface policy {{ handle: func(); }} }}"
+    );
+    let package = resolve.push_str("policy.wit", &wit).unwrap();
+    let world = resolve.select_world(&[package], None).unwrap();
+    let mut module = dummy_module(&resolve, world, ManglingAndAbi::Standard32);
+    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8).unwrap();
+    ComponentEncoder::default()
+        .module(&module)
+        .unwrap()
+        .validate(true)
+        .encode()
+        .unwrap()
+}
 
 /// A component instantiating one module whose memory starts with `len`
 /// non-zero bytes, so the whole segment stays in the memory image.
@@ -52,7 +76,7 @@ fn status(field: &str) -> u64 {
 fn a_compile_holds_its_data_about_three_times_at_its_peak() {
     let compiler = Compiler::new().unwrap();
     let before = status("VmRSS:");
-    let policy = Component::new().finish();
+    let policy = policy();
     let plugins = vec![PluginInstance {
         package: "test:weights".into(),
         wasm: weights(DATA),

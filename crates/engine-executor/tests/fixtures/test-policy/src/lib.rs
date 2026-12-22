@@ -1,28 +1,32 @@
-//! Test policy — pure reducer (`enclavid:policy/policy.handle`).
+//! Test policy — `init` makes the round's prompts, then the pure reducer
+//! (`enclavid:policy/policy.handle`) picks among them.
 //!
 //! Drives a minimal KYC walk, composed with the `enclavid:well-known`
 //! plugin:
 //!
 //!   start                       → render media(passport spec)
-//!   media(passport result)      → render media(selfie spec)
-//!   media(selfie result)        → render consent-disclosure{...}
+//!   media(passport capture)     → render media(selfie spec)
+//!   media(selfie capture)       → disclose{...}
 //!   consent-disclosure(true)    → finish(approved)
 //!   consent-disclosure(false)   → finish(rejected)
 //!
 //! A video in the passport's place is the probe of the host's decode: what
 //! decoding it gave is the state, and the walk ends there (`probe_video`).
+//! The `form-probe` prop asks the document in well-known's form instead, and
+//! ends with its reply.
 //!
 //! The reducer is stateless across calls except for the opaque `state`
 //! blob the runtime threads back in. We encode the current step as a
-//! single tag byte — no serde/bincode dependency needed for a 4-state
+//! single tag byte — no serde/bincode dependency needed for a small state
 //! machine. An empty `state` (genesis) is treated as `Start` so the very
 //! first `handle(&[], event::start)` works without a prior write.
 //!
-//! Every capture spec + canonical `display-field` comes from the
-//! well-known plugin (its own texts, the host's icons), of the fields the
-//! policy hands it; the policy authors only its consent reason and its
-//! face-age field, as its own texts and disclosure fields, and labels one
-//! field with the plugin's text, imported by the plugin's slot.
+//! Every capture spec, consent field label and the form come from the
+//! well-known plugin (its own texts, the host's icons); the policy authors
+//! only its consent reason, its face-age field and its form's error, as its
+//! own texts and disclosure fields.
+
+use std::cell::{Cell, RefCell};
 
 wit_bindgen::generate!({
     // wkg vendors the full dependency tree (host / host-capture /
@@ -48,9 +52,8 @@ wit_bindgen::generate!({
 });
 
 // Mints the policy's `disclosure-field-key-ref`s, each a case of its own list:
-// those it hands the well-known helpers, and its own face-age estimate, whose
-// value the host mints too.
-use enclavid::host_disclosure::disclosure::DisplayField;
+// those labelled with well-known's texts, and its own face-age estimate.
+use enclavid::host_disclosure::disclosure::{self, Disclosure, DisclosureSpec, DisplayField};
 use enclavid::host_disclosure::values::text;
 use enclavid_ext::policy::disclosure_fields::{Key as Field, disclosure_field};
 // The policy's own texts.
@@ -60,11 +63,19 @@ use enclavid_ext::policy::i18n::{Key as Text, localized};
 // `Photo` constructor — proving cross-round reload. And the host `video`, whose
 // frames the probe reads, and the `image`s the host decodes a capture into.
 use enclavid::host::media::{Image, Photo, PixelsOptions, Rect, Resize, ResizeMode, Size, Video};
-use enclavid::policy::types::{Action, Capture, Decision, Disclosure, Event, MediaError, Prompt};
-// The well-known plugin (linked at /connect) supplies the capture specs
-// and the canonical KYC `display-field` helpers.
+use enclavid::host_capture::capture;
+use enclavid::host_form::form::OptionStyle;
+use enclavid::host_prompt::prompt::{
+    FieldError, Navigation, NavigationAction, OnInitToken, Prompt,
+};
+use enclavid::policy::types::{Action, Capture, Decision, Event, MediaError};
+// The well-known plugin (linked at /connect) supplies the capture specs, the
+// consent fields' labels, a screen's ready buttons and the form of the
+// document.
 use enclavid::well_known::disclosure_fields as wk;
+use enclavid::well_known::form_fields::Document;
 use enclavid::well_known::photo::{passport, selfie};
+use enclavid::well_known::{buttons, forms};
 // Second plugin (linked at runtime in the hybrid test): its `get()` is
 // `extra-tag`, one of the extra plugin's own texts.
 use enclavid::extra::tag;
@@ -88,10 +99,11 @@ struct TestPolicy;
 // label, capture instruction, guide and icon is owned by the well-known
 // plugin.
 
-/// The name the consent fields are of.
-const HOLDER: &str = "Jane Q. Citizen";
+/// The name the consent fields are of, written with two spaces and a no-break
+/// one: the screen shows it, and seals it, with plain single spaces.
+const HOLDER: &str = "Jane  Q.\u{00A0}Citizen";
 
-// ~500-char value (held by the well-known `address` helper) — well past
+// ~500-char value (labelled by the well-known `address` helper) — well past
 // the consent screen's 200-char collapse threshold, exercising the
 // "Show full (+N chars)" toggle.
 const LONG_ADDRESS: &str = "Block C-42, Phase III, Sapphire Heights Apartments, Plot No. 1284/B (the building with the blue gate next to the old banyan tree), Old Industrial Estate Road, Bandra-Kurla Complex Extension, Mumbai Suburban District, Maharashtra State 400051, India. c/o The Front Desk Manager, 4th Floor, between the elevator lobby and the staircase facing east. Cross street: Junction of MG Road and Linking Road, opposite the Sai Baba Temple. Landmark: behind the Big Bazaar supermarket.";
@@ -109,6 +121,36 @@ const STEP_VIDEO_UNDECODED: u8 = 5;
 /// How live a face is was probed: its score follows (an `f32`, big endian),
 /// or nothing where no face was usable.
 const STEP_LIVENESS: u8 = 6;
+/// The document was asked, in well-known's form.
+const STEP_ASKED: u8 = 7;
+/// The form was answered: [`REPLY_FORM`], the action's key, `:` and the
+/// document picked; [`REPLY_BACK`] or [`REPLY_FORWARD`] follow.
+const STEP_ANSWERED: u8 = 8;
+const REPLY_FORM: u8 = 0;
+const REPLY_BACK: u8 = 1;
+const REPLY_FORWARD: u8 = 2;
+
+/// Every prompt the policy may render, and the error its form may show:
+/// made by `init`, before anything of the session, for `handle` to pick from.
+struct Made {
+    passport: Prompt,
+    selfie: Prompt,
+    document: Prompt,
+    document_error: FieldError,
+}
+
+thread_local! {
+    static MADE: RefCell<Option<Made>> = const { RefCell::new(None) };
+    /// The handle of the token `init` was lent, kept by the `token-kept`
+    /// probe.
+    static KEPT: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// What this round's `init` made.
+fn made() -> Made {
+    MADE.with_borrow_mut(Option::take)
+        .expect("init made the prompts")
+}
 
 /// Decode the step from the opaque state blob. Genesis (empty) ⇒ Start.
 fn step_of(state: &[u8]) -> u8 {
@@ -174,6 +216,22 @@ fn wasi_probe() -> bool {
 fn resets_probe() -> bool {
     enclavid_ext::policy::props::get()
         .resets_probe
+        .unwrap_or(false)
+}
+
+/// The optional `form-probe` prop: ask the document from genesis in
+/// well-known's form. Absent on every real flow.
+fn form_probe() -> bool {
+    enclavid_ext::policy::props::get()
+        .form_probe
+        .unwrap_or(false)
+}
+
+/// The optional `token-kept` prop: keep the token `init` is lent and make a
+/// prompt with it from genesis. Absent on every real flow.
+fn token_kept() -> bool {
+    enclavid_ext::policy::props::get()
+        .token_kept
         .unwrap_or(false)
 }
 
@@ -289,43 +347,81 @@ fn probe_video(video: &Video) -> Vec<u8> {
 }
 
 fn build_consent(age_years: i32) -> Disclosure {
-    // Canonical KYC fields built by the plugin: labels are the plugin's own
-    // texts; the keys (full-name, date-of-birth, …) are THIS policy's
-    // disclosure fields, minted from its own list — the single bandwidth gate
-    // for what reaches the consumer.
-    let mut fields = vec![
-        wk::full_name(disclosure_field(Field::FullName), HOLDER),
-        wk::date_of_birth(disclosure_field(Field::DateOfBirth), "1990-04-12"),
-        wk::nationality(disclosure_field(Field::Nationality), "Utopia"),
-        wk::passport_number(disclosure_field(Field::PassportNumber), "X1234567"),
-        wk::document_expiry(disclosure_field(Field::DocumentExpiry), "2030-01-01"),
-        wk::address(disclosure_field(Field::Address), LONG_ADDRESS),
-    ];
-    // The face-age estimate, disclosed as a POLICY-owned field. Its key isn't
-    // a well-known helper, so the policy mints the `disclosure-field-key-ref`
-    // itself, a case of its own list, plus its own label and its value. Shown
-    // on the consent screen and sealed only on accept (show == seal) — the
-    // sanctioned path for a plugin-computed value to reach the consumer (never
-    // auto-shared).
-    fields.push(DisplayField {
-        key: disclosure_field(Field::EstimatedAge),
-        label: localized(Text::EstimatedAgeLabel),
-        value: text(&age_years.to_string()),
-    });
+    // Canonical KYC fields: labels are well-known's own texts; the keys
+    // (full-name, date-of-birth, …) are THIS policy's disclosure fields,
+    // minted from its own list — the single bandwidth gate for what reaches
+    // the consumer. The face-age estimate is a POLICY-owned field, with its
+    // own label: shown on the consent screen and sealed only on accept
+    // (show == seal) — the sanctioned path for a plugin-computed value to
+    // reach the consumer (never auto-shared).
+    let parts: Vec<_> = [
+        (Field::FullName, wk::full_name(), HOLDER.to_string()),
+        (Field::DateOfBirth, wk::date_of_birth(), "1990-04-12".into()),
+        (Field::Nationality, wk::nationality(), "Utopia".into()),
+        (
+            Field::PassportNumber,
+            wk::passport_number(),
+            "X1234567".into(),
+        ),
+        (
+            Field::DocumentExpiry,
+            wk::document_expiry(),
+            "2030-01-01".into(),
+        ),
+        (Field::Address, wk::address(), LONG_ADDRESS.into()),
+        (
+            Field::EstimatedAge,
+            localized(Text::EstimatedAgeLabel),
+            age_years.to_string(),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, label, value)| (disclosure_field(key), label, text(&value)))
+    .collect();
     let reason = localized(Text::ConsentReason);
-    Disclosure {
-        fields,
-        reason,
-        // The requester comes from the EXTRA plugin (`tag::get()` →
-        // `extra-tag`), one of the extra plugin's own texts. This policy has
-        // an `extra-tag` too, with a text of its own, so the plugin's slot,
-        // served from the plugin's catalog, yields the plugin's text here —
-        // a first match across catalogs would leak the policy's.
-        requester: tag::get(),
-    }
+    // The requester comes from the EXTRA plugin (`tag::get()` →
+    // `extra-tag`), one of the extra plugin's own texts. This policy has an
+    // `extra-tag` too, with a text of its own, so the plugin's slot, served
+    // from the plugin's catalog, yields the plugin's text here — a first match
+    // across catalogs would leak the policy's.
+    let requester = tag::get();
+    disclosure::create(&DisclosureSpec {
+        fields: parts
+            .iter()
+            .map(|(key, label, value)| DisplayField { key, label, value })
+            .collect(),
+        reason: Some(&reason),
+        requester: &requester,
+        back: None,
+    })
 }
 
 impl Guest for TestPolicy {
+    fn init(token: &OnInitToken) {
+        let back = buttons::back();
+        let skip = buttons::skip();
+        let document = forms::document_type(
+            token,
+            &[Document::Passport, Document::IdCard],
+            OptionStyle::Cards,
+            Some(&Navigation {
+                back: Some(&back),
+                forward: Some(&skip),
+            }),
+        );
+        let error = localized(Text::DocumentError);
+        let document_error = FieldError::new(token, &document, "document-type", &error);
+        if token_kept() {
+            KEPT.set(Some(token.handle()));
+        }
+        MADE.set(Some(Made {
+            passport: capture::create(token, passport(), None),
+            selfie: capture::create(token, selfie(), None),
+            document,
+            document_error,
+        }));
+    }
+
     fn handle(state: Vec<u8>, event: Event) -> (Vec<u8>, Action) {
         match (step_of(&state), event) {
             // Genesis → ask for the passport photo page. When the props
@@ -335,6 +431,16 @@ impl Guest for TestPolicy {
             // what the round's clocks and randomness read; absent both this is
             // the normal 1-byte step.
             (STEP_START, Event::Start) => {
+                if form_probe() {
+                    return (state_at(STEP_ASKED), Action::Render(made().document));
+                }
+                if let Some(handle) = KEPT.get() {
+                    // The token `init` was lent, past its return: the prompt
+                    // it makes traps the round.
+                    let token = unsafe { OnInitToken::from_handle(handle) };
+                    let _prompt = capture::create(&token, passport(), None);
+                    core::mem::forget(token);
+                }
                 let state = match bloat_bytes() {
                     Some(n) => vec![0u8; n],
                     None if wasi_probe() => probe_state(),
@@ -343,31 +449,61 @@ impl Guest for TestPolicy {
                         .to_vec(),
                     None => state_at(STEP_AWAIT_PASSPORT),
                 };
-                (state, Action::Render(Prompt::Media(passport())))
+                (state, Action::Render(made().passport))
             }
+
+            // The form answered: an ID card shows it again, with the error
+            // `init` made for it and the answer given; any other document, or
+            // a press of one of its buttons, is the state.
+            (STEP_ASKED, Event::Form(submission)) => {
+                let Some((_, value)) = submission
+                    .values
+                    .into_iter()
+                    .find(|(key, _)| key == "document-type")
+                else {
+                    return (state, Action::Finish(Decision::Rejected));
+                };
+                let picked = value.selected();
+                if picked == "id-card" {
+                    let made = made();
+                    let again = made
+                        .document
+                        .with_errors(&[&made.document_error])
+                        .with_values(&[&value]);
+                    return (state_at(STEP_ASKED), Action::Render(again));
+                }
+                let mut state = vec![STEP_ANSWERED, REPLY_FORM];
+                state.extend(submission.action.as_bytes());
+                state.push(b':');
+                state.extend(picked.as_bytes());
+                (state, Action::Finish(Decision::Review))
+            }
+            (STEP_ASKED, Event::Navigation(NavigationAction::Back)) => (
+                vec![STEP_ANSWERED, REPLY_BACK],
+                Action::Finish(Decision::Review),
+            ),
+            (STEP_ASKED, Event::Navigation(NavigationAction::Forward)) => (
+                vec![STEP_ANSWERED, REPLY_FORWARD],
+                Action::Finish(Decision::Review),
+            ),
 
             // Passport captured → validate the capture, then ask for the
             // selfie. Exercises the host-owned `blob` resource: the pixels
             // live host-side, so the policy is a pure router. We stash the
             // photo's hash in `state` — the host has already sealed the photo
             // into its blob store — to rehydrate it on the selfie round. Only
-            // the hash lives in state; the pixels never do. A capture without
-            // a photo is retryable.
-            (STEP_AWAIT_PASSPORT, Event::Media(Ok(captures))) => match captures.first() {
-                Some(Capture::Photo(capture)) => {
+            // the hash lives in state; the pixels never do.
+            (STEP_AWAIT_PASSPORT, Event::Media(Ok(capture))) => match capture {
+                Capture::Photo(capture) => {
                     // Stash the photo's content `hash` (a hex string) after the
                     // step tag. Only the opaque token lives in state — never pixels.
                     let mut next = vec![STEP_AWAIT_SELFIE];
                     next.extend_from_slice(capture.photo.hash().as_bytes());
-                    (next, Action::Render(Prompt::Media(selfie())))
+                    (next, Action::Render(made().selfie))
                 }
-                Some(Capture::Video(capture)) => (
+                Capture::Video(capture) => (
                     probe_video(&capture.video),
                     Action::Finish(Decision::Review),
-                ),
-                _ => (
-                    state_at(STEP_AWAIT_PASSPORT),
-                    Action::Finish(Decision::RejectedRetryable),
                 ),
             },
 
@@ -376,10 +512,8 @@ impl Guest for TestPolicy {
             // host): face-detect locates the `face`, face-age pulls its crop
             // via `pixels` and estimates. The policy just threads the handles.
             // `none` at any step (undecodable / no face / model failure) →
-            // retake. The age threshold is the policy's call (buffer +
-            // document escalation) and lands with the real flow; here the
-            // image → detect → estimate chain is what's exercised.
-            (STEP_AWAIT_SELFIE, Event::Media(Ok(captures))) => {
+            // retake.
+            (STEP_AWAIT_SELFIE, Event::Media(Ok(capture))) => {
                 // Rehydrate the passport photo stashed last round from its hash
                 // (the bytes after the step tag). The constructor returns a
                 // COLD handle (no load yet); reading `bytes()` is what
@@ -395,9 +529,9 @@ impl Guest for TestPolicy {
                 // face-detect locates the `face`, face-age reads its crop and
                 // estimates — or, on the probe, face-liveness reads its crops.
                 // The policy threads the handles.
-                let image = match captures.first() {
-                    Some(Capture::Photo(capture)) => capture.photo.image(),
-                    _ => None,
+                let image = match capture {
+                    Capture::Photo(capture) => capture.photo.image(),
+                    Capture::Video(_) => None,
                 };
                 let found = image
                     .as_ref()
@@ -411,9 +545,7 @@ impl Guest for TestPolicy {
                 match age {
                     Some(est) => (
                         state_at(STEP_AWAIT_CONSENT),
-                        Action::Render(Prompt::ConsentDisclosure(build_consent(
-                            est.age.round() as i32
-                        ))),
+                        Action::Disclose(build_consent(est.age.round() as i32)),
                     ),
                     None => (
                         state_at(STEP_AWAIT_SELFIE),

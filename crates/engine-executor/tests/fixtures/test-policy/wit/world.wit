@@ -2,11 +2,14 @@ package enclavid:test-policy@0.1.0;
 
 world policy {
     // Canonical KYC building blocks from the well-known plugin: pre-baked
-    // capture flows and `display-field` helpers. Satisfied at /connect via
-    // runtime composition — the consumer pins the plugin's `impl_ref` in
+    // capture specs, the consent fields' labels, a screen's ready buttons and
+    // the form of the document. Satisfied at /connect via runtime
+    // composition — the consumer pins the plugin's `impl_ref` in
     // POST /sessions; the policy carries only these imports.
-    import enclavid:well-known/photo@0.1.0;
-    import enclavid:well-known/disclosure-fields@0.1.0;
+    import enclavid:well-known/photo@0.2.0;
+    import enclavid:well-known/disclosure-fields@0.2.0;
+    import enclavid:well-known/buttons@0.2.0;
+    import enclavid:well-known/forms@0.2.0;
 
     // A second plugin, imported to exercise HYBRID composition: baked
     // into no core, linked at runtime on top of a pre-fused (policy +
@@ -18,7 +21,7 @@ world policy {
     // locates the `face` in it; face-age reads its crop and estimates. The
     // policy threads image → detect → estimate, handing the face over as the
     // same record of each plugin's own package.
-    import enclavid:face-detect/detect@0.1.0;
+    import enclavid:face-detect/detect@0.1.1;
 
     // The face-age plugin: a real image + face consumer. No texts of its
     // own, so no slot.
@@ -30,18 +33,18 @@ world policy {
     import enclavid:face-liveness/video@0.1.0;
 
     // The policy's slot, `enclavid-ext:policy` (`ext/`): its own texts; its
-    // disclosure fields, those it hands the well-known helpers and its OWN
-    // face-age estimate, which no helper covers; and the props the session
-    // was created with, as the record this policy declares.
-    // Capture and consent are driven by the `action` the policy returns from
-    // `handle` (`render(prompt::media)` / `render(prompt::consent-disclosure)`),
-    // not by suspending host imports.
+    // disclosure fields, those it labels with well-known's texts and its OWN
+    // face-age estimate; and the props the session was created with, as the
+    // record this policy declares.
     import enclavid-ext:policy/i18n@0.1.0;
     import enclavid-ext:policy/disclosure-fields@0.1.0;
     import enclavid-ext:policy/props@0.1.0;
-    // The value of its own field, as the host mints it.
-    import enclavid:host-disclosure/values@0.1.0;
+    // The captures `init` makes; the consent screen `handle` makes, and its
+    // fields' values, as the host mints them.
+    import enclavid:host-capture/capture@0.2.0;
+    import enclavid:host-disclosure/disclosure@0.2.0;
+    import enclavid:host-disclosure/values@0.2.0;
     // How many times the session was started over, as the platform counts it.
     import enclavid:host-session/session@0.1.0;
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }

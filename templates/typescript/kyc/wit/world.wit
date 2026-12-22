@@ -8,15 +8,24 @@ package local:policy@0.1.0;
 // To use another plugin, import its interfaces here and run `npm run types`,
 // which fetches its WIT into `deps/`.
 world policy {
-    import enclavid:well-known/photo@0.1.0;
-    import enclavid:well-known/disclosure-fields@0.1.0;
+    // The document form, the captures' specs, a back button and the consent
+    // screen's labels, all well-known's.
+    import enclavid:well-known/forms@0.2.0;
+    import enclavid:well-known/photo@0.2.0;
+    import enclavid:well-known/buttons@0.2.0;
+    import enclavid:well-known/disclosure-fields@0.2.0;
+    // The prompts `init` makes of the specs, and the consent screen `handle`
+    // makes, with its fields' values.
+    import enclavid:host-capture/capture@0.2.0;
+    import enclavid:host-disclosure/disclosure@0.2.0;
+    import enclavid:host-disclosure/values@0.2.0;
     import enclavid-ext:policy/i18n@0.1.0;
     import enclavid-ext:policy/disclosure-fields@0.1.0;
     import enclavid-ext:policy/props@0.1.0;
     // The round's randomness, which `@enclavid/policy-quickjs` serves
     // `Math.random` and `crypto.getRandomValues` from.
     import wasi:random/random@0.2.12;
-    export enclavid:policy/policy@0.1.0;
+    export enclavid:policy/policy@0.2.0;
 }
 
 // The policy's slot: what the host serves this policy, of types that are its
@@ -37,9 +46,10 @@ package enclavid-ext:policy@0.1.0 {
     }
 
     // The fields the consent screen may name: every field the consumer may
-    // receive, by its key. `disclosure-field` mints the field of a case, which
-    // a well-known helper then labels. `enclavid policy embed` writes the list
-    // into the policy, and the applicant is shown how long it is.
+    // receive, by its key. `disclosure-field` mints the key of a case, which
+    // the screen shows with a label, a well-known one or the policy's own.
+    // `enclavid policy embed` writes the list into the policy, and the
+    // applicant is shown how long it is.
     interface disclosure-fields {
         use enclavid:host/refs@0.1.0.{disclosure-field-key-ref};
 

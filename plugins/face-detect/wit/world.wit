@@ -3,8 +3,10 @@ package enclavid-ext:face-detect@0.1.0;
 /// A detector whose model the host runs: the model's graph is a layer beside
 /// the component — named for the function of its slot that hands the model
 /// out — and only the frame, at the model's side, leaves the sandbox, to that
-/// model, in a process of its own.
+/// model, in a process of its own. The ovals of the guides are as wide for
+/// their height as the host says.
 world with-models {
-    include enclavid:face-detect/face-detect@0.1.0;
+    include enclavid:face-detect/face-detect@0.1.1;
+    import enclavid:host-capture/constants@0.1.0;
     import models;
 }

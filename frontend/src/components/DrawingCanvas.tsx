@@ -27,14 +27,26 @@ export function DrawingCanvas({ onPoint, className, hint }: Props) {
     if (!canvas) return;
 
     // Match canvas pixel size to its CSS size × devicePixelRatio so
-    // strokes render crisp on high-DPR displays. Re-fit on resize.
+    // strokes render crisp on high-DPR displays. Re-fit on resize, the
+    // strokes so far kept, centred: a canvas given a new size is cleared.
     const fit = () => {
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
+      const kept = document.createElement("canvas");
+      kept.width = canvas.width;
+      kept.height = canvas.height;
+      if (kept.width && kept.height) kept.getContext("2d")?.drawImage(canvas, 0, 0);
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
       const ctx = canvas.getContext("2d");
       if (ctx) {
+        if (kept.width && kept.height) {
+          ctx.drawImage(
+            kept,
+            Math.round((canvas.width - kept.width) / 2),
+            Math.round((canvas.height - kept.height) / 2),
+          );
+        }
         ctx.scale(dpr, dpr);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";

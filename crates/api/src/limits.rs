@@ -19,19 +19,30 @@
 // ----- HTTP / multipart body caps -----
 
 /// Body-limit applied to `/api/v1/sessions/{id}/input/{slot_id}` (multipart).
-/// Headroom for the largest legitimate payload: a capture for every step of
-/// one media spec — a photo a few hundred KB, a video of some seconds about
-/// a megabyte — plus multipart overhead. Enforced via axum's
-/// `DefaultBodyLimit::max(...)` at the route layer so handler logic
-/// stays free of byte arithmetic. Bounded from above by the one remoc item
-/// the captures then travel in — see the wire assertion below.
+/// Headroom for the largest legitimate payload: one capture — a photo a few
+/// hundred KB, a video of some seconds about a megabyte — plus multipart
+/// overhead. Enforced via axum's `DefaultBodyLimit::max(...)` at the route
+/// layer so handler logic stays free of byte arithmetic. Bounded from above
+/// by the one remoc item the capture then travels in — see the wire
+/// assertion below.
 pub const APPLICANT_INPUT_BODY_LIMIT: usize = 12 * 1024 * 1024;
 
-/// The most bytes of a video step's `guides` part: where the page saw each of
-/// the step's guides held, as JSON pairs of frame indices — at most
+/// How long past a timed capture's limit what the page recorded may still be
+/// arriving: the page sends a video only once its recording ends, and a
+/// minute of one is some megabytes on a phone's connection. The capture must
+/// be whole by then, whenever its request began.
+pub const UPLOAD_GRACE_MS: u64 = 30_000;
+
+/// The most bytes of a video capture's `guides` part: where the page saw each
+/// of the prompt's guides held, as JSON pairs of frame indices — at most
 /// [`engine_types::limits::MAX_VIDEO_GUIDES`] of them, a couple of dozen
 /// bytes each.
 pub const MAX_GUIDES_PART_BYTES: usize = 1024;
+
+/// The most bytes of a form's `values` part: each field's answer by its key, as
+/// JSON. Answers past it could not fit what a session keeps
+/// ([`engine_types::limits::MAX_ANSWERS_BYTES`]), however they encode.
+pub const MAX_FORM_VALUES_BYTES: usize = 4 * engine_types::limits::MAX_ANSWERS_BYTES;
 
 // ----- The consumer's props -----
 
@@ -106,19 +117,19 @@ const _: () = assert!(
     "a legal applicant body can exceed the media budget the worker will accept"
 );
 
-/// What a request carries besides the captures and the round's state frame: the
-/// seal on each capture and on the state, the metadata written with them, CBOR
+/// What a request carries besides the capture and the round's state frame: the
+/// seal on the capture and on the state, the metadata written with them, CBOR
 /// framing.
 const WIRE_HEADROOM: usize = 1024 * 1024;
 
 /// The most a round's write to the storage-CVM holds at its bounds: the largest
-/// captures, this process's state frame, and what rides beside them.
+/// capture, this process's state frame, and what rides beside them.
 ///
-/// The largest captures, with the state frame, travel as ONE remoc item twice: in
+/// The largest capture, with the state frame, travels as ONE remoc item twice: in
 /// the run request to the execution-worker
 /// (`engine_rpc::largest_run_request_bytes`), and in the round's write. An item
 /// past the limit is refused, and remoc closes the channel it was refused on for
-/// good — every later call on that leg fails until it is redialled. So captures
+/// good — every later call on that leg fails until it is redialled. So a capture
 /// api admits must fit beside the frame on every leg a round crosses, or the 413
 /// the applicant should have had becomes a dropped leg: api boots only where its
 /// own leg item holds both, and takes a leg only where its peer's does. Each
@@ -138,16 +149,5 @@ const _: () = assert!(
         + session_types::state_frame_for(engine_types::limits::STATE_MAX_FLOOR_BYTES)
         + WIRE_HEADROOM
         <= remoc::rch::DEFAULT_MAX_ITEM_SIZE,
-    "the largest captures with the state frame no longer fit one remoc item"
-);
-// The capture COUNT has no derivation to check, which is the gap it exists to
-// close: an empty multipart part costs only its framing, so a legal body admits
-// parts by the hundred thousand. This asserts the opposite direction from the
-// three above — that the cap still BINDS, i.e. is well below what a legal body
-// could carry at some tens of bytes a part. A count raised past that would be
-// decoration.
-const _: () = assert!(
-    engine_types::limits::MAX_CAPTURE_STEPS > 0
-        && engine_types::limits::MAX_CAPTURE_STEPS * 32 < APPLICANT_INPUT_BODY_LIMIT,
-    "the capture count cap no longer binds — a legal body cannot reach it"
+    "the largest capture with the state frame no longer fits one remoc item"
 );

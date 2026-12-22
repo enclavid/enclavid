@@ -1,11 +1,14 @@
-package enclavid:host-capture@0.1.0;
+package enclavid:host-capture@0.2.0;
 
-/// The numbers the page draws guides by, which the host serves.
-@since(version = 0.1.0)
+/// The numbers the page draws guides by, which the host serves. Functions
+/// alone, the same in every line of this package, so the host serves this
+/// interface for each of them: a plugin that reads the guides by it is not
+/// built again for a new line.
+@since(version = 0.2.0)
 interface constants {
     /// The width over the height of every oval the page draws: an `oval`
     /// guide's, and the one around the face of a `face` or `face-flashes`
     /// guide.
-    @since(version = 0.1.0)
+    @since(version = 0.2.0)
     oval-aspect: func() -> f32;
 }

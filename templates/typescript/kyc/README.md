@@ -4,12 +4,13 @@ A policy decides what an applicant is asked and what the session ends with. It
 runs inside the enclave, in a sandbox, as a WebAssembly component — this one
 built with `componentize-qjs`, which embeds the QuickJS engine.
 
-This one walks the steps of a KYC — the passport, a selfie, and a consent
-screen — but is not a whole one. It does not:
+This one walks the steps of a KYC — the document the applicant picks, a
+passport or an ID card, photographed; a selfie; and a consent screen — but is
+not a whole one. It does not:
 
-- read the passport: the fields it discloses are fixed sample values;
-- check that the passport is genuine, not forged or altered;
-- match the selfie's face to the passport's photo;
+- read the document: the fields it discloses are fixed sample values;
+- check that the document is genuine, not forged or altered;
+- match the selfie's face to the document's photo;
 - screen the applicant against sanctions lists.
 
 ## Build
@@ -60,9 +61,10 @@ Open the applicant link it prints; `npx enclavid session get <id>` and
 
 ## What is where
 
-- `src/policy.ts` — the policy. Its state is a value of its own type; see
-  `definePolicy` and `withStart` in `@enclavid/policy`. Its first import,
-  `@enclavid/policy-quickjs`, fills in what QuickJS lacks; see below.
+- `src/policy.ts` — the policy. `init` makes its prompts, and `start` and
+  `handle` take its rounds over a state of its own type; see `definePolicy` in
+  `@enclavid/policy`. Its first import, `@enclavid/policy-quickjs`, fills in
+  what QuickJS lacks; see below.
 - `wit/world.wit` — what the policy imports (the host's interfaces and plugins')
   and exports, and its slot, `enclavid-ext:policy`: the keys of its texts; the
   fields it may disclose to the consumer, on the applicant's consent; and the
@@ -106,11 +108,11 @@ may show them too: import the slot's `i18n` and run `npm run types`, which
 fetches the slot's WIT:
 
 ```wit
-import enclavid-ext:well-known/i18n@0.1.0;
+import enclavid-ext:well-known/i18n@0.1.1;
 ```
 
 ```ts
-import { localized as wellKnown } from "enclavid-ext:well-known/i18n@0.1.0";
+import { localized as wellKnown } from "enclavid-ext:well-known/i18n@0.1.1";
 
 wellKnown("nationality-label");
 ```
@@ -131,17 +133,26 @@ text a key.
 
 Every field the consumer may receive is named by a key the policy lists, a
 case of the `key` in `enclavid-ext:policy/disclosure-fields`, in
-`wit/world.wit`. `disclosureField` makes the field of a key, and a well-known
-helper labels it — by convention the helper of its name:
+`wit/world.wit`. The consent screen shows each field by its key, a label and
+a value: `disclosureField` makes the key, a well-known helper the label — by
+convention the helper of its name — and `text` of
+`enclavid:host-disclosure/values` the value:
 
 ```ts
+import { text } from "enclavid:host-disclosure/values@0.2.0";
+import * as labels from "enclavid:well-known/disclosure-fields@0.2.0";
 import { disclosureField } from "enclavid-ext:policy/disclosure-fields@0.1.0";
 
-fields.fullName(disclosureField("full-name"), "Jane Q. Citizen");
+const field = {
+  key: disclosureField("full-name"),
+  label: labels.fullName(),
+  value: text("Jane Q. Citizen"),
+};
 ```
 
-A field of the policy's own is a `display-field` it builds itself, with
-`disclosureField` and a text of its own as the label.
+A field no well-known helper is for takes a text of the policy's own as its
+label. `handle` makes the screen with `create` of
+`enclavid:host-disclosure/disclosure`, its fields, reason and requester.
 
 The list is the most a field's key can say to the consumer, so list only the
 fields the policy discloses.

@@ -13,7 +13,9 @@
 //!
 //! ```text
 //! runner/      ← Executor + RunStatus; WIT⇄domain conversions +
-//!                media/consent validation
+//!                media validation
+//! prompt, form, disclosure ← what a policy shows: the prompts `init` makes,
+//!                the answers forms get, the consent screen `handle` makes
 //! embedded/    ← `enclavid:embedded/*` ref registry (EmbeddedRegistry) +
 //!                the ref resource reps. Section parsing / hashing is in
 //!                engine-compiler.
@@ -53,11 +55,14 @@ pub fn compat_token() -> String {
         wasmtime::ModuleVersionStrategy::WasmtimeVersion.as_str()
     )
 }
+mod disclosure;
+mod form;
 mod image;
 mod listener;
 mod media;
 mod media_store;
 mod models;
+mod prompt;
 mod props;
 mod round;
 mod runner;
@@ -121,22 +126,39 @@ wasmtime::component::bindgen!({
             import enclavid:host/media@0.1.0;
             import enclavid:host/tensors@0.1.0;
             import enclavid:host-session/session@0.1.0;
-            import enclavid:host-capture/constants@0.1.0;
-            import enclavid:host-disclosure/values@0.1.0;
-            export enclavid:policy/policy@0.1.0;
+            import enclavid:host-prompt/prompt@0.1.0;
+            import enclavid:host-capture/capture@0.2.0;
+            import enclavid:host-capture/constants@0.2.0;
+            import enclavid:host-form/form@0.1.0;
+            import enclavid:host-form/text-input@0.1.0;
+            import enclavid:host-form/textarea@0.1.0;
+            import enclavid:host-form/email-input@0.1.0;
+            import enclavid:host-form/phone-input@0.1.0;
+            import enclavid:host-form/number-input@0.1.0;
+            import enclavid:host-form/date-picker@0.1.0;
+            import enclavid:host-form/checkbox@0.1.0;
+            import enclavid:host-form/radio-group@0.1.0;
+            import enclavid:host-form/checkbox-group@0.1.0;
+            import enclavid:host-form/dropdown@0.1.0;
+            import enclavid:host-disclosure/disclosure@0.2.0;
+            import enclavid:host-disclosure/values@0.2.0;
+            export enclavid:policy/policy@0.2.0;
         }
     "#,
     // WASI is not in this world: it is linked from wasmtime-wasi's own
     // bindings, see `round`. Nor are the icons, served at whatever version a
-    // component imports them: see `runner::register_icons`. Nor the slots'
-    // texts and the policy's disclosure fields, whose types are the
+    // component imports them: see `runner::register_icons`. Nor the constants
+    // of host-capture's earlier lines: see `runner::register_constants`. Nor
+    // the slots' texts and the policy's disclosure fields, whose types are the
     // components' own: see `runner::register_slots` and
     // `runner::register_disclosure_fields`.
     path: [
         "../../wit/host",
         "../../wit/host-session",
+        "../../wit/host-prompt",
         "../../wit/host-capture",
         "../../wit/host-disclosure",
+        "../../wit/host-form",
         "../../wit/policy",
     ],
     imports: { default: async | trappable },
@@ -157,6 +179,15 @@ wasmtime::component::bindgen!({
         "enclavid:host/media.photo": crate::media::PhotoRep,
         "enclavid:host/media.video": crate::media::VideoRep,
         "enclavid:host/media.image": crate::image::ImageRep,
+        // A prompt, a field, an answer and a consent screen each hold what
+        // they show resolved, as the refs do, so a rendered one needs no
+        // handle read again.
+        "enclavid:host-prompt/prompt.on-init-token": crate::prompt::OnInitTokenRep,
+        "enclavid:host-prompt/prompt.prompt": crate::prompt::PromptRep,
+        "enclavid:host-prompt/prompt.field-value": crate::prompt::FieldValueRep,
+        "enclavid:host-prompt/prompt.field-error": crate::prompt::FieldErrorRep,
+        "enclavid:host-form/form.field": crate::form::FieldRep,
+        "enclavid:host-disclosure/disclosure.disclosure": crate::disclosure::DisclosureRep,
         // A model's tensors, each element type a resource and a Rust type of
         // its own (`tensors`): one served for another would be one type.
         "enclavid:host/tensors.tensor-f32": crate::tensors::TensorF32,

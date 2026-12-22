@@ -1,38 +1,45 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
+  BarInstruction,
+  CAMERA_BUTTON,
   GuideOverlay,
   ShutterButton,
+  SwitchCameraButton,
+  TurnAsk,
+  cameraBar,
+  cameraCard,
   cameraConstraints,
   cameraError,
   facesApplicant,
   haptic,
+  hasTwoCameras,
   hintText,
+  otherCamera,
   pictureSize,
   shapeText,
+  useCameraLayoutNudge,
   useFrameBox,
   useHoldFill,
+  useTurnAsk,
 } from "@/components/camera";
+import { Card } from "@/components/Frame";
 import { Button } from "@/components/ui/button";
 import { type Detector, loadDetector } from "@/lib/faces";
 import { type Box, Head, type Hint, faceBox, hintFor, moved } from "@/lib/guides";
+import { useTopSide } from "@/lib/orientation";
 import { cn } from "@/lib/utils";
-import type { PhotoStep } from "@/types";
+import type { PhotoSpec } from "@/types";
 
 type Props = {
   /// Header shown at the top of the capture screen — describes
   /// the artifact as a whole (e.g. "Your passport", "Holder A's ID").
   promptLabel: string;
-  /// One photo step of the artifact's capture sequence. Drives camera
-  /// facing, the overlay guide, the per-step hint label and whether the photo
-  /// is reviewed.
-  step: PhotoStep;
-  /// One-based step index plus total — surfaced in the hint as
-  /// "Step N of M" when M > 1.
-  stepNumber: number;
-  totalSteps: number;
-  /// Fired once the user keeps the photo — at once where the step has no
-  /// review screen: the one frame shown, JPEG-encoded — what is shown is what
-  /// is sent.
+  /// The photo asked. Drives camera facing, the overlay guide, the hint
+  /// label and whether the photo is reviewed.
+  spec: PhotoSpec;
+  /// Fired once the user keeps the photo — at once where it has no review
+  /// screen: the one frame shown, JPEG-encoded — what is shown is what is
+  /// sent.
   onCapture: (photo: Blob) => void;
   /// True while the parent is submitting the capture. Disables both
   /// Retake and Use-photo buttons so the user can't double-tap or
@@ -41,8 +48,14 @@ type Props = {
   /// error the parent flips it back to false and the buttons
   /// re-enable for retry.
   sending?: boolean;
-  /// Optional cancel callback for permission-denied flows etc.
+  /// Leave the camera for the screen before it, offered on the camera and
+  /// where the camera fails.
   onCancel?: () => void;
+  /// What the applicant may do where the camera does not open: continue on
+  /// another device.
+  instead?: ReactNode;
+  /// Whether the time left is shown over the top of the camera.
+  timed?: boolean;
 };
 
 type Phase = "initializing" | "streaming" | "taking" | "preview" | "error";
@@ -60,26 +73,33 @@ const STILL_SHIFT = 0.1;
 const LOOK_MS = 1000 / 15;
 /// What a face guide asks.
 const FACE_TEXT = "Fit your face in the oval";
+/// How a photo without a shutter is taken, on the bar under the instruction.
+const TAKEN_TEXT = "The photo is taken when your face fills the oval";
 
 export function MediaCapture({
   promptLabel,
-  step,
-  stepNumber,
-  totalSteps,
+  spec,
   onCapture,
   sending = false,
   onCancel,
+  instead,
+  timed = false,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Held otherwise than the capture asks: asked to turn, and no photo is
+  // taken until the device turns or the applicant goes on as it is.
+  const turnAsk = useTurnAsk(spec.orientations);
+  // A phone held sideways has its bar beside the picture, at its bottom.
+  const topSide = useTopSide();
   // Set from the "Use photo" tap until the parent's submit ends without a new
-  // step — through the moment before the parent's `sending` turns on. The ref
-  // turns a second tap away at once; the state shows the first one taken.
+  // screen — through the moment before the parent's `sending` turns on. The
+  // ref turns a second tap away at once; the state shows the first one taken.
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const wasSending = useRef(false);
   useEffect(() => {
-    // The submit ended and this step is still on screen — it failed, and the
-    // same photo may be sent again or retaken.
+    // The submit ended and this capture is still on screen — it failed, and
+    // the same photo may be sent again or retaken.
     if (wasSending.current && !sending) {
       busyRef.current = false;
       setBusy(false);
@@ -102,10 +122,15 @@ export function MediaCapture({
   // view turns: the photo is drawn from the stream as the camera sees it,
   // and the photo to review is the one that is sent.
   const [mirrored, setMirrored] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string>("");
+  // The camera on screen: the one asked, or the other once the applicant
+  // switched; and whether the device has both, where switching is allowed.
+  const [facing, setFacing] = useState(spec.camera);
+  const [twoCameras, setTwoCameras] = useState(false);
+  // What went wrong, and whether it was the camera that did not open.
+  const [error, setError] = useState({ message: "", camera: false });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const frame = useFrameBox(videoRef);
-  const guide = step.guide;
+  const frame = useFrameBox(videoRef, attempt);
+  const guide = spec.guide;
   const face = guide?.kind === "face" ? guide : null;
   const readsFace = face !== null;
   // The face detector, for a face guide: `undefined` while it loads, `null`
@@ -146,14 +171,14 @@ export function MediaCapture({
     void (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(
-          cameraConstraints(step.camera),
+          cameraConstraints(facing),
         );
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        setMirrored(facesApplicant(stream, step.camera));
+        setMirrored(facesApplicant(stream, facing));
 
         const video = videoRef.current;
         if (!video) return;
@@ -161,10 +186,15 @@ export function MediaCapture({
         await video.play();
 
         setPhase("streaming");
+        if (spec.camera_switch) {
+          void hasTwoCameras().then((two) => {
+            if (!cancelled) setTwoCameras(two);
+          });
+        }
       } catch (e) {
         if (cancelled) return;
         setPhase("error");
-        setErrorMsg(cameraError(e));
+        setError({ message: cameraError(e), camera: true });
       }
     })();
 
@@ -174,7 +204,7 @@ export function MediaCapture({
       streamRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt, step.camera, detector]);
+  }, [attempt, facing, detector]);
 
   useEffect(() => {
     return () => {
@@ -184,9 +214,9 @@ export function MediaCapture({
 
   // A face guide: the applicant's face read against its oval, and the photo
   // taken once it has held still there for a moment: the sharpest frame of
-  // that moment.
+  // that moment. Not while the device is asked to turn.
   useEffect(() => {
-    if (phase !== "streaming" || !face || !detector) return;
+    if (phase !== "streaming" || !face || !detector || turnAsk.ask) return;
     const head = new Head();
     let stopped = false;
     // Since when the face has held still in the oval, its box at the last
@@ -244,7 +274,7 @@ export function MediaCapture({
       stopped = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, detector, mirrored]);
+  }, [phase, detector, mirrored, turnAsk.ask]);
 
   /// Take the photo: `frame`, a frame the page picked, drawn at the photo's
   /// size; none: the camera's frame now.
@@ -266,7 +296,7 @@ export function MediaCapture({
       const ctx = canvas.getContext("2d");
       if (!ctx) {
         setPhase("error");
-        setErrorMsg("Could not capture the photo.");
+        setError({ message: "Could not capture the photo.", camera: false });
         return;
       }
       ctx.drawImage(video, 0, 0, width, height);
@@ -277,7 +307,7 @@ export function MediaCapture({
     );
     if (!photo) {
       setPhase("error");
-      setErrorMsg("Capture failed. Please retry.");
+      setError({ message: "Capture failed. Please retry.", camera: false });
       return;
     }
     photoRef.current = photo;
@@ -292,7 +322,7 @@ export function MediaCapture({
     setPhase("preview");
     // With no review screen the photo is sent as taken; the preview stays
     // while it is sent, and its buttons come back if the send fails.
-    if (step.review_hint === null) keep();
+    if (spec.review_hint === null) keep();
   }
 
   function retake() {
@@ -306,6 +336,11 @@ export function MediaCapture({
     setHeldAt(null);
     setPhase("initializing");
     setAttempt((a) => a + 1);
+  }
+
+  function switchCamera() {
+    setFacing(otherCamera);
+    retake();
   }
 
   function keep() {
@@ -322,13 +357,7 @@ export function MediaCapture({
   }
 
   const showCamera = phase === "streaming" || phase === "taking";
-  const stepText = step.label;
-  const promptText = promptLabel;
-  const stepHint =
-    totalSteps > 1
-      ? `Step ${stepNumber} of ${totalSteps}. ${stepText}`
-      : stepText;
-  const lastStep = stepNumber === totalSteps;
+  useCameraLayoutNudge(videoRef, showCamera);
   const instruction =
     guide?.kind === "shape"
       ? shapeText(guide.shape, guide.label)
@@ -337,21 +366,44 @@ export function MediaCapture({
           ? FACE_TEXT
           : hintText(hint, FACE_TEXT)
         : null;
+  // A photo without a shutter leaves the picture to the face: its title and
+  // step in the corner, the instruction on the bar.
+  const textOnBar = auto;
+  // Upright, every photo has its title and step in the corner, and what to do
+  // on the bar: above the buttons where the shutter or the review holds its
+  // middle.
+  const upright = topSide === null;
+  const rowAbove = !upright
+    ? null
+    : showCamera
+      ? textOnBar
+        ? null
+        : instruction
+      : phase === "preview"
+        ? spec.review_hint
+        : null;
+
+  // Under the time left, where it is shown.
+  const top = timed ? "top-13.5" : "top-5";
+  const title = (place: string) => (
+    <div className={cn("pointer-events-none absolute flex flex-col gap-1.5", place)}>
+      <p className="text-xs tracking-wide text-white/80 uppercase">{promptLabel}</p>
+      <p className="rounded-lg bg-black/60 px-3 py-2 text-sm">{spec.label}</p>
+    </div>
+  );
+  const corner = "top-4 left-4 max-w-[40%] items-start";
 
   return (
-    <main
-      className="flex h-dvh flex-col bg-black text-white"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 0px)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 0px)",
-      }}
-    >
+    <Card tone="camera" className={cameraCard(topSide)}>
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {/* Video element must be in the DOM before getUserMedia
             resolves, otherwise videoRef stays null and the bootstrap
             effect silently bails before transitioning to "streaming".
-            Render it unconditionally; visibility is gated by phase. */}
+            Render it unconditionally; visibility is gated by phase. A new
+            attempt has an element of its own: a second stream in the same
+            element is painted small on iOS 27. */}
         <video
+          key={attempt}
           ref={videoRef}
           playsInline
           muted
@@ -375,16 +427,11 @@ export function MediaCapture({
                 fill={fill}
               />
             )}
-            <div className="pointer-events-none absolute inset-x-6 top-6 space-y-1 text-center">
-              <p className="text-xs uppercase tracking-wide text-white/70">
-                {promptText}
-              </p>
-              <p className="rounded-md bg-black/60 px-3 py-2 text-sm">
-                {stepHint}
-              </p>
-            </div>
-            {instruction && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-6">
+            {title(
+              upright || textOnBar ? corner : cn("inset-x-6 items-center text-center", top),
+            )}
+            {instruction && !textOnBar && !upright && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-5">
                 <div
                   className={cn(
                     "rounded-full px-4 py-1.5 text-center text-sm font-medium",
@@ -417,94 +464,131 @@ export function MediaCapture({
               alt="Captured preview"
               className="absolute inset-0 size-full object-contain"
             />
-            {step.review_hint !== null && (
-              <div
-                className="pointer-events-none absolute inset-x-6 top-6 rounded-md bg-black/70 px-3 py-2 text-center text-sm"
-                style={{
-                  paddingTop: "max(env(safe-area-inset-top), 0.5rem)",
-                }}
-              >
-                {step.review_hint}
-              </div>
-            )}
+            {upright
+              ? title(corner)
+              : spec.review_hint !== null && (
+                  <div
+                    className={cn(
+                      "pointer-events-none absolute inset-x-5 flex justify-center",
+                      top,
+                    )}
+                  >
+                    <p className="rounded-lg bg-white/12 px-3 py-2 text-center text-sm">
+                      {spec.review_hint}
+                    </p>
+                  </div>
+                )}
           </>
+        )}
+
+        {turnAsk.ask && phase === "streaming" && (
+          <TurnAsk to={turnAsk.ask} onGoOn={turnAsk.goOn} />
         )}
 
         {phase === "error" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center">
-            <p className="text-sm text-white/90">{errorMsg}</p>
+            <p className="text-sm text-white/90">{error.message}</p>
             <Button onClick={retake} className="bg-white text-black">
               Try again
             </Button>
-          </div>
-        )}
-      </div>
-
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-center gap-3 px-6 py-4",
-          phase === "error" && "hidden",
-        )}
-      >
-        {phase === "preview" ? (
-          <>
-            <Button
-              variant="secondary"
-              size="lg"
-              className="h-12 flex-1 bg-white/10 text-white hover:bg-white/20"
-              onClick={retake}
-              disabled={sending || busy}
-            >
-              Retake
-            </Button>
-            <Button
-              size="lg"
-              className="h-12 flex-1 bg-white text-black hover:bg-white/90"
-              onClick={keep}
-              disabled={sending || busy}
-            >
-              {sending ? (
-                <span className="inline-flex items-center gap-2">
-                  <span
-                    aria-hidden
-                    className="size-3.5 animate-spin rounded-full border-2 border-black/30 border-t-black"
-                  />
-                  Sending…
-                </span>
-              ) : lastStep ? (
-                "Use photo"
-              ) : (
-                "Next"
-              )}
-            </Button>
-          </>
-        ) : (
-          <>
+            {error.camera && instead}
             {onCancel && (
               <Button
                 variant="ghost"
-                size="lg"
-                className="h-12 text-white hover:bg-white/10"
+                className="text-white hover:bg-white/10"
                 onClick={onCancel}
               >
                 Cancel
               </Button>
             )}
-            {auto ? (
-              <p className="inline-flex h-12 items-center text-sm text-white/80">
-                The photo is taken when your face fills the oval
-              </p>
-            ) : (
-              <ShutterButton
-                label="Capture"
-                disabled={phase !== "streaming"}
-                onClick={() => void takePhoto()}
-              />
-            )}
-            {onCancel && <span className="size-12" aria-hidden />}
-          </>
+          </div>
         )}
       </div>
-    </main>
+
+      {rowAbove && (
+        <p
+          className={cn(
+            "shrink-0 px-6 pt-3.5 text-center text-[15px] leading-snug",
+            showCamera ? "font-semibold" : "text-white/85",
+          )}
+        >
+          {rowAbove}
+        </p>
+      )}
+      {phase === "preview" ? (
+        <div
+          className={cn(
+            cameraBar(topSide, false),
+            timed && topSide !== null && "pt-14",
+            rowAbove && "h-26",
+          )}
+        >
+          <button
+            type="button"
+            className={CAMERA_BUTTON}
+            onClick={retake}
+            disabled={sending || busy}
+          >
+            Retake
+          </button>
+          <button
+            type="button"
+            className={cn(CAMERA_BUTTON, "font-medium")}
+            onClick={keep}
+            disabled={sending || busy}
+          >
+            {sending ? (
+              <span className="inline-flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                />
+                Sending…
+              </span>
+            ) : (
+              "Use photo"
+            )}
+          </button>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            cameraBar(topSide, true),
+            timed && topSide !== null && "pt-14",
+            rowAbove && "h-26",
+            phase === "error" && "hidden",
+          )}
+        >
+          {onCancel ? (
+            <button
+              type="button"
+              className={cn(CAMERA_BUTTON, "justify-self-center")}
+              onClick={onCancel}
+            >
+              Cancel
+            </button>
+          ) : (
+            <span />
+          )}
+          {textOnBar ? (
+            <BarInstruction instruction={instruction} note={TAKEN_TEXT} held={hint === "hold"} />
+          ) : (
+            <ShutterButton
+              label="Capture"
+              disabled={phase !== "streaming" || turnAsk.ask !== null}
+              onClick={() => void takePhoto()}
+            />
+          )}
+          {twoCameras ? (
+            <SwitchCameraButton
+              onClick={switchCamera}
+              disabled={phase !== "streaming"}
+            />
+          ) : (
+            <span />
+          )}
+        </div>
+      )}
+    </Card>
   );
 }

@@ -11,6 +11,7 @@
 
 import { base64Encode } from "./key";
 import type {
+  FormRefusal,
   SessionProgress,
   StatusResponse,
 } from "@/types";
@@ -24,6 +25,18 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
     this.name = "ApiError";
+  }
+}
+
+/// A form's answers the platform refused (422), with why: the form stays to be
+/// corrected and sent again.
+export class FormRefused extends ApiError {
+  readonly refusal: FormRefusal;
+
+  constructor(refusal: FormRefusal) {
+    super(422, "HTTP 422");
+    this.refusal = refusal;
+    this.name = "FormRefused";
   }
 }
 
@@ -93,6 +106,10 @@ export async function submitInput(
       body,
     },
   );
+  if (res.status === 422) {
+    const refusal = (await res.json().catch(() => null)) as FormRefusal | null;
+    if (refusal !== null && Array.isArray(refusal.faults)) throw new FormRefused(refusal);
+  }
   return movedOrParsed(res);
 }
 

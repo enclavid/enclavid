@@ -1,15 +1,17 @@
 //! Top-level policy execution. [`Executor`] owns the RUNTIME wasmtime
 //! [`Engine`], deserializes a compiled `cwasm`, and drives ONE pure-reducer
-//! round (`enclavid:policy/policy.handle`) through to a [`RunStatus`]. It
-//! carries no Cranelift — codegen (fuse + `Component::new`) is
-//! engine-compiler's job; this crate only ever `deserialize`s + runs.
+//! round (`enclavid:policy/policy`'s `init`, then its `handle`) through to a
+//! [`RunStatus`]. It carries no Cranelift — codegen (fuse + `Component::new`)
+//! is engine-compiler's job; this crate only ever `deserialize`s + runs.
 //!
 //! No replay, no intercept, no compaction. The executor
-//!   1. builds the inbound WIT `event` from the caller-supplied
+//!   1. calls `init`, in which the policy makes the round's prompts before
+//!      anything of the session reaches it;
+//!   2. builds the inbound WIT `event` from the caller-supplied
 //!      [`Event`] (the runtime's mailbox);
-//!   2. calls `handle(state, event)` exactly once;
-//!   3. performs the returned `action`: `render` persists the prompt as
-//!      [`SessionState::current_prompt`] and yields `AwaitingInput`;
+//!   3. calls `handle(state, event)` exactly once;
+//!   4. performs the returned `action`: `render` and `disclose` persist the
+//!      prompt as [`SessionState::current_prompt`] and yield `AwaitingInput`;
 //!      `finish` yields `Completed`. (The size covert channel both carry is
 //!      closed where the bytes are observable, not here: `SetState`'s Covert
 //!      vouch at the seal boundary, and `engine_rpc::Padded` on the api hop the
@@ -24,7 +26,7 @@
 //! this runner sees, held on the side that did not execute the policy. Nothing
 //! about consent is reported from here; see `SessionChange`.
 
-mod convert;
+pub(crate) mod convert;
 mod status;
 
 use engine_types::composition::ModelImport;
@@ -39,8 +41,9 @@ use crate::embedded::{
     DisclosureFieldKeyRef, DisclosureFields, IconRef, Localized, LocalizedRef, undeclared_trap,
 };
 use crate::listener::SessionChange;
+use crate::prompt::OnInitTokenRep;
 use crate::round::Round;
-use crate::state::{HostState, RunInputs};
+use crate::state::{HostState, Phase, RunInputs};
 
 pub use status::RunStatus;
 
@@ -185,6 +188,7 @@ impl Executor {
         register_slots(&mut linker, embedded_imports)?;
         register_disclosure_fields(&mut linker)?;
         register_icons(&mut linker)?;
+        register_constants(&mut linker)?;
         let props = crate::props::declared(component, &self.engine);
         if props.is_some() {
             register_props(&mut linker)?;
@@ -212,17 +216,19 @@ impl Executor {
     }
 
     /// Drive one reducer round against a [`PrimedComposition`]. `session` carries
-    /// the policy's opaque `state` blob and the `current_prompt` prompt from the
-    /// previous round; `event` is the inbound mailbox message the runtime built
-    /// from the applicant's `/input`. `props` is the consumer's props as
-    /// [`read_props`](Self::read_props) wrote them when the session was prepared,
-    /// in WAVE, empty for a composition that declares none; they become that
-    /// value before the policy runs (see [`crate::props`]). `inputs` carries the
-    /// per-round `listener` + `media_store` (the composition-wide `embedded`
-    /// already lives in `primed`).
+    /// the policy's opaque `state` blob, the `current_prompt` prompt from the
+    /// previous round and the answers the session keeps; `event` is the inbound
+    /// mailbox message the runtime built from the applicant's `/input`. `props`
+    /// is the consumer's props as [`read_props`](Self::read_props) wrote them
+    /// when the session was prepared, in WAVE, empty for a composition that
+    /// declares none; they become that value before the policy runs (see
+    /// [`crate::props`]). `inputs` carries the per-round `listener` +
+    /// `media_store` (the composition-wide `embedded` already lives in
+    /// `primed`).
     ///
-    /// Returns the next [`RunStatus`] and the updated [`SessionState`]
-    /// (new opaque `state` + new `current_prompt`). The `SessionListener` is
+    /// Returns the next [`RunStatus`] and the updated [`SessionState`] (new
+    /// opaque `state`, new `current_prompt`, and the answers with the event's
+    /// added). The `SessionListener` is
     /// fired exactly once, with the post-round state and, if the round
     /// finished, its decision — neither the round's disclosure nor its
     /// captures, both of which the orchestrator already holds. By then the
@@ -244,10 +250,20 @@ impl Executor {
         let state_max = inputs.state_max_bytes;
         let resets = inputs.resets;
 
-        // Instantiate the primed composition and call `handle` ONCE. The Linker
-        // (imports) was built + type-checked in `prime`; here we only mint a
-        // fresh `Store` (the per-round `HostState`) and instantiate against it.
-        // The round's time is read here, before any of the component runs.
+        // The answers the session keeps once this event's are added: what a
+        // later round's `field-value` constructor finds.
+        let answers = match &event {
+            Event::Form(submission) => {
+                session_types::with_answers(&session.answers, &submission.values)?
+            }
+            _ => session.answers.clone(),
+        };
+
+        // Instantiate the primed composition, call `init`, then `handle` ONCE.
+        // The Linker (imports) was built + type-checked in `prime`; here we
+        // only mint a fresh `Store` (the per-round `HostState`) and
+        // instantiate against it. The round's time is read here, before any of
+        // the component runs.
         let round = Round::starting_now();
         let mut store = Store::new(
             &self.engine,
@@ -260,10 +276,23 @@ impl Executor {
                 inputs.picture_bounds,
                 round,
                 resets,
+                session.answers.clone(),
             ),
         );
         store.set_fuel(inputs.fuel)?;
         let bindings = primed.pre.instantiate_async(&mut store).await?;
+
+        // `init` makes the round's prompts before anything of the session
+        // reaches the policy: neither its state nor its event is minted yet.
+        // It is lent the round's token, which goes when it returns.
+        let token = store.data_mut().table.push(OnInitTokenRep)?;
+        store.data_mut().phase = Phase::Init;
+        bindings
+            .enclavid_policy_policy()
+            .call_init(&mut store, Resource::new_borrow(token.rep()))
+            .await?;
+        store.data_mut().phase = Phase::Handle;
+        store.data_mut().table.delete(token)?;
 
         // Mint the frame handles for this round. Nothing is staged for the
         // listener: the orchestrator sent these frames and keeps them.
@@ -292,25 +321,28 @@ impl Executor {
         let mut next_session = SessionState {
             state: new_state,
             current_prompt: None,
+            answers,
             ..Default::default()
         };
+        // A prompt and a consent screen each hold what they show resolved,
+        // since they were made: their handles can't cross the engine→api seam,
+        // and a copy of what they hold is all that does.
+        let table = &store.data().table;
         let status = match wit_action {
             crate::enclavid::policy::types::Action::Render(prompt) => {
-                // Dereference every ref-resource handle the prompt carries
-                // into its resolved data (translations / icon name / DF
-                // key), reading the run's ResourceTable, and build the
-                // self-contained sealed prompt. The handles can't cross
-                // the engine→api seam, so this is the single resolution
-                // point.
-                let host = store.data();
-                let prompt = convert::prompt_to_domain(prompt, &host.table, &host.embedded)?;
-                next_session.current_prompt = Some(prompt.clone());
-                RunStatus::AwaitingInput(prompt)
+                RunStatus::AwaitingInput(table.get(&prompt)?.screen.clone())
+            }
+            crate::enclavid::policy::types::Action::Disclose(disclosure) => {
+                RunStatus::AwaitingInput(table.get(&disclosure)?.0.clone())
             }
             crate::enclavid::policy::types::Action::Finish(decision) => {
                 RunStatus::Completed(convert::decision_to_domain(decision))
             }
         };
+        if let RunStatus::AwaitingInput(screen) = &status {
+            next_session.current_prompt = Some(screen.prompt.clone());
+            next_session.navigation = screen.navigation.clone();
+        }
 
         // The commit is the one wait a round spends at its largest, and the
         // process is held to its memory by a kill, not a refusal. So everything
@@ -440,6 +472,22 @@ fn register_icons(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+/// Serve `enclavid:host-capture/constants` for the earlier lines of
+/// host-capture too: functions alone, the same in each, so a plugin built
+/// against an earlier line — face-detect reads the guides' ovals by it — runs
+/// without being built again. The current line's is the bindgen world's.
+fn register_constants(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
+    for interface in engine_types::compile::EARLIER_CONSTANTS {
+        linker
+            .root()
+            .instance(interface)?
+            .func_wrap("oval-aspect", |_store, (): ()| {
+                Ok((crate::limits::GUIDE_OVAL_ASPECT,))
+            })?;
+    }
+    Ok(())
+}
+
 /// Register the props' `get`, which returns the value the round read its props
 /// into. Dynamic, because the type is the policy's: the Linker takes whatever
 /// type the component declares, and wasmtime checks the value against it on the
@@ -562,8 +610,10 @@ mod tests {
             "../../wit/host",
             "../../wit/host-session",
             "../../wit/host-icons",
+            "../../wit/host-prompt",
             "../../wit/host-capture",
             "../../wit/host-disclosure",
+            "../../wit/host-form",
             "../../wit/policy",
         ] {
             resolve
@@ -571,11 +621,12 @@ mod tests {
                 .expect("the repository's WIT parses");
         }
         let (version, body) = props;
+        let policy = engine_types::compile::POLICY_EXPORT;
         let wit = format!(
             "package test:host-served;
              world policy {{
                  {imports}
-                 export enclavid:policy/policy@0.1.0;
+                 export {policy};
              }}
              package enclavid-ext:policy@{version} {{
                  interface props {{ {body} }}
@@ -674,14 +725,28 @@ mod tests {
     /// served here, the compile would let through compositions no round runs.
     #[test]
     fn the_host_serves_every_interface_the_compile_counts_as_its() {
-        use engine_types::compile::HOST_INTERFACES;
+        use engine_types::compile::{EARLIER_CONSTANTS, HOST_INTERFACES};
 
         let imports: String = HOST_INTERFACES
             .iter()
             .map(|name| format!("import {name};"))
             .collect();
+        // The constants of host-capture's earlier lines, whose WIT the
+        // repository no longer holds: each as its line published it.
+        let earlier: String = EARLIER_CONSTANTS
+            .iter()
+            .map(|name| {
+                let (package, interface) = name.split_once('/').expect("a package and more");
+                let (_, version) = interface.split_once('@').expect("a version");
+                format!(
+                    "package {package}@{version} {{
+                         interface constants {{ oval-aspect: func() -> f32; }}
+                     }}"
+                )
+            })
+            .collect();
         // The props' interface is the policy's to write; this one holds a record.
-        let (executor, primed) = primed(&imports, ("0.1.0", FLAG));
+        let (executor, primed) = primed_beside(&imports, ("0.1.0", FLAG), &earlier);
         assert_eq!(
             executor.read_props(&primed, br#"{"flag": true}"#),
             Ok(Some("{flag: true}".into()))

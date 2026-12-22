@@ -11,11 +11,15 @@
 
 wit_bindgen::generate!({
     path: "wit",
-    world: "enclavid-ext:well-known/with-texts@0.1.0",
+    world: "local:well-known/with-texts@0.2.0",
     generate_all,
 });
 
+mod buttons;
+mod countries;
 mod disclosure_fields;
+mod form_fields;
+mod forms;
 mod photo;
 mod sets;
 mod shapes;

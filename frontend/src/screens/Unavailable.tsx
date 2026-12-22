@@ -1,3 +1,4 @@
+import { Card } from "@/components/Frame";
 import { Button } from "@/components/ui/button";
 
 /// The service did not answer — not the session ending. Reached when
@@ -7,14 +8,8 @@ import { Button } from "@/components/ui/button";
 /// action offered is to try again.
 export function Unavailable() {
   return (
-    <main
-      className="flex min-h-dvh flex-col items-center justify-center px-6 text-center"
-      style={{
-        paddingTop: "max(env(safe-area-inset-top), 1rem)",
-        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
-      }}
-    >
-      <div className="flex max-w-sm flex-col items-center gap-4">
+    <Card className="items-center overflow-y-auto px-6 py-8 text-center">
+      <div className="m-auto flex max-w-sm flex-col items-center gap-4">
         <div className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
           <svg
             viewBox="0 0 24 24"
@@ -37,12 +32,12 @@ export function Unavailable() {
         </p>
         <Button
           size="lg"
-          className="h-12 w-full text-base"
+          className="h-13 w-full text-base"
           onClick={() => window.location.reload()}
         >
           Try again
         </Button>
       </div>
-    </main>
+    </Card>
   );
 }
