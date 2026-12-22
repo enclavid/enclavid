@@ -13,12 +13,13 @@
 //!
 //! `check-wit --registry <registry>`: every WIT package of the repository, at
 //! the version it names, fetched from the registry as anyone fetches it, with
-//! the WIT it holds here; a pull request passes a version not published yet:
+//! the WIT it holds here; a pull request passes a version not published yet
+//! that may follow the one before it in its series, as `wkg publish` checks:
 //!   cargo xtask check-wit --registry enclavid.com
 //!   cargo xtask check-wit --registry enclavid.com --allow-unpublished
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -143,7 +144,8 @@ fn publish_wit(registry: &str) -> Result<()> {
 /// WIT names as anyone would: wkg with no credentials, no configuration and no
 /// cache of its own. A version that comes must hold the WIT built here, since
 /// `publish-wit` leaves a version the registry holds as it is. One that does
-/// not come is refused, unless `allow_unpublished`.
+/// not come is refused, unless `allow_unpublished`; either way, it must follow
+/// the version published before it in its series, or `wkg publish` refuses it.
 fn check_wit(registry: &str, allow_unpublished: bool) -> Result<()> {
     let repo = repository()?;
     let nobody = tempfile::tempdir().context("making a place with no credentials")?;
@@ -160,6 +162,7 @@ fn check_wit(registry: &str, allow_unpublished: bool) -> Result<()> {
     };
     let mut unpublished = Vec::new();
     let mut changed = Vec::new();
+    let mut unfollowing = Vec::new();
     for (index, (dir, name)) in WIT_PACKAGES.iter().enumerate() {
         let group = wit_parser::UnresolvedPackageGroup::parse_dir(repo.join(dir))
             .with_context(|| format!("reading the WIT in {dir}"))?;
@@ -185,10 +188,22 @@ fn check_wit(registry: &str, allow_unpublished: bool) -> Result<()> {
             .context("running wkg")?;
         if !fetched.success() {
             unpublished.push(package.to_string());
+            let before = file("before");
+            if let Some(earlier) = published_before(&anyone, registry, package, &before)?
+                && let Err(fault) = follows(&before, &here)
+            {
+                unfollowing.push(format!("{package} after {earlier}: {fault:#}"));
+            }
         } else if let Some(difference) = first_difference(&printed(&here)?, &printed(&there)?) {
             changed.push(format!("{package}: {difference}"));
         }
     }
+    ensure!(
+        unfollowing.is_empty(),
+        "wkg would not publish these after the version before each in its series, whose \
+         worlds each must keep:\n{}",
+        unfollowing.join("\n")
+    );
     if !unpublished.is_empty() {
         let names = unpublished.join(", ");
         ensure!(allow_unpublished, "{registry} does not give {names}");
@@ -242,15 +257,81 @@ fn project(repo: &Path, index: usize) -> Result<tempfile::TempDir> {
     Ok(project)
 }
 
-/// The WIT of the package encoded in the file at `path`, as printed from what
-/// it decodes to — the same for the same WIT, whichever wkg encoded it.
-fn printed(path: &Path) -> Result<String> {
+/// The version of `package` published before its own in its series, fetched
+/// into `file`: the nearest one below it that the registry gives. For 0.x the
+/// series `wkg publish` checks a version against is its minor's patches, and
+/// 0.0.x is a series of its own.
+fn published_before(
+    anyone: &dyn Fn(&[&str]) -> Command,
+    registry: &str,
+    package: &wit_parser::PackageName,
+    file: &Path,
+) -> Result<Option<String>> {
+    let Some(version) = &package.version else {
+        return Ok(None);
+    };
+    ensure!(
+        version.major == 0,
+        "{package}: past 0.x a series is a major's every version, and this reads none but \
+         patches"
+    );
+    if version.minor == 0 {
+        return Ok(None);
+    }
+    for patch in (0..version.patch).rev() {
+        let earlier = format!(
+            "{}:{}@0.{}.{patch}",
+            package.namespace, package.name, version.minor
+        );
+        let fetched = anyone(&["get", &earlier, "--registry", registry, "--overwrite", "-o"])
+            .arg(file)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .context("running wkg")?;
+        if fetched.success() {
+            return Ok(Some(earlier));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the package in the file at `newer` may follow the one at `older` in
+/// their series, as `wkg publish` judges it (wasm-pkg-client's
+/// `DecodedComponent::semver_check`): it has each world `older` has, and each
+/// takes what `older`'s took. Worlds alone are compared.
+fn follows(older: &Path, newer: &Path) -> Result<()> {
+    let (older, older_package) = wit_package(older)?;
+    let (newer, newer_package) = wit_package(newer)?;
+    for (name, &world) in &older.packages[older_package].worlds {
+        let Some(&newer_world) = newer.packages[newer_package].worlds.get(name) else {
+            bail!("world `{name}` was removed");
+        };
+        let mut merged = newer.clone();
+        let world = merged
+            .merge(older.clone())?
+            .map_world(world, wit_parser::Span::default())?;
+        wit_component::semver_check(merged, newer_world, world)
+            .with_context(|| format!("world `{name}`"))?;
+    }
+    Ok(())
+}
+
+/// The WIT package encoded in the file at `path`, and the resolve it is in.
+fn wit_package(path: &Path) -> Result<(wit_parser::Resolve, wit_parser::PackageId)> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let DecodedWasm::WitPackage(resolve, package) =
         wit_component::decode(&bytes).with_context(|| format!("decoding {}", path.display()))?
     else {
         bail!("{} is a component, not a WIT package", path.display());
     };
+    Ok((resolve, package))
+}
+
+/// The WIT of the package encoded in the file at `path`, as printed from what
+/// it decodes to — the same for the same WIT, whichever wkg encoded it.
+fn printed(path: &Path) -> Result<String> {
+    let (resolve, package) = wit_package(path)?;
     let mut printer = WitPrinter::default();
     printer.print(&resolve, package, &[])?;
     Ok(printer.output.to_string())
@@ -298,6 +379,56 @@ mod tests {
         let file = dir.join(name);
         std::fs::write(&file, wit_component::encode(&resolve, package).unwrap()).unwrap();
         file
+    }
+
+    /// A package's texts: their keys, and what a component asks for them by.
+    const TEXTS: &str = "interface i18n {\n  enum key { a }\n  localized: func(key: key);\n}\n";
+
+    /// A world of the package that takes its texts.
+    const WORLD: &str = "world with-texts {\n  import i18n;\n}\n";
+
+    #[test]
+    fn a_version_follows_one_whose_worlds_it_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = format!("package a:b@0.1.0;\n{TEXTS}{WORLD}");
+        let newer =
+            format!("package a:b@0.1.1;\n{TEXTS}{WORLD}interface more {{\n  f: func();\n}}\n");
+        let older = encoded(dir.path(), "older.wasm", &older);
+        let newer = encoded(dir.path(), "newer.wasm", &newer);
+        follows(&older, &newer).unwrap();
+    }
+
+    #[test]
+    fn a_version_does_not_follow_one_whose_world_it_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let older = encoded(
+            dir.path(),
+            "older.wasm",
+            &format!("package a:b@0.1.0;\n{TEXTS}{WORLD}"),
+        );
+        let newer = encoded(
+            dir.path(),
+            "newer.wasm",
+            &format!("package a:b@0.1.1;\n{TEXTS}"),
+        );
+        assert!(follows(&older, &newer).is_err());
+    }
+
+    #[test]
+    fn a_version_does_not_follow_one_whose_world_takes_other_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let wider = TEXTS.replace("{ a }", "{ a, b }");
+        let older = encoded(
+            dir.path(),
+            "older.wasm",
+            &format!("package a:b@0.1.0;\n{TEXTS}{WORLD}"),
+        );
+        let newer = encoded(
+            dir.path(),
+            "newer.wasm",
+            &format!("package a:b@0.1.1;\n{wider}{WORLD}"),
+        );
+        assert!(follows(&older, &newer).is_err());
     }
 
     #[test]
