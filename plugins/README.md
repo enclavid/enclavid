@@ -32,9 +32,10 @@ hands a face over as it is.
   implementation uses, such as face-detect's oval proportion. It is the
   implementation's own, and is not published.
 - `wit-texts/` — well-known's alone: its slot, `enclavid-ext:well-known`, the
-  keys of its texts, which a policy may show too, so it is published, and on
-  its own. The world well-known is built as is in `wit/`, `local:well-known`,
-  whose name, `well-known`, names the slot.
+  keys of its texts. Like every slot, it is the plugin's own and is not
+  published: a policy shows well-known's texts through its functions. The
+  world well-known is built as is in `wit/`, `local:well-known`, whose name,
+  `well-known`, names the slot.
 - `i18n/` — its texts, one JSON file per language.
 - `src/` — its code.
 - `wkg.toml` — where its WIT dependencies come from, the contract from

@@ -91,9 +91,10 @@ fn build_plugins(dir: &Path) -> Result<()> {
 }
 
 /// The WIT packages published, by directory and name, each after those it
-/// depends on: the platform's, each plugin's contract, and well-known's texts,
-/// which a policy may show.
-const WIT_PACKAGES: [(&str, &str); 13] = [
+/// depends on: the platform's and each plugin's contract. A plugin's slot is
+/// its own and is not published: its keys change with the plugin's texts, and
+/// a policy takes those through the plugin's functions.
+const WIT_PACKAGES: [(&str, &str); 12] = [
     ("wit/host", "enclavid:host"),
     ("wit/host-session", "enclavid:host-session"),
     ("wit/host-icons", "enclavid:host-icons"),
@@ -106,7 +107,6 @@ const WIT_PACKAGES: [(&str, &str); 13] = [
     ("plugins/face-liveness/wit-public", "enclavid:face-liveness"),
     ("plugins/face-detect/wit-public", "enclavid:face-detect"),
     ("plugins/well-known/wit-public", "enclavid:well-known"),
-    ("plugins/well-known/wit-texts", "enclavid-ext:well-known"),
 ];
 
 /// What every published package says of itself. wkg writes a manifest's

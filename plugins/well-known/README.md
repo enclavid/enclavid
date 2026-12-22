@@ -102,13 +102,13 @@ package enclavid-ext:policy@0.1.0 {
 Its WIT is three packages: `enclavid:well-known` (`wit-public/`), the
 helpers; `enclavid-ext:well-known` (`wit-texts/`), the keys of its texts;
 and `local:well-known` (`wit/`), the world it is built as. A policy fetches
-the first; the second is the plugin's own; the third is not published.
+the first; the other two are the plugin's own and are not published.
 
 ## Published
 
-- `enclavid:well-known@0.2.0` and `enclavid-ext:well-known@0.1.1` — the WIT
-  packages, published with the platform's (`cargo xtask publish-wit`, see
-  `plugins/README.md`); `wkg fetch` brings them to a policy's project.
+- `enclavid:well-known@0.2.0` — the WIT package, published with the
+  platform's (`cargo xtask publish-wit`, see `plugins/README.md`); `wkg fetch`
+  brings it to a policy's project.
 - `ghcr.io/enclavid/plugins/well-known:0.2.0` — the component, its texts
   embedded, a single `application/wasm` layer, which a session pins by
   digest; the TEE checks the digest on pull. The release workflow publishes
