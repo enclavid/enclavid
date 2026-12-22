@@ -17,8 +17,8 @@ path = "src/lib.rs"
 [dependencies]
 # Same componentize + embedding the engine's happy_path test and the CLI's
 # `embed` use, so an artifact this tool publishes is byte-identical to the
-# tested in-process path.
-wit-component = "0.258"
+# tested in-process path. check-wit runs `semver_check`, as `wkg publish` does.
+wit-component = { version = "0.258", features = ["semver-check"] }
 enclavid-embedded = { path = "../crates/embedded", features = ["embed"] }
 
 anyhow = "1"
