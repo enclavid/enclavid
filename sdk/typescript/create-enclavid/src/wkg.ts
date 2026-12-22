@@ -42,6 +42,16 @@ export const REGISTRY = "enclavid.com";
 /// plugins'.
 export const NAMESPACES = ["enclavid"];
 
+/// The namespace a project's `wasi:random` is in, and the registry wkg maps it
+/// to by itself, past any default registry its config names.
+export const WASI = ["wasi", "wasi.dev"] as const;
+
+/// Whether wkg reads its config alone, without the mappings it has of its
+/// own: so it reads the file `WKG_CONFIG_FILE` names.
+export function readAlone(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.WKG_CONFIG_FILE);
+}
+
 /// The table of wkg's config that maps a namespace to its registry.
 const TABLE = "namespace_registries";
 
@@ -63,42 +73,48 @@ export function configPath(
   return join(dir, "wasm-pkg", "config.toml");
 }
 
-/// What mapping enclavid's namespaces in a config came to.
+/// What mapping namespaces in a config came to.
 export type Mapped = {
-  /// The namespaces it maps to enclavid's registry now, as it did not before.
-  added: string[];
-  /// The namespaces it maps to another registry, left so.
+  /// The namespaces it maps now, as it did not before, each to its registry.
+  added: Record<string, string>;
+  /// enclavid's namespaces it maps to another registry, left so.
   elsewhere: Record<string, string>;
 };
 
 /// Map each of enclavid's namespaces the wkg config at `path` maps to no
-/// registry to enclavid's, making the file when there is none. The lines go in
-/// after the table's header, or in a table of their own at the end, and the
-/// file is written only when, read again, it says what it said before and
-/// those lines besides. A file that cannot take them so is left as it is,
-/// and this throws.
-export function mapNamespaces(path: string): Mapped {
+/// registry to enclavid's, making the file when there is none. A config wkg
+/// reads `alone` gets `wasi` mapped as wkg maps it by itself, when it maps it
+/// to nothing and names no default registry. The lines go in after the
+/// table's header, or in a table of their own at the end, and the file is
+/// written only when, read again, it says what it said before and those lines
+/// besides. A file that cannot take them so is left as it is, and this throws.
+export function mapNamespaces(path: string, alone = false): Mapped {
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
   const config = parse(before);
   const table = config[TABLE];
   if (table !== undefined && !isTable(table)) {
     throw new Error(`its ${TABLE} is not a table`);
   }
-  const added: string[] = [];
+  const added: Record<string, string> = {};
   const elsewhere: Record<string, string> = {};
   for (const namespace of NAMESPACES) {
     const mapping = table?.[namespace];
     if (mapping === undefined) {
-      added.push(namespace);
+      added[namespace] = REGISTRY;
     } else if (registryOf(mapping) !== REGISTRY) {
       elsewhere[namespace] = registryOf(mapping) ?? JSON.stringify(mapping);
     }
   }
-  if (added.length === 0) return { added, elsewhere };
+  const [wasi, wasiRegistry] = WASI;
+  if (alone && config.default_registry === undefined && table?.[wasi] === undefined) {
+    added[wasi] = wasiRegistry;
+  }
+  const mappings = Object.entries(added);
+  if (mappings.length === 0) return { added, elsewhere };
 
   const eol = before.includes("\r\n") ? "\r\n" : "\n";
-  const lines = added.map((namespace) => `${namespace} = "${REGISTRY}"${eol}`).join("");
-  const expected = { ...table, ...Object.fromEntries(added.map((namespace) => [namespace, REGISTRY])) };
+  const lines = mappings.map(([namespace, registry]) => `${namespace} = "${registry}"${eol}`).join("");
+  const expected = { ...table, ...added };
   const after = [underHeader(before, eol, lines), atEnd(before, eol, lines)].find(
     (text) => text !== undefined && says(text, config, expected),
   );
