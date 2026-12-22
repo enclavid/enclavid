@@ -181,8 +181,9 @@ Every key needs a text, and every text a key; a language without a text of
 its own shows `en`'s. A text takes no values. A policy with no texts
 has no `i18n` interface, and its texts file is `{}`.
 
-A plugin's texts are in its own slot, named for its package, and the policy
-may show them too, for example `import enclavid-ext:well-known/i18n@0.1.1;`.
+A plugin's texts come through its functions, for example well-known's
+`disclosure-fields` (a field's label) and `buttons`; a policy does not import
+a plugin's slot.
 
 ### Disclosure fields
 

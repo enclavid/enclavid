@@ -103,22 +103,19 @@ localized("consent-reason");
 
 A text is shown as it is written: it takes no values.
 
-A plugin's texts are in its own slot, named for its package, and the policy
-may show them too: import the slot's `i18n` and run `npm run types`, which
-fetches the slot's WIT:
+A plugin's texts come through its functions: well-known's `disclosure-fields`
+gives a field's label, and `buttons` the texts of its buttons. A plugin's slot
+is its own, and a policy does not import it.
 
 ```wit
-import enclavid-ext:well-known/i18n@0.1.1;
+import enclavid:well-known/disclosure-fields@0.2.0;
 ```
 
 ```ts
-import { localized as wellKnown } from "enclavid-ext:well-known/i18n@0.1.1";
+import * as labels from "enclavid:well-known/disclosure-fields@0.2.0";
 
-wellKnown("nationality-label");
+labels.nationality();
 ```
-
-They are the plugin's: the host serves them from the plugin's catalog, and a
-build of the plugin with other keys needs the policy built again with its WIT.
 
 The texts can also live in one file, every language under its tag —
 `{ "en": { "consent-reason": "…" }, "ru": { "consent-reason": "…" } }` —
