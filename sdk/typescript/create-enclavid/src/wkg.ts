@@ -39,8 +39,8 @@ export function wkgShortfall(
 export const REGISTRY = "enclavid.com";
 
 /// The namespaces enclavid's packages are in: the platform's and the
-/// plugins', and the plugins' slots.
-export const NAMESPACES = ["enclavid", "enclavid-ext"];
+/// plugins'.
+export const NAMESPACES = ["enclavid"];
 
 /// The table of wkg's config that maps a namespace to its registry.
 const TABLE = "namespace_registries";
