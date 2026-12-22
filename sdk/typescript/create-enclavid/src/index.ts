@@ -21,7 +21,9 @@ import {
   configPath,
   mapNamespaces,
   NAMESPACES,
+  readAlone,
   REGISTRY,
+  WASI,
   WKG_RELEASES,
   wkgShortfall,
 } from "./wkg.js";
@@ -104,22 +106,25 @@ function answered<T>(value: T | typeof CANCEL_SYMBOL): T {
   return value;
 }
 
-/// Map enclavid's namespaces in the config wkg reads, and say what came of
-/// it: a config left as it is says which lines it needs.
+/// Map the namespaces a project fetches from in the config wkg reads, and say
+/// what came of it: a config left as it is says which lines it needs.
 function mapRegistry(info: (message: string) => void, warn: (message: string) => void) {
   const path = configPath();
+  const alone = readAlone();
   try {
-    const { added, elsewhere } = mapNamespaces(path);
-    if (added.length > 0) {
-      info(`wkg finds enclavid's WIT through ${REGISTRY}: mapped ${added.join(" and ")} to it in ${path}.`);
+    const { added, elsewhere } = mapNamespaces(path, alone);
+    const mapped = Object.entries(added).map(([namespace, registry]) => `${namespace} to ${registry}`);
+    if (mapped.length > 0) {
+      info(`For wkg to find the project's WIT, ${path} now maps ${mapped.join(" and ")}.`);
     }
     for (const [namespace, registry] of Object.entries(elsewhere)) {
       warn(`${path} maps ${namespace} to ${registry}, so wkg fetches enclavid's WIT from there.`);
     }
   } catch (e) {
     const why = e instanceof Error ? e.message.split("\n")[0] : String(e);
-    const lines = NAMESPACES.map((namespace) => `  ${namespace} = "${REGISTRY}"`).join("\n");
-    warn(`${path} is left as it is: ${why}. wkg finds enclavid's WIT once it holds, under [namespace_registries]:\n${lines}`);
+    const needed = [...NAMESPACES.map((namespace) => [namespace, REGISTRY]), ...(alone ? [WASI] : [])];
+    const lines = needed.map(([namespace, registry]) => `  ${namespace} = "${registry}"`).join("\n");
+    warn(`${path} is left as it is: ${why}. wkg finds the project's WIT once it holds, under [namespace_registries]:\n${lines}`);
   }
 }
 

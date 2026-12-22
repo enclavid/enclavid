@@ -22,9 +22,12 @@ against with [wkg](https://github.com/bytecodealliance/wasm-pkg-tools/releases)
 wkg finds enclavid's packages through `enclavid.com`, so the project is made
 with the namespace `enclavid` mapped to it in wkg's config —
 `~/.config/wasm-pkg/config.toml`, `%APPDATA%\wasm-pkg\config.toml` on Windows,
-or the file `WKG_CONFIG_FILE` names — where it maps to nothing yet.
-The rest of the file stays as it is written; a file the lines cannot be added
-to is left alone, and the command says what to add.
+or the file `WKG_CONFIG_FILE` names — where it maps to nothing yet. wkg reads
+the file `WKG_CONFIG_FILE` names alone, without the registry it gives `wasi` by
+itself, so that file also gets `wasi` mapped to `wasi.dev`, where it maps
+`wasi` to nothing and names no default registry. The rest of the file stays
+as it is written; a file the lines cannot be added to is left alone, and the
+command says what to add.
 
 ## In this repository
 
