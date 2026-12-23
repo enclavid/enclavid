@@ -48,8 +48,9 @@ pub const MAX_FORM_VALUES_BYTES: usize = 4 * engine_types::limits::MAX_ANSWERS_B
 /// rounds weighs: a screen, a step moved on, a form's faults. Whitespace after
 /// the document makes it up to here, or to its [`crate::dto::step`] past here,
 /// so a body that fits says nothing of the answers and values it holds or of
-/// the language it is in.
-pub const SCREEN_STEP_BYTES: usize = 64 * 1024;
+/// the language it is in. A form with a list of every country fits in any
+/// language; one with two lists, in all but the longest scripts.
+pub const SCREEN_STEP_BYTES: usize = 32 * 1024;
 
 /// The same for a session's status, one of a few labels.
 pub const STATUS_STEP_BYTES: usize = 256;
