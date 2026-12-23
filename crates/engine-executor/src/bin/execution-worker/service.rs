@@ -5,7 +5,7 @@ use std::fs::File;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use crate::bundles::{
     Bundles, Claim, CompositionEntry, LastUsed, Lease, MAX_ENTRY_FILES, entry_charge,
 };
 use crate::cwasm::{Cwasm, Incoming};
+use crate::grid::Grid;
 use crate::model_files::ModelFileSlot;
 use crate::relay::RelayCallbacks;
 use engine_types::limits::{MAX_MEDIA_DECODES, MAX_MODELS};
@@ -188,6 +189,9 @@ pub(crate) struct Supervisor {
     /// How long a round waits for room before it answers busy
     /// ([`engine_executor::admission::DEFAULT_CAPACITY_WAIT_SECS`]).
     pub(crate) capacity_wait: Duration,
+    /// How long a round's child may run, as the runner holds it to: no call of
+    /// api a round makes is held past it ([`Grid`]).
+    pub(crate) round_deadline: Duration,
     /// How long a bundle may take to stream in whole
     /// ([`engine_rpc::DEFAULT_BUNDLE_STREAM_DEADLINE`]).
     pub(crate) bundle_stream: Duration,
@@ -369,9 +373,11 @@ impl Supervisor {
     /// capture the round may decode: the child is handed one end of each at
     /// spawn, after the cwasm, and the relay keeps the other until the round
     /// starts the model, or the decode, in a process of its own on it.
+    #[allow(clippy::too_many_arguments)]
     async fn run_in_child(
         &self,
         lease: Lease,
+        grid: Grid,
         session_state: SessionState,
         event: Event,
         props: Vec<u8>,
@@ -411,6 +417,8 @@ impl Supervisor {
             self.bundle_stream,
             self.bundle_stream_idle,
         );
+        let committed = Arc::new(AtomicBool::new(false));
+        let relay_committed = committed.clone();
 
         // Drive ONE round in a fresh disposable child, under the runner's
         // concurrency bound + wall-clock deadline (the runner kills a wedged child
@@ -448,6 +456,8 @@ impl Supervisor {
                     // time, and starts the model's process beside the child.
                     let relay = Arc::new(RelayCallbacks {
                         upstream: callbacks,
+                        grid,
+                        committed: relay_committed,
                         entry: relayed,
                         bundles,
                         capacity_wait,
@@ -490,7 +500,14 @@ impl Supervisor {
         // beside how the child ended; a runner-level failure becomes `Busy` if the
         // round was never admitted, and a fail-safe `Unknown` otherwise (api 5xx
         // → applicant retry).
-        child_reply(outcome).await
+        let reply = child_reply(outcome).await;
+        // A round api has the commit of replies at once: from the commit, which
+        // left on the grid, to here ran the engine, not the policy. One that
+        // ended without it — a trap, a failure — ended when the policy chose.
+        if !committed.load(Ordering::Acquire) {
+            grid.hold_reply().await;
+        }
+        reply
     }
 
     /// What a preparation asks of the leased entry. Holding it is done: the
@@ -751,6 +768,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
         req: Untrusted<RunRequest, (), AnyCaller>,
         callbacks: Callbacks<AnyCaller>,
     ) -> Result<Exposed<RunOutcome, (), AnyCaller>, ExecError> {
+        let grid = Grid::start(self.sup.round_deadline);
         let _round = round_place(&self.sup.rounds)?;
         let RunRequest {
             composition_key,
@@ -771,6 +789,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
                 .sup
                 .run_in_child(
                     lease.for_round(),
+                    grid,
                     session_state.open()?,
                     event.open()?,
                     props.open()?.0,
@@ -795,6 +814,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
         bundle: Untrusted<BundleStream, (AuthN,), AnyCaller>,
         callbacks: Callbacks<AnyCaller>,
     ) -> Result<Exposed<RunReply, (), AnyCaller>, ExecError> {
+        let grid = Grid::start(self.sup.round_deadline);
         // Before the cache fill as well as the child: a round waiting for either
         // holds its request.
         let _round = round_place(&self.sup.rounds)?;
@@ -820,6 +840,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
             .sup
             .run_in_child(
                 lease,
+                grid,
                 session_state.open()?,
                 event.open()?,
                 props.open()?.0,

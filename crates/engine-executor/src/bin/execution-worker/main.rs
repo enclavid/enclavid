@@ -64,6 +64,7 @@
 mod boundary;
 mod bundles;
 mod cwasm;
+mod grid;
 mod model_files;
 mod relay;
 mod service;
@@ -439,6 +440,7 @@ async fn main() {
         media_exe: media_exe.as_path().into(),
         rounds: Semaphore::new(rounds_held(max_children, waiting_per_child)),
         capacity_wait,
+        round_deadline,
         bundle_stream,
         bundle_stream_idle,
         round_fuel,
