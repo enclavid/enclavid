@@ -17,6 +17,7 @@
 //! the artifact the image ships and not a near-miss of it.
 
 mod child;
+pub mod covert;
 pub mod fixtures;
 
 pub use child::{child_binary, media_binary};

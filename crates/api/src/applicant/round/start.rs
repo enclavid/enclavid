@@ -94,6 +94,7 @@ async fn store_start(
         })?
         .vouch(reason!(
             Covert::Bounded,
+            bits(0 per write),
             "a fixed two, a state and a metadata op, once for each media prompt the applicant \
              starts: the page starts every one, with a time limit or not, so the write says \
              only that a capture began"
@@ -131,7 +132,7 @@ mod tests {
         let ops = store
             .seal(ID, &[&set])
             .unwrap()
-            .vouch(reason!(Covert::Bounded, "test fixture"));
+            .vouch(reason!(Covert::Bounded, bits(0 per write), "test fixture"));
         store.write(None, ops).await.unwrap();
         (disk, store)
     }

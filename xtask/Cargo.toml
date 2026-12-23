@@ -27,3 +27,8 @@ tempfile = "3"
 # check-wit reads each package's name and version, and since.rs the version
 # each item of the platform's WIT is there since.
 wit-parser = "0.258"
+# covert-register reads the answers to the covert-channel concern off the
+# crates' source.
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = "1"

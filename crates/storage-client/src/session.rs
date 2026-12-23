@@ -18,7 +18,7 @@
 //! // version. `None` instead: the session must not exist yet (/create).
 //! let ops = session_store
 //!     .seal(&id, &[&SetMetadata(metadata)])?
-//!     .vouch(reason!(Covert::Bounded, "why this many ops says nothing"));
+//!     .vouch(reason!(Covert::Bounded, bits(0 per write), "why this many ops says nothing"));
 //! let new_v = session_store.write(Some(version), ops).await?;
 //! ```
 //!
@@ -202,7 +202,7 @@ impl SessionStore {
     /// let ops = store
     ///     .seal("ses", &[set])
     ///     .unwrap()
-    ///     .vouch(reason!(Covert::Bounded, "one fixed field"));
+    ///     .vouch(reason!(Covert::Bounded, bits(0 per write), "one fixed field"));
     /// store.write(Some(1), ops).await.unwrap();
     /// # }
     /// ```

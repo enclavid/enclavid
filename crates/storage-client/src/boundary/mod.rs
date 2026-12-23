@@ -48,8 +48,10 @@ boundary! {
         /// The cache is api's own, shared by every session's compiles: there is no
         /// party to authorize.
         BlobName: AuthZ::NoPrincipal,
-        /// A keyed digest, so all its reader can tell of one is whether it has seen
-        /// it before; and a new one comes only with a compile.
+        /// A keyed digest of 32 bytes, so its length takes one value and all its
+        /// reader can tell of one is whether it has seen it before; and a new one
+        /// comes only with a compile.
+        #[bits(0 per call)]
         BlobName: Covert::Bounded,
         /// Derived from the session and the capture, so a read or a write can name
         /// only a blob of the session it serves.
@@ -63,7 +65,9 @@ boundary! {
         /// keep.
         Fields<Storage>: AuthZ::NoSecret,
         /// Field tags each route fixes, or the name of one of the session's own
-        /// captures, which a policy picks among the few its applicant made.
+        /// captures, which a policy picks among the few its applicant made: one
+        /// of the sixteen at most a round may decode, four bits a read.
+        #[bits(4 per read)]
         Fields<Storage>: Covert::Bounded,
         /// Sealed under a key only api holds: the store keeps what opens nowhere
         /// else.
@@ -80,6 +84,7 @@ boundary! {
         /// Drops the data of the one record its write names.
         ResetOp: AuthZ::Scoped,
         /// One fixed op, with nothing filled in.
+        #[bits(0 per write)]
         ResetOp: Covert::Bounded,
         /// No bytes of its own: each op in it was answered for itself before it was
         /// added.

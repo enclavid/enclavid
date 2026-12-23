@@ -226,6 +226,7 @@ impl RoundModelFiles {
         Ok(
             ExecutionWorker::expose(ModelFileStream { header, body }).vouch_accept_risk(reason!(
                 Covert::AcceptedRisk,
+                bits(16 per round),
                 "its length is the file's, which the host measured pulling it; but a worker \
                  asks for it the first time a round runs its model, so a host that empties \
                  the worker's cache reads which models a round ran — a policy's branch, which \

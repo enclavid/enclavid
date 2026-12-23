@@ -96,10 +96,12 @@ boundary! {
         /// That the blob this call sent is kept, and nothing else.
         Kept: AuthZ::NoSecret,
         /// One fixed value.
+        #[bits(0 per call)]
         Kept: Covert::Bounded,
         /// That no blob is kept under the name this call gave, and nothing else.
         Dropped: AuthZ::NoSecret,
         /// One fixed value.
+        #[bits(0 per call)]
         Dropped: Covert::Bounded,
         /// Taken from the caller's own list of notices.
         TakeResponse: AuthZ::Scoped,
@@ -108,16 +110,19 @@ boundary! {
         /// That the notice this call named is settled, and nothing else.
         Settled: AuthZ::NoSecret,
         /// One fixed value.
+        #[bits(0 per call)]
         Settled: Covert::Bounded,
         /// A failure of this call: its write lost the version race, or the store
         /// failed it.
         SessionError: AuthZ::NoSecret,
-        /// A fixed value, never one the store fills in; what it failed on goes to
-        /// the debug log.
+        /// One fixed value, never one the store fills in; what it failed on goes
+        /// to the debug log.
+        #[bits(0 per call)]
         SessionError: Covert::Bounded,
         /// A failure of this call, which the store failed.
         CacheError: AuthZ::NoSecret,
         /// One fixed value; what the store failed on goes to the debug log.
+        #[bits(0 per call)]
         CacheError: Covert::Bounded,
     }
 }

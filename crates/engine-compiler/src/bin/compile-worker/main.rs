@@ -206,6 +206,7 @@ impl RemoteCompilerAt<AnyCaller> for Supervisor {
 fn outbound_reply(reply: CompileReply) -> Exposed<CompileReply, (), AnyCaller> {
     AnyCaller::expose(reply).vouch_accept_risk(enclavid_boundary::reason!(
         Covert::AcceptedRisk,
+        bits(53 per compile),
         "the cwasm's length and the metadata's are the compile's, a function of the \
          composition its consumer pinned, and nothing of an applicant's reaches this \
          role; but a child turned by one artifact could pick them to carry the \

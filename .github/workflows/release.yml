@@ -187,11 +187,22 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: cargo xtask check-wit --registry enclavid.com --allow-unpublished
 
+  # The register of covert channels against what the code declares: it is
+  # rendered from the crates' answers, so a change to one renders it again.
+  covert-register:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo xtask covert-register --check
+
   # The one check a pull request needs: it passes when there is nothing to
   # release, and fails when the plan, a build of the CLI, the plugins' building
-  # to the same bytes, or the WIT check did.
+  # to the same bytes, the WIT check or the register of covert channels did.
   check:
-    needs: [plan, cli-build, plugins-build, wit-check]
+    needs: [plan, cli-build, plugins-build, wit-check, covert-register]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
@@ -199,7 +210,7 @@ jobs:
     env:
       RELEASE: ${{ needs.plan.outputs.release }}
     steps:
-      - if: needs.plan.result != 'success' || needs.cli-build.result == 'failure' || needs.wit-check.result != 'success'
+      - if: needs.plan.result != 'success' || needs.cli-build.result == 'failure' || needs.wit-check.result != 'success' || needs.covert-register.result != 'success'
         run: exit 1
       - if: needs.plan.outputs.plugins != '[]' && needs.plugins-build.result != 'success'
         run: exit 1

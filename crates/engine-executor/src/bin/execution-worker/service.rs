@@ -714,6 +714,7 @@ fn outbound_ran(status: &RunStatus) -> Result<Exposed<RunOutcome, (), AnyCaller>
 fn outbound_cache_miss(compat_token: CompatToken) -> Exposed<RunOutcome, (), AnyCaller> {
     AnyCaller::expose(RunOutcome::CacheMiss { compat_token }).vouch(reason!(
         Covert::Bounded,
+        bits(0 per call),
         "a variant plus this build's own ABI id, capped at 64 characters of a fixed \
          alphabet and identical on every miss this image serves"
     ))
@@ -755,6 +756,7 @@ fn outbound_prepared(
 fn outbound_prepare_miss(compat_token: CompatToken) -> Exposed<PrepareOutcome, (), AnyCaller> {
     AnyCaller::expose(PrepareOutcome::CacheMiss { compat_token }).vouch(reason!(
         Covert::Bounded,
+        bits(0 per call),
         "a variant plus this build's own ABI id, capped at 64 characters of a fixed \
          alphabet and identical on every miss this image serves"
     ))

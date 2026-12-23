@@ -216,7 +216,7 @@ async fn write(store: &SessionStore, id: &str, metadata: &SessionMetadata, notic
     let ops = store
         .seal(id, &[&set, notice])
         .unwrap()
-        .vouch(reason!(Covert::Bounded, "test fixture"));
+        .vouch(reason!(Covert::Bounded, bits(0 per write), "test fixture"));
     store.create(UNTIL, ops).await.unwrap();
 }
 
@@ -539,7 +539,7 @@ async fn a_session_that_ends_first_sends_one_webhook() {
     let ops = store
         .seal("ses_a", &[&set, &end])
         .unwrap()
-        .vouch(reason!(Covert::Bounded, "test fixture"));
+        .vouch(reason!(Covert::Bounded, bits(0 per write), "test fixture"));
     store.write(Some(1), ops).await.unwrap();
     assert_eq!(due(&disk).len(), 1, "one notice a session");
 

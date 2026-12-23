@@ -136,6 +136,7 @@ async fn reset(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .vouch(reason!(
             Covert::Bounded,
+            bits(1 per write),
             "a fixed pair, and a retry's notice of the session's time running out: the \
              count says only that a reset or a retry happened, and a retry of a session \
              the host watched end shows it no more than the rounds that follow would"
