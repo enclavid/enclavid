@@ -88,41 +88,40 @@
 //! would be easy to read this module as though those were the scale of what is
 //! left. They are not. The host splices this hop, so it TIMESTAMPS both ends of
 //! every round, and how long a round takes is the policy's to choose: it holds a
-//! ten-billion-instruction fuel budget and a 120-second deadline and may spend any
-//! part of either. That is a clock the policy writes to directly, at whatever
-//! resolution the host's own clock reads, and it carries orders of magnitude more
-//! than every length this module frames.
+//! ten-billion-instruction fuel budget and the round's deadline, and may spend any
+//! part of either. Unheld, that is a clock the policy writes to directly, at
+//! whatever resolution the host's own clock reads.
 //!
-//! It is not closed here, and it is not closable at this layer. Making it go away
-//! means making every round take the same wall-clock time, which means making every
-//! round take the deadline — the product does not survive that. Nothing in this
-//! tree bounds it today.
+//! It is not closed here. The execution worker holds every message a round sends
+//! api to the nodes of one grid, counted from the round's request — √2 apart, from
+//! an eighth of a second, its deadline the last — so a message tells which node it
+//! took, some four bits, rather than the policy's clock to the millisecond. Making
+//! it tell nothing would mean every round taking the deadline, which the product
+//! does not survive; and no hold on a message hides when the worker's processors go
+//! idle once the policy is done.
 //!
 //! So the reason to close the LENGTH channels is not that they are the biggest.
 //! It is that they close STRUCTURALLY and permanently, at zero runtime cost: a type
 //! with a private field makes an unpadded value unexpressible, and it stays that way
-//! without anyone maintaining it. Timing cannot be bought on those terms at any
-//! price. Both facts belong in the same place, because a reader who finds only the
-//! first will conclude this hop is shut.
+//! without anyone maintaining it. Timing is bought only in part, and with latency.
+//! Both facts belong in the same place, because a reader who finds only the first
+//! will conclude this hop is shut.
 //!
-//! ## Who the observer is, and why this exists even so
+//! ## Who the observer is
 //!
 //! Every channel above is POLICY → HOST, and every one of them needs the policy to
-//! encode. The policy's author is the consumer, who already receives — legitimately,
-//! through consent — what the applicant agreed to share, so the recorded position is
-//! that policy/host collusion has no motive and is out of scope.
-//!
-//! This module is not a bet against that position. It is what lets the platform's
-//! claim be "provably cannot learn" rather than "no consumer would want to", which
-//! is the same move as a guest with no NIC instead of a firewall rule: the property
-//! holds without anyone having to be trusted for it to.
+//! encode: a consumer's policy working with the operator. The threat model counts
+//! that collusion — the costlier attack, and the one that leaks least — and asks of
+//! this hop that what it leaves be narrow and dear to use, each residual named where
+//! it is left. Framing is the same move as a guest with no NIC instead of a firewall
+//! rule: the property holds without anyone having to be trusted for it to.
 
 use std::marker::PhantomData;
 
 use serde::de::{self, Deserialize, Deserializer};
 use serde::ser::{Serialize, Serializer};
 
-use session_types::{Decision, Event, SessionState};
+use session_types::{Capture, Decision, Event, MediaResult, SessionState};
 
 use crate::execute::{CallbackError, ExecError, PropsRead, RoundEvent, RoundProps, RunStatus};
 
@@ -329,27 +328,63 @@ impl Framed for Event {
     }
 }
 
+/// A capture without its bytes: the guides its prompt gave it, a video's frame
+/// indices beside them. The guides are the policy's — a label is every
+/// translation of its text — and only the frame the prompt was sealed in bounds
+/// them, so they cross in a frame of that size. The bytes stay out of it: they
+/// are the upload's, whose length the host watched arrive.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CaptureRest(Capture);
+
+/// What the rest of a capture holds past the prompt it was copied from: a
+/// video's frame indices, a few bytes a guide, and the heads around them.
+pub(crate) const CAPTURE_REST_HEADROOM: usize = 4 * 1024;
+
+impl Framed for CaptureRest {
+    fn frame() -> usize {
+        SessionState::frame().saturating_add(CAPTURE_REST_HEADROOM)
+    }
+}
+
 impl RoundEvent {
-    /// `event` as the hop carries it: a capture as it is, any other answer
-    /// sealed in its frame.
+    /// `event` as the hop carries it: a capture's bytes as they are and the
+    /// rest of it in its frame, any other answer sealed in its own.
     pub fn seal(event: Event) -> Result<Self, FrameError> {
         Ok(match event {
-            Event::Media(_) => Self::Capture(event),
+            Event::Media(MediaResult { mut capture }) => Self::Capture {
+                bytes: std::mem::take(bytes_of(&mut capture)),
+                rest: Padded::seal(&CaptureRest(capture))?,
+            },
             answer => Self::Answer(Padded::seal(&answer)?),
         })
     }
 
-    /// The event, off its frame. Both ends seal by the same rule, so a capture
-    /// in an answer's frame, or an answer sent as a capture, is refused.
+    /// The event, off its frames. Both ends seal by the same rule, so bytes in
+    /// a capture's frame, or a capture in an answer's, are refused.
     pub fn open(self) -> Result<Event, FrameError> {
         match self {
-            Self::Capture(event @ Event::Media(_)) => Ok(event),
-            Self::Capture(_) => Err(FrameError("an answer outside its frame".into())),
+            Self::Capture { bytes, rest } => {
+                let CaptureRest(mut capture) = rest.open()?;
+                let slot = bytes_of(&mut capture);
+                if !slot.is_empty() {
+                    return Err(FrameError("a capture's bytes inside its frame".into()));
+                }
+                *slot = bytes;
+                Ok(Event::Media(MediaResult { capture }))
+            }
             Self::Answer(framed) => match framed.open()? {
                 Event::Media(_) => Err(FrameError("a capture inside an answer's frame".into())),
                 answer => Ok(answer),
             },
         }
+    }
+}
+
+/// The applicant's bytes in a capture: the photo, or the video.
+fn bytes_of(capture: &mut Capture) -> &mut Vec<u8> {
+    match capture {
+        Capture::Photo(photo) => &mut photo.photo,
+        Capture::Video(video) => &mut video.video,
     }
 }
 
@@ -370,8 +405,8 @@ impl Framed for PropsRead {
 mod tests {
     use super::*;
     use session_types::{
-        Answer, Capture, FieldValue, FormSubmission, Localized, MediaResult, Navigation,
-        NavigationAction, PhotoCapture, Prompt, Screen, Translation, with_answers,
+        Answer, FieldValue, FormSubmission, Localized, Navigation, NavigationAction, PhotoCapture,
+        PhotoGuide, PhotoShapeGuide, Prompt, RectShape, Screen, Shape, Translation, with_answers,
     };
 
     /// `event` as it crosses the hop, in bytes.
@@ -431,20 +466,60 @@ mod tests {
         assert!(lengths.windows(2).all(|w| w[0] == w[1]), "{lengths:?}");
     }
 
-    #[test]
-    fn a_capture_travels_as_it_is_and_an_answer_only_in_its_frame() {
-        let capture = Event::Media(MediaResult {
+    /// A photo of `bytes`, with the guide a prompt of `label` gives it, or none.
+    fn photo(bytes: Vec<u8>, label: Option<&str>) -> Event {
+        Event::Media(MediaResult {
             capture: Capture::Photo(PhotoCapture {
-                photo: vec![1, 2, 3],
-                guide: None,
+                photo: bytes,
+                guide: label.map(|text| {
+                    PhotoGuide::Shape(PhotoShapeGuide {
+                        shape: Shape::Rect(RectShape { aspect: 1.585 }),
+                        label: Localized {
+                            translations: vec![Translation {
+                                language: "en".into(),
+                                text: text.into(),
+                            }],
+                        },
+                    })
+                }),
             }),
-        });
+        })
+    }
+
+    /// The guides a capture copies from its prompt are the policy's, and cross
+    /// in their frame: one upload crosses at one length whatever guide it has.
+    /// Its bytes cross as they are, which the host watched arrive.
+    #[test]
+    fn a_capture_s_guides_cross_only_in_their_frame() {
+        let upload = vec![0xAB; 1000];
+        let lengths: Vec<usize> = [None, Some("Front"), Some(&"x".repeat(5000)[..])]
+            .into_iter()
+            .map(|label| on_the_wire(photo(upload.clone(), label)))
+            .collect();
+        assert!(lengths.windows(2).all(|w| w[0] == w[1]), "{lengths:?}");
+        let longer = on_the_wire(photo(vec![0xAB; 2000], None));
+        assert_eq!(longer - lengths[0], 1000);
+    }
+
+    /// A capture opens to what was sealed, bytes back in place; an answer only
+    /// in its own frame. Bytes inside a capture's frame, or a capture inside an
+    /// answer's, are refused.
+    #[test]
+    fn a_capture_and_an_answer_open_only_as_they_were_sealed() {
+        let capture = photo(vec![1, 2, 3], Some("Front"));
         let sealed = RoundEvent::seal(capture.clone()).expect("seals");
-        assert!(matches!(sealed, RoundEvent::Capture(_)));
+        assert!(matches!(sealed, RoundEvent::Capture { .. }));
         assert_eq!(sealed.open().expect("opens"), capture);
         let start = RoundEvent::seal(Event::Start).expect("seals");
         assert_eq!(start.open().expect("opens"), Event::Start);
-        assert!(RoundEvent::Capture(Event::Start).open().is_err());
+        let Event::Media(MediaResult { capture: whole }) = photo(vec![1], None) else {
+            unreachable!()
+        };
+        let stuffed = RoundEvent::Capture {
+            bytes: Vec::new(),
+            rest: Padded::seal(&CaptureRest(whole)).expect("fits the frame"),
+        };
+        assert!(stuffed.open().is_err());
         let framed = Padded::seal(&capture).expect("a small capture fits the frame");
         assert!(RoundEvent::Answer(framed).open().is_err());
     }

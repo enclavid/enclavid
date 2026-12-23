@@ -43,7 +43,7 @@ use session_types::{Decision, Event, Screen, SessionState};
 
 use crate::BundleRef;
 use crate::keys::{CompatToken, CompositionKey};
-use crate::padded::Padded;
+use crate::padded::{CaptureRest, Padded};
 use crate::stream::BundleStream;
 
 /// serde mirror of the engine's `RunStatus` — one round's outcome. Wraps the
@@ -313,21 +313,50 @@ pub struct RunRequest {
     pub resets: u32,
 }
 
-/// The applicant's answer a round runs on, as this hop carries it. A capture
-/// travels as it is: its bytes are the upload's, whose length the host watched
-/// arrive. Every other answer — a form's, a consent's bit, a press of the
-/// screen's navigation, a time-out, the start — travels in one frame, whatever
-/// it holds: a form's answers are the applicant's own lengths, which the page
-/// no longer shows in the request they came in. `seal` and `open` are in
-/// `padded`, beside the frame.
+/// The applicant's answer a round runs on, as this hop carries it. A capture's
+/// bytes travel as they are: they are the upload's, whose length the host
+/// watched arrive. The rest of a capture — the guides its prompt gave it, which
+/// are the policy's — travels in a frame ([`CaptureRest`]). Every other answer —
+/// a form's, a consent's bit, a press of the screen's navigation, a time-out,
+/// the start — travels in one frame, whatever it holds: a form's answers are the
+/// applicant's own lengths, which the page no longer shows in the request they
+/// came in. `seal` and `open` are in `padded`, beside the frames.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum RoundEvent {
-    Capture(Event),
+    Capture {
+        #[serde(with = "capture_bytes")]
+        bytes: Vec<u8>,
+        rest: Padded<CaptureRest>,
+    },
     Answer(Padded<Event>),
 }
 
-// A round request's bound counts a capture's bytes for its event; an answer's
-// frame, the other thing an event can be, must not be the larger.
+/// A capture's bytes on this hop: one CBOR byte string, refused past
+/// [`MAX_MEDIA_BYTES`](session_types::MAX_MEDIA_BYTES) as a `MediaResult`'s are.
+mod capture_bytes {
+    use serde::{Deserializer, Serializer, de};
+    use session_types::MAX_MEDIA_BYTES;
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serde_bytes::serialize(bytes, serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
+        let bytes: Vec<u8> = serde_bytes::deserialize(deserializer)?;
+        if bytes.len() > MAX_MEDIA_BYTES {
+            return Err(de::Error::custom(format!(
+                "a capture over {MAX_MEDIA_BYTES} bytes"
+            )));
+        }
+        Ok(bytes)
+    }
+}
+
+// A round request's bound counts a capture's bytes and its rest's frame for its
+// event; an answer's frame, the other thing an event can be, must not be the
+// larger.
 const _: () = assert!(
     crate::padded::EVENT_FRAME <= session_types::MAX_MEDIA_BYTES,
     "an answer's frame is past a capture's bytes, which the round request's bound counts"
@@ -340,13 +369,12 @@ const _: () = assert!(
 #[derive(Serialize, Deserialize)]
 pub struct RoundProps(#[serde(with = "props")] pub Vec<u8>);
 
-/// What a round request carries besides the capture's bytes, the props' and the
-/// state's frames, the guides its event copies from the prompt, and the bundle
-/// header: the key, the ceiling, the frames' CBOR heads, the event's CBOR around
-/// the capture and its guides — a video's frame indices with it — and remoc's
+/// What a round request carries besides the capture's bytes, its rest's frame,
+/// the props' and the state's frames, and the bundle header: the key, the
+/// ceiling, the frames' CBOR heads, the event's CBOR around them, and remoc's
 /// own envelope with the reply, callback and two bundle-stream ports. The
-/// request's CBOR besides the capture and the frames, guides included, is some
-/// 3.3 KiB with every field at its bound; the rest is margin.
+/// request's CBOR besides the capture and the frames is some 3.3 KiB with every
+/// field at its bound; the rest is margin.
 pub(crate) const RUN_REQUEST_HEADROOM: usize = 64 * 1024;
 
 /// The most a round request holds at its bounds under a state frame of
@@ -355,12 +383,14 @@ pub(crate) const RUN_REQUEST_HEADROOM: usize = 64 * 1024;
 /// streams beside the call — so this is the round itself plus the header naming
 /// the bundle; `run` sends the same request without the header.
 ///
-/// Two frames: the state's, and the guides the event copies out of the prompt
-/// that frame holds — a guide's label is every translation of its text, which
-/// nothing but the frame bounds. Saturating, so no frame makes it small.
+/// Two frames of the state's size: the state's, and a capture's rest — the
+/// guides the event copies out of the prompt that frame holds, a guide's label
+/// being every translation of its text, which nothing but the frame bounds.
+/// Saturating, so no frame makes it small.
 pub const fn largest_run_request_bytes(state_frame: usize) -> usize {
     session_types::MAX_MEDIA_BYTES
         .saturating_add(state_frame.saturating_mul(2))
+        .saturating_add(crate::padded::CAPTURE_REST_HEADROOM)
         .saturating_add(crate::padded::ROUND_PROPS_FRAME)
         .saturating_add(crate::stream::BUNDLE_HEADER_MAX_ENCODED)
         .saturating_add(RUN_REQUEST_HEADROOM)

@@ -57,9 +57,10 @@ use crate::boundary::ExecutionWorker;
 ///
 /// `Covert` is closed by the work for the three fields whose length says
 /// something: the state and the props as read against its type, whose lengths
-/// the policy chooses, and the event, an answer of the applicant's own length —
-/// sealed in one frame unless it is a capture, whose bytes are the upload's and
-/// whose length the host watched arrive. The work's codomain IS the wire type,
+/// the policy chooses, and the event — an answer of the applicant's own length,
+/// sealed in one frame, or a capture, whose bytes are the upload's, a length the
+/// host watched arrive, and whose guides, copied from the policy's prompt, are
+/// sealed in a frame of their own. The work's codomain IS the wire type,
 /// so no `RunRequest` exists whose frames skipped the padding. The other three
 /// are not framed, and the reason for each is that nobody with something to
 /// hide chose its shape:

@@ -234,7 +234,7 @@ mod tests {
     use super::*;
     use crate::execute::{RUN_REQUEST_HEADROOM, RoundEvent, RoundProps, RunRequest};
     use crate::keys::CompositionKey;
-    use crate::padded::{Framed, Padded};
+    use crate::padded::{CaptureRest, Framed, Padded};
     use engine_types::limits::{MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
     use session_types::{
         Capture, Color, Event, FaceFlashesGuide, FrameRange, MAX_MEDIA_BYTES, MediaResult,
@@ -315,18 +315,20 @@ mod tests {
             ]))
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
-            event: RoundEvent::Capture(Event::Media(MediaResult {
+            event: RoundEvent::seal(Event::Media(MediaResult {
                 capture: Capture::Video(VideoCapture {
                     video: vec![0xFF; MAX_MEDIA_BYTES],
                     guides: vec![range; MAX_VIDEO_GUIDES],
                 }),
-            })),
+            }))
+            .expect("the widest guides fit their frame"),
             resets: u32::MAX,
         };
         let mut b = Vec::new();
         ciborium::into_writer(&(&req, &widest_header()), &mut b).unwrap();
         let budget = MAX_MEDIA_BYTES
             + SessionState::frame()
+            + CaptureRest::frame()
             + RoundProps::frame()
             + BUNDLE_HEADER_MAX_ENCODED
             + RUN_REQUEST_HEADROOM;
@@ -381,12 +383,13 @@ mod tests {
             ]))
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&state).expect("the prompt fits its frame"),
-            event: RoundEvent::Capture(Event::Media(MediaResult {
+            event: RoundEvent::seal(Event::Media(MediaResult {
                 capture: Capture::Video(VideoCapture {
                     video: vec![0xFF; MAX_MEDIA_BYTES],
                     guides: vec![range; MAX_VIDEO_GUIDES],
                 }),
-            })),
+            }))
+            .expect("guides copied from a prompt that fits its frame fit theirs"),
             resets: u32::MAX,
         };
         let mut b = Vec::new();
