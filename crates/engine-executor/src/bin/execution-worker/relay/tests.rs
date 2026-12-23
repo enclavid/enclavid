@@ -127,6 +127,7 @@ fn supervisor(child: &Path, inference: &Path) -> Arc<Supervisor> {
         media_exe: Path::new("/nonexistent/engine-executor-media").into(),
         rounds: Semaphore::new(1),
         capacity_wait: WAIT,
+        round_deadline: WAIT,
         bundle_stream: engine_rpc::DEFAULT_BUNDLE_STREAM_DEADLINE,
         bundle_stream_idle: engine_rpc::DEFAULT_BUNDLE_STREAM_IDLE,
         round_fuel: DEFAULT_ROUND_FUEL,

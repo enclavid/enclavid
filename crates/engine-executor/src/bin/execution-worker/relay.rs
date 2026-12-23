@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use tokio::time::Instant;
 
 use crate::boundary::AnyCaller;
 use crate::bundles::{Bundles, CompositionEntry};
+use crate::grid::Grid;
 use crate::model_files::ModelFileSlot;
 use crate::service::{INFERENCE, MEDIA};
 
@@ -35,8 +37,15 @@ mod tests;
 /// files are the entry's own, filled here, once, from api, the first time any
 /// round of the composition runs a model of them. A capture's decode likewise,
 /// with no files: the round sends the capture over the socket.
+///
+/// Every call this makes of api leaves on the round's [`Grid`], or not at all
+/// past its deadline: when the policy reached it is the policy's to choose.
 pub(crate) struct RelayCallbacks {
     pub(crate) upstream: Callbacks<AnyCaller>,
+    /// The round's grid, which its calls of api are held to.
+    pub(crate) grid: Grid,
+    /// Set once api has the round's commit.
+    pub(crate) committed: Arc<AtomicBool>,
     /// The entry the round runs, whose model files its models' processes map.
     pub(crate) entry: Arc<CompositionEntry>,
     pub(crate) bundles: Arc<Bundles>,
@@ -100,6 +109,7 @@ impl RelayCallbacks {
             .reserve_bytes(declared.length, Instant::now() + self.capacity_wait)
             .await
             .map_err(|_| CallbackError)?;
+        self.grid.hold().await?;
         let stream: ModelFileStream = self
             .upstream
             .model_file_load(AnyCaller::expose(ModelFileDigest(declared.sha256)))
@@ -135,6 +145,7 @@ impl RelayCallbacks {
 
 impl RemoteChildCallbacks for RelayCallbacks {
     async fn media_load(&self, hash: MediaHash) -> Result<Option<MediaBytes>, CallbackError> {
+        self.grid.hold().await?;
         let loaded = self.upstream.media_load(AnyCaller::expose(hash)).await?;
         Ok(loaded.into_inner())
     }
@@ -158,7 +169,9 @@ impl RemoteChildCallbacks for RelayCallbacks {
         let decision = AnyCaller::expose_builder::<Padded<Option<Decision>>, _>(decision)
             .vouch_with(Covert::Transformed, |d| Padded::seal(&d))?
             .build();
+        self.grid.hold().await?;
         let committed = self.upstream.session_change(state, decision).await?;
+        self.committed.store(true, Ordering::Release);
         Ok(committed.into_inner())
     }
 
