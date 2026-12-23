@@ -3,13 +3,15 @@
 //! session awaits, by the rules of `enclavid:host-form`, before the policy sees
 //! any of them.
 
-use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use engine_types::limits::TEXT_INPUT_MAX_CHARS;
+
+use crate::dto;
+use crate::limits::SCREEN_STEP_BYTES;
 use session_types::{Answer, CalendarDate, Field, FieldKind, FieldValue, FormSpec, FormSubmission};
 
 /// Why the platform refuses an answer: a fixed set, which the page shows in the
@@ -57,7 +59,8 @@ pub enum Refusal {
 }
 
 /// 400 for a malformed submission; 422 with each field's fault for refused
-/// answers, or with the form's for answers past what the session keeps.
+/// answers, or with the form's for answers past what the session keeps — in
+/// a screen's step, as long whichever fields failed.
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         #[derive(Serialize)]
@@ -75,7 +78,11 @@ impl IntoResponse for Refusal {
                 form: Some(Fault::AnswersTooLong),
             },
         };
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(faults)).into_response()
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            dto::json_in_step(&faults, SCREEN_STEP_BYTES),
+        )
+            .into_response()
     }
 }
 

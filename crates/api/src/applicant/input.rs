@@ -197,8 +197,10 @@ async fn media_event(session: &SessionState, multipart: Multipart) -> Result<Eve
 }
 
 /// The answers to the form the session awaits: a text part `action`, the key
-/// of the action pressed, then for an action that validates a `values` part,
-/// each field's answer by its key as JSON, checked by [`form::submission`]. A
+/// of the action pressed, then a `values` part, each field's answer by its key
+/// as JSON, checked by [`form::submission`] — `{}` for an action that does not
+/// validate. The page sends `values` for every action, the JSON padded with
+/// whitespace so that the two parts come to one length, whatever the answers. A
 /// part out of place, or one more, is malformed (400); a `values` part past
 /// [`MAX_FORM_VALUES_BYTES`] is too large (413); answers past what the session
 /// keeps with those it has are refused (422) with the form's fault.
@@ -664,7 +666,12 @@ mod tests {
         let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(body.as_ref(), br#"{"faults":[],"form":"answers-too-long"}"#);
+        let read: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(
+            read,
+            serde_json::json!({"faults": [], "form": "answers-too-long"})
+        );
+        assert_eq!(body.len(), crate::limits::SCREEN_STEP_BYTES);
     }
 
     /// A press is taken where the screen has the button, and refused where it
