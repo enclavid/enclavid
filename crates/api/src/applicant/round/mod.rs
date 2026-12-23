@@ -17,14 +17,18 @@ mod start;
 
 use std::sync::Arc;
 
+use axum::body::HttpBody as _;
 use axum::http::StatusCode;
+use axum::response::Response;
 
 use engine_rpc::{CompositionKey, ExecError, RunOutcome, RunStatus};
 use session_types::{Decision, Event, Screen, SessionMetadata, SessionState};
 use storage_client::DataKeys;
 
 use crate::compositions::Composition;
+use crate::dto;
 use crate::init::{self, Unavailable};
+use crate::limits::SCREEN_STEP_BYTES;
 use crate::locale::Locale;
 use crate::model_files::RoundModelFiles;
 use crate::state::AppState;
@@ -352,6 +356,29 @@ fn classify_run_error(session_id: &str, e: &ExecError) -> StatusCode {
     }
 }
 
+/// A failed round's answer, weighed as the screen a round that ran answers
+/// with: `{}` and whitespace to [`SCREEN_STEP_BYTES`]. A policy may fail a
+/// round on purpose — trap, or run to its deadline — and the page asks the
+/// applicant to send again, so a failure with no body would let it choose, an
+/// attempt at a time, a length the host reads. What is left is the status in
+/// the header block: 500 is one byte of HPACK's static table, as 200 is; 422
+/// takes the few its literal does. A body the route wrote itself — a form's
+/// faults — is left as it is.
+pub(super) async fn weigh_failures(response: Response) -> Response {
+    let failed = matches!(
+        response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+            | StatusCode::INTERNAL_SERVER_ERROR
+            | StatusCode::SERVICE_UNAVAILABLE
+    );
+    if !failed || response.body().size_hint().exact() != Some(0) {
+        return response;
+    }
+    let mut weighed = dto::json_in_step(&serde_json::Map::new(), SCREEN_STEP_BYTES);
+    *weighed.status_mut() = response.status();
+    weighed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +390,41 @@ mod tests {
             prompt: Prompt::Media(MediaSpec::default()),
             navigation: None,
         }
+    }
+
+    /// A round that failed weighs what a screen does, whatever failed it; a
+    /// body the route wrote is left as it is, and so is every other status.
+    #[tokio::test]
+    async fn a_failed_round_weighs_a_screen() {
+        use axum::response::IntoResponse;
+
+        async fn weighed(response: Response) -> (StatusCode, usize) {
+            let response = weigh_failures(response).await;
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("the body");
+            (status, body.len())
+        }
+        for status in [
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert_eq!(
+                weighed(status.into_response()).await,
+                (status, SCREEN_STEP_BYTES)
+            );
+        }
+        let faults = (StatusCode::UNPROCESSABLE_ENTITY, "{\"faults\":[]}").into_response();
+        assert_eq!(
+            weighed(faults).await,
+            (StatusCode::UNPROCESSABLE_ENTITY, 13)
+        );
+        assert_eq!(
+            weighed(StatusCode::CONFLICT.into_response()).await,
+            (StatusCode::CONFLICT, 0)
+        );
     }
 
     /// A worker with no room is the one failure that says "the same request,
