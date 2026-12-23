@@ -419,6 +419,10 @@ impl Supervisor {
         );
         let committed = Arc::new(AtomicBool::new(false));
         let relay_committed = committed.clone();
+        // Set when the round runs out of its deadline and its child is killed
+        // for it.
+        let ran_out = Arc::new(AtomicBool::new(false));
+        let round_ran_out = ran_out.clone();
 
         // Drive ONE round in a fresh disposable child, under the runner's
         // concurrency bound + wall-clock deadline (the runner kills a wedged child
@@ -428,6 +432,10 @@ impl Supervisor {
         // `INHERITED_FD` in the child, and the child's end of each decode's and
         // each model's socket after it; the closure is the DOMAIN work: prime the
         // child (MMAP the cwasm), stand up the callback relay, run.
+        //
+        // The round's own deadline is counted from its request, as its grid is:
+        // the child goes at that instant, wherever the policy is. The runner's,
+        // counted from the child's start, is a backstop that never comes first.
         let outcome = self
             .runner
             .run(
@@ -435,63 +443,74 @@ impl Supervisor {
                 &self.limits,
                 lease,
                 move |mut client: RemoteChildClient<Ciborium>, coprocess| async move {
-                    // What the child's status may hold as it arrives here: the
-                    // child's own word on it is not taken.
-                    remoc::rtc::Client::set_max_reply_size(&mut client, child_item_bytes);
-                    // Prime: the child re-opens its inherited fd
-                    // (`/proc/self/fd/N`) and MMAPs it via `deserialize_file`; the
-                    // cwasm never crosses the child hop — only the fd-path + small
-                    // metadata do.
-                    let bundle_ref = BundleRef {
-                        cwasm_path: Cwasm::path_in_child(),
-                        embedded_imports,
-                        catalogs,
-                        models,
-                    };
-                    client.prime(bundle_ref).await?;
+                    let round = async move {
+                        // What the child's status may hold as it arrives here: the
+                        // child's own word on it is not taken.
+                        remoc::rtc::Client::set_max_reply_size(&mut client, child_item_bytes);
+                        // Prime: the child re-opens its inherited fd
+                        // (`/proc/self/fd/N`) and MMAPs it via `deserialize_file`; the
+                        // cwasm never crosses the child hop — only the fd-path + small
+                        // metadata do.
+                        let bundle_ref = BundleRef {
+                            cwasm_path: Cwasm::path_in_child(),
+                            embedded_imports,
+                            catalogs,
+                            models,
+                        };
+                        client.prime(bundle_ref).await?;
 
-                    // Relay: the child's media_load / session_change forward THROUGH
-                    // here to api's callbacks (the seal-key holder); its
-                    // start_model fills the model's files, asking api the first
-                    // time, and starts the model's process beside the child.
-                    let relay = Arc::new(RelayCallbacks {
-                        upstream: callbacks,
-                        grid,
-                        committed: relay_committed,
-                        entry: relayed,
-                        bundles,
-                        capacity_wait,
-                        stream_deadline,
-                        stream_idle,
-                        coprocess,
-                        sockets: Mutex::new(ours),
-                        decode_sockets: Mutex::new(decodes_ours),
-                        empty,
-                        inference_exe,
-                        media_exe,
-                    });
-                    let (relay_server, mut relay_client) =
-                        RemoteChildCallbacksServerShared::<_, Ciborium>::new(
-                            relay,
-                            callback_buffer,
+                        // Relay: the child's media_load / session_change forward THROUGH
+                        // here to api's callbacks (the seal-key holder); its
+                        // start_model fills the model's files, asking api the first
+                        // time, and starts the model's process beside the child.
+                        let relay = Arc::new(RelayCallbacks {
+                            upstream: callbacks,
+                            grid,
+                            committed: relay_committed,
+                            entry: relayed,
+                            bundles,
+                            capacity_wait,
+                            stream_deadline,
+                            stream_idle,
+                            coprocess,
+                            sockets: Mutex::new(ours),
+                            decode_sockets: Mutex::new(decodes_ours),
+                            empty,
+                            inference_exe,
+                            media_exe,
+                        });
+                        let (relay_server, mut relay_client) =
+                            RemoteChildCallbacksServerShared::<_, Ciborium>::new(
+                                relay,
+                                callback_buffer,
+                            );
+                        // What a callback may hold as it arrives here: a session
+                        // change carries the round's state.
+                        remoc::rtc::Client::set_max_request_size(
+                            &mut relay_client,
+                            child_item_bytes,
                         );
-                    // What a callback may hold as it arrives here: a session
-                    // change carries the round's state.
-                    remoc::rtc::Client::set_max_request_size(&mut relay_client, child_item_bytes);
-                    tokio::spawn(async move {
-                        let _ = relay_server.serve(true).await;
-                    });
+                        tokio::spawn(async move {
+                            let _ = relay_server.serve(true).await;
+                        });
 
-                    client
-                        .run(
-                            session_state,
-                            event,
-                            ByteBuf::from(props),
-                            resets,
-                            limits,
-                            relay_client,
-                        )
+                        client
+                            .run(
+                                session_state,
+                                event,
+                                ByteBuf::from(props),
+                                resets,
+                                limits,
+                                relay_client,
+                            )
+                            .await
+                    };
+                    tokio::time::timeout(grid.left(), round)
                         .await
+                        .unwrap_or_else(|_| {
+                            round_ran_out.store(true, Ordering::Release);
+                            Err(ExecError::Unknown)
+                        })
                 },
             )
             .await;
@@ -499,8 +518,14 @@ impl Supervisor {
         // The runner returns the closure's domain `Result<RunStatus, ExecError>`
         // beside how the child ended; a runner-level failure becomes `Busy` if the
         // round was never admitted, and a fail-safe `Unknown` otherwise (api 5xx
-        // → applicant retry).
-        let reply = child_reply(outcome).await;
+        // → applicant retry). A round that ran out answers `Unknown` at once, as
+        // the runner's own deadline does: why its child went is known, and
+        // waiting on its exit would time how much the policy held.
+        let reply = if ran_out.load(Ordering::Acquire) {
+            Err(ExecError::Unknown)
+        } else {
+            child_reply(outcome).await
+        };
         // A round api has the commit of replies at once: from the commit, which
         // left on the grid, to here ran the engine, not the policy. One that
         // ended without it — a trap, a failure — ended when the policy chose.

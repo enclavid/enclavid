@@ -30,18 +30,23 @@ use safe_logger::{reason, safe};
 
 use crate::bundles::{MAX_IDLE, fill_charge};
 
-/// Wall-clock limit on ONE round in the child (the `round-deadline-secs`
-/// setting; enforced by the [`engine_supervisor::ChildRunner`]). A child that
-/// WEDGES rather than crashes — an escaped payload that keeps its remoc reactor
-/// answering keepalives while parking the `run`, or a hung upstream callback —
-/// would otherwise hold its child-slot permit forever and, after `max_children`
-/// such rounds, starve the WHOLE worker (the exact whole-worker blast radius this
-/// split exists to bound; remoc has a dead-transport timeout but NO per-request
-/// deadline). On expiry the runner kills the child and we surface
-/// `ExecError::Unknown` so api returns 5xx and the applicant retries against
-/// intact api-side state. Not `Policy`, even though a hanging policy is one way to
-/// reach this: a spawn failure arrives the same way and is ours, and this side
-/// cannot tell them apart.
+/// Wall-clock limit on ONE round (the `round-deadline-secs` setting), counted
+/// from its request's arrival as its grid counts ([`crate::grid`]): its child is
+/// killed at that instant and the round answers then, so api, and whatever
+/// waits on api, has every round's answer by then whatever the policy does. The
+/// [`engine_supervisor::ChildRunner`] holds the child to the same limit from its
+/// own start, a backstop.
+///
+/// A child that WEDGES rather than crashes — an escaped payload that keeps its
+/// remoc reactor answering keepalives while parking the `run`, or a hung
+/// upstream callback — would otherwise hold its child-slot permit forever and,
+/// after `max_children` such rounds, starve the WHOLE worker (the exact
+/// whole-worker blast radius this split exists to bound; remoc has a
+/// dead-transport timeout but NO per-request deadline). On expiry the child is
+/// killed and we surface `ExecError::Unknown` so api returns 5xx and the
+/// applicant retries against intact api-side state. Not `Policy`, even though a
+/// hanging policy is one way to reach this: a spawn failure arrives the same way
+/// and is ours, and this side cannot tell them apart.
 /// Generous so no legitimately slow round (ML inference, OCR) is false-killed,
 /// and past the grid's 128 s node, with room for a commit on it to land
 /// ([`crate::grid`]).
