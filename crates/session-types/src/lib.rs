@@ -101,7 +101,9 @@ pub enum CameraFacing {
 pub struct SessionMetadata {
     pub policy_ref: String,
     /// The props the consumer gave the session: a JSON value, empty when it
-    /// gave none. The policy reads them as the type it declares for them.
+    /// gave none. The policy reads them as the type it declares for them. One
+    /// CBOR byte string, as every byte field here is.
+    #[serde(with = "serde_bytes")]
     pub props: Vec<u8>,
     pub consumer: Option<Consumer>,
     pub status: SessionStatus,
@@ -750,6 +752,9 @@ pub struct KbsKey {
 #[serde(default)]
 pub struct ConsumerAccess {
     pub principal: Option<String>,
+    /// SHA-256 of the session token. One CBOR byte string: as an array of
+    /// integers its length would follow how many of its bytes are under 24.
+    #[serde(with = "serde_bytes")]
     pub session_token_hash: Vec<u8>,
 }
 

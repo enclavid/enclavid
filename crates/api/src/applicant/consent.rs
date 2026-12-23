@@ -13,8 +13,8 @@ use crate::dto;
 
 /// THE SEAL'S AUTHORIZATION. Not a convenience, not a stale-tab guard — the one
 /// thing that ties an applicant to the bytes that reach a consumer. Delete it and
-/// api age-seals fields chosen by the process that runs adversary-supplied code,
-/// with no applicant involved anywhere in the chain.
+/// api seals to the consumer fields chosen by the process that runs
+/// adversary-supplied code, with no applicant involved anywhere in the chain.
 ///
 /// Why it carries that weight: a seal needs `Event::ConsentDisclosure(true)`,
 /// that event is constructed at exactly one place in the workspace — `/input`,

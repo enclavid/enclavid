@@ -53,7 +53,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
-use axum::middleware::from_fn;
+use axum::middleware::{from_fn, map_response};
 use axum::response::{IntoResponse, Response};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
@@ -67,6 +67,8 @@ use self::auth::enforce;
 /// static-asset wiring — so the surface is auditable in one place.
 pub fn router(state: Arc<AppState>) -> Router {
     let auth = || from_fn(enforce);
+    // A failed round weighs what its screen would: `round::weigh_failures`.
+    let weigh = || map_response(round::weigh_failures);
 
     // Applicant API routes live under the same `/api/v1/sessions/...`
     // prefix as the consumer API (see `consumer::router`) for a consistent
@@ -85,15 +87,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/sessions/{id}/warmup", warmup::post_warmup())
         .route(
             "/api/v1/sessions/{id}/connect",
-            connect::post_connect().layer(auth()),
+            connect::post_connect().layer(auth()).layer(weigh()),
         )
         .route(
             "/api/v1/sessions/{id}/start/{awaiting_seq}",
-            start::post_start().layer(auth()),
+            start::post_start().layer(auth()).layer(weigh()),
         )
         .route(
             "/api/v1/sessions/{id}/input/{awaiting_seq}/{slot_id}",
-            input::post_input().layer(auth()),
+            input::post_input().layer(auth()).layer(weigh()),
         )
         .route(
             "/api/v1/sessions/{id}/handoff",
