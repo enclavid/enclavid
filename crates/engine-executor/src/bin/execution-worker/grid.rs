@@ -9,11 +9,14 @@
 //! twenty within the default deadline, about four bits — and leaves at most
 //! √2 times later than it would have, at an eighth of a second the soonest.
 //!
-//! The grid has no end, and a call whose node falls past the round's deadline
-//! does not leave at all: held there, it would reach api after the round's
+//! The round's deadline is the grid's last node, counted from the same start:
+//! its child is killed then, wherever the policy is, and a reply not ready by
+//! the node before it leaves then too. A call whose node falls on the deadline
+//! or past it does not leave at all: held there, it would reach api after the
 //! child was killed, racing the reply that says the round failed. So a round
 //! commits by the last node before its deadline — 128 seconds under the
-//! default 130 — or fails, and its reply leaves on a node all the same.
+//! default 130 — or fails, and either way api has its answer by the deadline,
+//! whatever the policy did.
 //!
 //! What the host can still read off a round's time: when the CVM's processors
 //! go idle once the policy is done, which no hold on a message hides.
@@ -41,8 +44,8 @@ fn node(elapsed: Duration) -> Duration {
         .expect("the grid has no end")
 }
 
-/// A round's grid: when its request arrived, and the deadline its child runs
-/// under, which no call of api is held past.
+/// A round's grid: when its request arrived, and how long from then the round
+/// may last — its deadline, the grid's last node.
 #[derive(Clone, Copy)]
 pub(crate) struct Grid {
     started: Instant,
@@ -50,9 +53,8 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
-    /// The grid of a round whose request arrives now. The child's own deadline
-    /// starts later, once it is admitted, so a call this lets leave leaves
-    /// while the child still runs.
+    /// The grid of a round whose request arrives now, and which may last
+    /// `deadline` from now.
     pub(crate) fn start(deadline: Duration) -> Self {
         Self {
             started: Instant::now(),
@@ -60,22 +62,29 @@ impl Grid {
         }
     }
 
+    /// How long the round has left before its deadline; nothing once past it.
+    pub(crate) fn left(&self) -> Duration {
+        self.deadline.saturating_sub(self.started.elapsed())
+    }
+
     /// Wait for the node a call of api ready now leaves on, or refuse it at
-    /// once if that node falls past the round's deadline.
+    /// once if that node falls on the round's deadline or past it: nothing
+    /// leaves as the child is killed.
     pub(crate) async fn hold(&self) -> Result<(), CallbackError> {
         let node = node(self.started.elapsed());
-        if node > self.deadline {
-            debug!("grid: a call's node falls past the round's deadline");
+        if node >= self.deadline {
+            debug!("grid: a call's node falls on the round's deadline or past it");
             return Err(CallbackError);
         }
         sleep_until(self.started + node).await;
         Ok(())
     }
 
-    /// Wait for the node the round's reply, ready now, leaves on, however
-    /// late: its child is gone, and no deadline is left to meet.
+    /// Wait for the node the round's reply, ready now, leaves on: the deadline
+    /// at the latest, and at once for a reply ready past it.
     pub(crate) async fn hold_reply(&self) {
-        sleep_until(self.started + node(self.started.elapsed())).await;
+        let node = node(self.started.elapsed()).min(self.deadline);
+        sleep_until(self.started + node).await;
     }
 }
 
@@ -147,14 +156,44 @@ mod tests {
     }
 
     /// A call whose node falls past the deadline is refused at once, and the
-    /// round's reply then leaves on that node all the same.
+    /// round's reply then leaves on the deadline, not on that node.
     #[tokio::test(start_paused = true)]
-    async fn a_call_past_the_deadline_does_not_leave_and_the_reply_waits() {
+    async fn a_call_past_the_deadline_does_not_leave_and_the_reply_waits_for_it() {
         let grid = Grid::start(ROUND_DEADLINE);
         tokio::time::advance(Duration::from_secs(129)).await;
         assert!(grid.hold().await.is_err());
         assert_eq!(grid.started.elapsed(), Duration::from_secs(129));
         grid.hold_reply().await;
-        assert_eq!(grid.started.elapsed(), Duration::from_millis(181_019));
+        assert_eq!(grid.started.elapsed(), ROUND_DEADLINE);
+    }
+
+    /// A call whose node IS the deadline is refused too: it would leave as the
+    /// child is killed.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_on_the_deadline_does_not_leave() {
+        let grid = Grid::start(Duration::from_secs(128));
+        tokio::time::advance(Duration::from_secs(100)).await;
+        assert!(grid.hold().await.is_err());
+    }
+
+    /// A reply ready past the deadline — the round ran out — leaves at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_past_the_deadline_leaves_at_once() {
+        let grid = Grid::start(ROUND_DEADLINE);
+        tokio::time::advance(Duration::from_secs(140)).await;
+        grid.hold_reply().await;
+        assert_eq!(grid.started.elapsed(), Duration::from_secs(140));
+    }
+
+    /// What a round has left is its deadline less what it has spent, and
+    /// nothing past it.
+    #[tokio::test(start_paused = true)]
+    async fn a_round_has_what_is_left_of_its_deadline() {
+        let grid = Grid::start(ROUND_DEADLINE);
+        assert_eq!(grid.left(), ROUND_DEADLINE);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert_eq!(grid.left(), Duration::from_secs(100));
+        tokio::time::advance(Duration::from_secs(200)).await;
+        assert_eq!(grid.left(), Duration::ZERO);
     }
 }
