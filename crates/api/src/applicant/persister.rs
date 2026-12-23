@@ -22,15 +22,15 @@
 //! but the architectural slot is the same — the orchestrator owns "I/O +
 //! encryption keys" and the worker never holds either, staying keyless.
 //!
-//! `disclosure_pubkey` is a public age recipient for outbound
+//! `disclosure_pubkey` is the consumer's X25519 public key, for outbound
 //! disclosure ciphertexts only — the consumer holds the matching
 //! secret. This persister is concerned with the disclosure flow; the
 //! policy artifact path is independent.
 //!
 //! Lifetime: one persister per round, built inside `SessionRunCtx::run` once
 //! the round's consent is known. Owns session-id, the session's data key (the
-//! inner AEAD layer of state and media), the consumer's disclosure pubkey
-//! (disclosure age recipient), a mutable copy of session metadata (so we can
+//! inner AEAD layer of state and media), the consumer's disclosure pubkey, a
+//! mutable copy of session metadata (so we can
 //! update `disclosure_count` atomically with each persist), and the round's
 //! consent. How long the PERSISTER survives is partly the WORKER's choice — the
 //! callback client it was handed carries an `Arc` — so the consent is tied to
@@ -765,21 +765,21 @@ fn shuffle_to_envelope_bytes(
         CallbackError
     })?;
     // Close the SIZE covert channel: pad to a constant plaintext frame so the
-    // plaintext handed to age is a fixed length regardless of the policy-controlled
-    // field values. An un-padded entry relays value byte-length ~1:1 into the
-    // ciphertext length a colluding host reads (surviving the visual consent
-    // audit); once the plaintext is pinned, the ciphertext length carries only
-    // age's content-independent per-seal jitter. Mirrors state's `encode_padded`.
+    // plaintext handed to the sealed box is a fixed length regardless of the
+    // policy-controlled field values. An un-padded entry relays value byte-length
+    // ~1:1 into the ciphertext length a colluding host reads (surviving the visual
+    // consent audit); once the plaintext is pinned, the ciphertext is that length
+    // and the box's fixed 48 bytes. Mirrors state's `encode_padded`.
     pad_envelope(&mut bytes)?;
     Ok(bytes)
 }
 
 /// Constant plaintext size every disclosure envelope is padded to before it is
-/// age-sealed. The sealed PLAINTEXT is then a fixed length regardless of the
-/// policy's field values, so the host-observable ciphertext length carries no
-/// policy content — age adds only content-independent per-seal header jitter on
-/// top (its ciphertext length tracks plaintext LENGTH, never content). The
-/// disclosure counterpart to state's `session_types::state_frame`. Must exceed
+/// sealed to the consumer. The sealed PLAINTEXT is then a fixed length regardless
+/// of the policy's field values, so the host-observable ciphertext length carries
+/// no policy content — the sealed box adds its fixed 48 bytes, an ephemeral key
+/// and a tag (`crypto::sealed_box::SEAL_OVERHEAD_BYTES`). The disclosure
+/// counterpart to state's `session_types::state_frame`. Must exceed
 /// the largest legitimate envelope: `MAX_CONSENT_FIELDS` (20) fields ×
 /// `MAX_VALUE_LENGTH` (4096-byte) values, JSON-escaped (~2× worst case for a value
 /// of quotes/backslashes; control chars are stripped upstream by `sanitize`), plus

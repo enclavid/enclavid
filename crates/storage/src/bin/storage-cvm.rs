@@ -6,8 +6,10 @@
 //!
 //! **Blind.** It holds no `tee_seal_key` and no applicant token; every payload is
 //! already AEAD-sealed TEE-side. RA-TLS proves the peer is an attested guest and
-//! hides the access pattern + key from the untrusted host; the sealed payload
-//! means even a storage-CVM compromise leaks only ciphertext. WHICH attested
+//! hides from the untrusted host what crosses, though not how much or when; the
+//! access pattern its own volume shows it, one file per session and each row's
+//! length. The sealed payload means even a storage-CVM compromise leaks only
+//! ciphertext. WHICH attested
 //! guest it is, this node cannot demand — so it partitions its records by the
 //! digest the peer proved instead of trusting that only api calls
 //! (`enclavid_storage::scope`).

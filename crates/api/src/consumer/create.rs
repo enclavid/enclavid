@@ -44,8 +44,8 @@ pub struct CreateSessionRequest {
     /// registry works (our Angos by default; ghcr, ECR, etc. via
     /// PR4 once `registry_auth` is wired up).
     pub policy: String,
-    /// Disclosure recipient pubkey: applicant-consented data is
-    /// encrypted to this. Provided as age recipient string `age1...`.
+    /// The X25519 public key, as 64 hex digits, that applicant-consented data
+    /// is sealed to.
     pub disclosure_pubkey: String,
     /// Opaque consumer-side identifier for this verification — proxied
     /// back in webhook payloads and `GET /sessions/:id`. NOT
