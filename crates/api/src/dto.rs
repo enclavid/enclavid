@@ -16,7 +16,7 @@
 //! Used by:
 //!   * `applicant::persister` — wraps the round's consented
 //!     `DisplayField`s into `DisclosureEnvelope`, JSON-encodes,
-//!     age-seals to the consumer recipient.
+//!     seals it to the consumer's key.
 //!   * `applicant::views` — converts a `Prompt::ConsentDisclosure` into
 //!     `RequestView::Consent` for the applicant frontend.
 
@@ -284,21 +284,17 @@ pub fn json_in_step<T: Serialize>(value: &T, base: usize) -> Response {
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
-/// The length a body of `len` bytes is padded to: `base`, or past it `len`
-/// rounded up as Padmé rounds it (Nikitin et al., "Reducing Metadata Leakage
-/// from Encrypted Files and Communication with PURBs", PETS 2019) — only the
-/// top ⌊log₂ ⌊log₂ len⌋⌋ + 1 of its bits may be set. That wastes at most about
-/// 12% and tells at most O(log log len) bits of `len`.
+/// The length a body of `len` bytes is padded to: `base`, or past it the next
+/// power of two. A screen past the base is the policy's to size — a prefilled
+/// value, a long consent — so it gets few lengths to pick from: one a doubling,
+/// where Padmé's finer steps (Nikitin et al., PETS 2019), at most 12% wasted,
+/// left some eighty up to 256 KiB. What it costs is up to twice the bytes of a
+/// body past the base, which an honest screen seldom is.
 pub fn step(len: usize, base: usize) -> usize {
     if len <= base {
         return base;
     }
-    let len = len as u64;
-    // ⌊log₂ len⌋, and how many bits that takes.
-    let exponent = u64::from(63 - len.leading_zeros());
-    let kept = u64::from(64 - exponent.leading_zeros());
-    let mask = (1u64 << (exponent - kept)) - 1;
-    ((len + mask) & !mask) as usize
+    len.checked_next_power_of_two().unwrap_or(len)
 }
 
 /// The pinned policy of a session, echoed to the consumer: the full OCI
@@ -725,21 +721,30 @@ mod tests {
         assert!(lengths.windows(2).all(|w| w[0] == w[1]), "{lengths:?}");
     }
 
-    /// A step holds its body, never shrinks as the body grows, and wastes
-    /// little past the base.
+    /// A step holds its body, never shrinks as the body grows, and past the
+    /// base takes one length a doubling: from 32 KiB to 4 MiB, eight in all.
     #[test]
-    fn a_step_holds_its_body_and_wastes_little() {
-        let base = 64 * 1024;
+    fn a_step_holds_its_body_and_takes_one_length_a_doubling() {
+        let base = 32 * 1024;
         let mut last = 0;
+        let mut lengths = std::collections::BTreeSet::new();
         for len in (0..4 * 1024 * 1024).step_by(997) {
             let padded = step(len, base);
             assert!(padded >= len.max(base), "{len} → {padded}");
-            assert!(padded <= base.max(len + len / 8), "{len} → {padded}");
+            if len <= base {
+                assert_eq!(padded, base, "{len} → {padded}");
+            } else {
+                assert!(padded < 2 * len, "{len} → {padded}");
+            }
             assert!(padded >= last, "{len} → {padded}, after {last}");
             last = padded;
+            lengths.insert(padded);
         }
-        // Padmé's own example of the rounding: 2¹⁶ + 1 keeps its top five bits.
-        assert_eq!(step(65_537, base), 67_584);
+        assert_eq!(
+            lengths.into_iter().collect::<Vec<_>>(),
+            (15..=22).map(|k| 1 << k).collect::<Vec<usize>>()
+        );
+        assert_eq!(step(base + 1, base), 2 * base);
     }
 
     /// Bodies within the base cross at one length, and still read as they

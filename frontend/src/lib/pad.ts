@@ -7,16 +7,11 @@ import type { Answers } from "@/components/FormScreen";
 /// with them.
 export const FORM_STEP_BYTES = 16 * 1024;
 
-/// The length `len` bytes are padded to: `base`, or past it `len` rounded up
-/// as Padmé rounds it (Nikitin et al., PETS 2019) — only the top
-/// ⌊log₂ ⌊log₂ len⌋⌋ + 1 of its bits may be set — as api steps its answers.
+/// The length `len` bytes are padded to: `base`, or past it the next power of
+/// two, as api steps its screens — one length a doubling.
 export function step(len: number, base: number): number {
   if (len <= base) return base;
-  // ⌊log₂ len⌋, and how many bits that takes.
-  const exponent = 31 - Math.clz32(len);
-  const kept = 32 - Math.clz32(exponent);
-  const mask = (1 << (exponent - kept)) - 1;
-  return (len + mask) & ~mask;
+  return 2 ** (32 - Math.clz32(len - 1));
 }
 
 /// A form's `values` part: the answers as JSON, `{}` for an action that does
