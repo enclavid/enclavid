@@ -199,7 +199,9 @@ let
     { path = "/"; groups = [{ match = "*"; }]; }
     { path = "/{*rest}"; groups = [{ match = "*"; }]; }
   ];
-  table = {
+  # Only the halves set, so a host that sets none pushes the table it did.
+  tuning = lib.filterAttrs (_: half: half != { }) cfg.cvms.gateway.tuning;
+  table = lib.optionalAttrs (tuning != { }) { inherit tuning; } // {
     groups = lib.listToAttrs (map (r: lib.nameValuePair r.name { measurement = ""; }) releases);
     names = {
       ${cfg.names.verify} = lib.listToAttrs (map (r: lib.nameValuePair r.name [ "vsock://2:${portOf r 9444}" ]) releases);
@@ -365,6 +367,33 @@ let
             measurement, so a change restarts the guest and changes no release;
             a key the role does not know stops its boot.
           '';
+        };
+      } // lib.optionalAttrs (role == "gateway") {
+        tuning = {
+          listener = mkOption {
+            type = types.attrsOf types.ints.unsigned;
+            default = { };
+            example = { idle_timeout_ms = 60000; };
+            description = ''
+              The numbers its public listener keeps to — how many connections,
+              how long each may wait for what — each a key the gateway's table
+              takes under `tuning.listener` (crates/gateway/src/config/table.rs)
+              and its value; one left out is the gateway build's own. Pushed
+              with the table, outside its measurement, so a change restarts
+              nothing; a key the gateway does not know, or a value it does not
+              allow, has the push refused.
+            '';
+          };
+          upstream = mkOption {
+            type = types.attrsOf types.ints.unsigned;
+            default = { };
+            example = { response_timeout_ms = 150000; };
+            description = ''
+              The numbers it reaches api by — how long api has to start a
+              response, how often a request is offered — likewise, under
+              `tuning.upstream`.
+            '';
+          };
         };
       };
     };
