@@ -403,9 +403,10 @@ impl Default for UpstreamTuning {
             // Short: both reasons a set has nothing to give resolve on their
             // own or not at all.
             member_wait: Duration::from_secs(2),
-            // Far beyond any round api should take — a ceiling against
-            // hanging, not a latency budget.
-            response_timeout: Duration::from_secs(120),
+            // Past the longest round api may take — a worker's round deadline,
+            // 130 s by default, and api's own work around it — a ceiling
+            // against hanging, not a latency budget.
+            response_timeout: Duration::from_secs(150),
             // Rides out two members lost at once.
             tries: 3,
             cooldown: Duration::from_secs(10),
