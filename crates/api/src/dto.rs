@@ -271,6 +271,36 @@ pub fn json_hiding_decision<T: Serialize>(value: &T, decision: Option<DecisionVi
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
+/// `value` as a JSON response of its [`step`]'s length, whitespace after the
+/// document, which JSON reads past, making up the difference. The host sees
+/// the length of every response, through TLS that pads nothing: a body within
+/// `base` tells it nothing of what the body holds, and one past it only which
+/// step it took.
+pub fn json_in_step<T: Serialize>(value: &T, base: usize) -> Response {
+    let Ok(mut body) = serde_json::to_vec(value) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    body.resize(step(body.len(), base), b' ');
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// The length a body of `len` bytes is padded to: `base`, or past it `len`
+/// rounded up as Padmé rounds it (Nikitin et al., "Reducing Metadata Leakage
+/// from Encrypted Files and Communication with PURBs", PETS 2019) — only the
+/// top ⌊log₂ ⌊log₂ len⌋⌋ + 1 of its bits may be set. That wastes at most about
+/// 12% and tells at most O(log log len) bits of `len`.
+pub fn step(len: usize, base: usize) -> usize {
+    if len <= base {
+        return base;
+    }
+    let len = len as u64;
+    // ⌊log₂ len⌋, and how many bits that takes.
+    let exponent = u64::from(63 - len.leading_zeros());
+    let kept = u64::from(64 - exponent.leading_zeros());
+    let mask = (1u64 << (exponent - kept)) - 1;
+    ((len + mask) & !mask) as usize
+}
+
 /// The pinned policy of a session, echoed to the consumer: the full OCI
 /// reference plus its `sha256:<hex>` digest substring, and every plugin fused
 /// alongside it — none of it bound by the session's quote, which binds the id
@@ -693,6 +723,45 @@ mod tests {
             lengths.push(body.len());
         }
         assert!(lengths.windows(2).all(|w| w[0] == w[1]), "{lengths:?}");
+    }
+
+    /// A step holds its body, never shrinks as the body grows, and wastes
+    /// little past the base.
+    #[test]
+    fn a_step_holds_its_body_and_wastes_little() {
+        let base = 64 * 1024;
+        let mut last = 0;
+        for len in (0..4 * 1024 * 1024).step_by(997) {
+            let padded = step(len, base);
+            assert!(padded >= len.max(base), "{len} → {padded}");
+            assert!(padded <= base.max(len + len / 8), "{len} → {padded}");
+            assert!(padded >= last, "{len} → {padded}, after {last}");
+            last = padded;
+        }
+        // Padmé's own example of the rounding: 2¹⁶ + 1 keeps its top five bits.
+        assert_eq!(step(65_537, base), 67_584);
+    }
+
+    /// Bodies within the base cross at one length, and still read as they
+    /// were written.
+    #[tokio::test]
+    async fn bodies_within_the_base_cross_at_one_length() {
+        let values = [
+            serde_json::json!({"status": "completed", "decision": "approved"}),
+            serde_json::json!({"name": "Li"}),
+            serde_json::json!({"name": "Alexandra Konstantinopolskaya-Wright"}),
+        ];
+        let mut lengths = Vec::new();
+        for value in &values {
+            let response = json_in_step(value, 1024);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("the body");
+            let read: serde_json::Value = serde_json::from_slice(&body).expect("still JSON");
+            assert_eq!(&read, value);
+            lengths.push(body.len());
+        }
+        assert_eq!(lengths, [1024; 3]);
     }
 
     use session_types::InterfaceName;

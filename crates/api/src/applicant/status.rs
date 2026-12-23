@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::Json;
+use axum::response::Response;
 use axum::routing::{MethodRouter, get};
 use serde::Serialize;
 
@@ -10,7 +10,8 @@ use enclavid_boundary::{AuthZ, Replay, reason};
 use storage_client::Metadata;
 
 use crate::clock;
-use crate::dto::StatusView;
+use crate::dto::{self, StatusView};
+use crate::limits::STATUS_STEP_BYTES;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -36,7 +37,7 @@ pub(super) fn get_status() -> MethodRouter<Arc<AppState>> {
 async fn status(
     Path(session_id): Path<String>,
     State(state): State<Arc<AppState>>,
-) -> Result<Json<StatusResponse>, StatusCode> {
+) -> Result<Response, StatusCode> {
     let ((metadata_opt,), _version) = state
         .session_store
         .read(&session_id, (Metadata,))
@@ -70,7 +71,8 @@ fixes it via fresh state read. Not a security gate.
         .into_inner()
         .ok_or(StatusCode::NOT_FOUND)?;
 
-    Ok(Json(StatusResponse {
+    let status = StatusResponse {
         status: StatusView::of(&metadata, clock::now()),
-    }))
+    };
+    Ok(dto::json_in_step(&status, STATUS_STEP_BYTES))
 }

@@ -14,6 +14,7 @@ import { TimeLeft } from "@/components/TimeLeft";
 import { VideoCapture } from "@/components/VideoCapture";
 import { Spinner } from "@/components/icons";
 import { FormRefused } from "@/lib/api";
+import { paddedValues } from "@/lib/pad";
 import { fitPhotos } from "@/lib/photos";
 import { Completed } from "@/screens/Completed";
 import type {
@@ -350,7 +351,7 @@ function RequestRenderer({
 
   if (request.kind === "form") {
     // The action pressed, and each field's answer by its key for one that
-    // validates.
+    // validates — sent for every action, the two at one length together.
     const send = (action: ActionView, answers: Answers | null) => {
       setRefused(null);
       void answer(
@@ -358,7 +359,7 @@ function RequestRenderer({
         () => {
           const form = new FormData();
           form.append("action", action.key);
-          if (answers !== null) form.append("values", JSON.stringify(answers));
+          form.append("values", paddedValues(action.key, answers));
           return form;
         },
         "Could not send the form.",
@@ -390,7 +391,8 @@ function RequestRenderer({
       "consent",
       () => {
         const form = new FormData();
-        form.append("accepted", accepted ? "true" : "false");
+        // One character either way: the request's length is not the answer.
+        form.append("accepted", accepted ? "1" : "0");
         // Echo the digest of the exact disclosure screen shown, so the TEE
         // seals only what the applicant audited (show == seal). If the flow
         // advanced since this screen rendered, the TEE rejects the accept.

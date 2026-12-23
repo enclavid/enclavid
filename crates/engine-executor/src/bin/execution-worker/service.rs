@@ -772,7 +772,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
                 .run_in_child(
                     lease.for_round(),
                     session_state.open()?,
-                    event,
+                    event.open()?,
                     props.open()?.0,
                     resets,
                     callbacks,
@@ -821,7 +821,7 @@ impl RemoteExecutorAt<AnyCaller> for Caller {
             .run_in_child(
                 lease,
                 session_state.open()?,
-                event,
+                event.open()?,
                 props.open()?.0,
                 resets,
                 callbacks,

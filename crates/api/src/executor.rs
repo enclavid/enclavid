@@ -27,8 +27,8 @@
 use enclavid_boundary::{Asserted, AuthZ, Covert, Exposed, Untrusted, reason};
 use engine_rpc::{
     BundleSource, CompositionKey, ExecError, ExecutorLeg, MediaBytes, Padded, Preparation,
-    PrepareRequest, Preparing, PropsRead, RemoteCallbacksAt, RoundProps, RunOutcome, RunRequest,
-    RunStatus,
+    PrepareRequest, Preparing, PropsRead, RemoteCallbacksAt, RoundEvent, RoundProps, RunOutcome,
+    RunRequest, RunStatus,
 };
 use fleet_transport::LegFailure;
 use safe_logger::debug;
@@ -55,15 +55,15 @@ use crate::boundary::ExecutionWorker;
 ///     the key names the composition it is handed on every miss; the ceiling is
 ///     the session's terms; the resets are its metadata's count.
 ///
-/// `Covert` is closed by the work for the two fields whose length the policy
-/// chooses — the state, and the props as read against its type: the work's
-/// codomain IS the wire type, so no `RunRequest` exists whose frames skipped the
-/// padding. The other four are not framed, and the reason for each is that
-/// nobody with something to hide chose its shape:
+/// `Covert` is closed by the work for the three fields whose length says
+/// something: the state and the props as read against its type, whose lengths
+/// the policy chooses, and the event, an answer of the applicant's own length —
+/// sealed in one frame unless it is a capture, whose bytes are the upload's and
+/// whose length the host watched arrive. The work's codomain IS the wire type,
+/// so no `RunRequest` exists whose frames skipped the padding. The other three
+/// are not framed, and the reason for each is that nobody with something to
+/// hide chose its shape:
 ///
-///   * the event is `Start`, a consent reply of one bit, a time-out, a press of
-///     the screen's navigation, or the applicant's own answers or capture, whose
-///     length the host watched arrive as the request it came in;
 ///   * the key is 64 hex characters api computed before any round ran;
 ///   * the ceiling is the session's terms, which the operator's limits gave at
 ///     its creation;
@@ -100,7 +100,7 @@ pub(crate) fn outbound_round(
                 max_cwasm_bytes,
                 props: Padded::seal(&props)?,
                 session_state: Padded::seal(state)?,
-                event,
+                event: RoundEvent::seal(event)?,
                 resets,
             })
         },

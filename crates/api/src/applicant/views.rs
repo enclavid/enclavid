@@ -27,6 +27,7 @@ use session_types::{
 use engine_rpc::RunStatus;
 
 use crate::dto::{self, DecisionView};
+use crate::limits::SCREEN_STEP_BYTES;
 use crate::locale::Locale;
 
 /// Response for run-triggering endpoints (`init`, `input`). Internally-tagged
@@ -59,15 +60,11 @@ pub struct NavigationView {
     pub forward: Option<String>,
 }
 
-/// As JSON, as long whichever the verdict — see
-/// [`dto::json_hiding_decision`].
+/// As JSON in its step — see [`dto::json_in_step`]: the screen's length says
+/// neither the answers and values on it, nor the verdict, nor the language.
 impl IntoResponse for SessionProgress {
     fn into_response(self) -> Response {
-        let decision = match &self {
-            SessionProgress::Completed { decision } => Some(*decision),
-            SessionProgress::AwaitingInput { .. } => None,
-        };
-        dto::json_hiding_decision(&self, decision)
+        dto::json_in_step(&self, SCREEN_STEP_BYTES)
     }
 }
 

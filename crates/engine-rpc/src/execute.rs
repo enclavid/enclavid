@@ -279,10 +279,10 @@ impl ModelFileStream {
 /// one side does not know is version skew and must fail closed rather than be
 /// silently dropped into a round that then runs on a partial request.
 ///
-/// Every field is bounded by its own decoder — the key by its shape, the props and
-/// the state by their exact frames, the event's captures by the ingress budget. That
-/// is what lets the serving role write a discharge that names a check instead of
-/// naming its caller.
+/// Every field is bounded by its own decoder — the key by its shape, the props,
+/// the state and an answer by their exact frames, a capture by the ingress
+/// budget. That is what lets the serving role write a discharge that names a
+/// check instead of naming its caller.
 ///
 /// `Clone` so a round framed once can be sent again after a cache miss, the
 /// same frames rather than an identical re-encoding.
@@ -305,12 +305,33 @@ pub struct RunRequest {
     /// FRAMED: `state` and `current_prompt` are both policy-chosen lengths, and a
     /// host process splices this hop byte-for-byte. See [`Padded`].
     pub session_state: Padded<SessionState>,
-    pub event: Event,
+    /// FRAMED unless a capture: see [`RoundEvent`].
+    pub event: RoundEvent,
     /// How many times the session was started over before this run, which
     /// `enclavid:host-session/session.resets` serves the policy. Not framed:
     /// its length tells the host no more than the resets it watched arrive.
     pub resets: u32,
 }
+
+/// The applicant's answer a round runs on, as this hop carries it. A capture
+/// travels as it is: its bytes are the upload's, whose length the host watched
+/// arrive. Every other answer — a form's, a consent's bit, a press of the
+/// screen's navigation, a time-out, the start — travels in one frame, whatever
+/// it holds: a form's answers are the applicant's own lengths, which the page
+/// no longer shows in the request they came in. `seal` and `open` are in
+/// `padded`, beside the frame.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum RoundEvent {
+    Capture(Event),
+    Answer(Padded<Event>),
+}
+
+// A round request's bound counts a capture's bytes for its event; an answer's
+// frame, the other thing an event can be, must not be the larger.
+const _: () = assert!(
+    crate::padded::EVENT_FRAME <= session_types::MAX_MEDIA_BYTES,
+    "an answer's frame is past a capture's bytes, which the round request's bound counts"
+);
 
 /// The props the consumer gave the session, as a preparation read them against
 /// the type the policy declares ([`PropsRead::Read`]): a value of it in WAVE,
@@ -957,7 +978,7 @@ mod execute_tests {
             max_cwasm_bytes: crate::MAX_CWASM_BYTES,
             props: Padded::seal(&RoundProps(b"{age: 30}".to_vec())).expect("fits the frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
-            event: Event::Start,
+            event: RoundEvent::seal(Event::Start).expect("fits the frame"),
             resets: 0,
         };
 
@@ -1004,7 +1025,7 @@ mod execute_tests {
             max_cwasm_bytes: crate::MAX_CWASM_BYTES,
             props: Padded::seal(&RoundProps(Vec::new())).expect("fits the frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
-            event: Event::Start,
+            event: RoundEvent::seal(Event::Start).expect("fits the frame"),
             resets: 0,
         }
     }
@@ -1404,7 +1425,7 @@ mod request_bound_tests {
         max_cwasm_bytes: u64,
         props: &'a Bytes,
         session_state: Padded<SessionState>,
-        event: Event,
+        event: RoundEvent,
         resets: u32,
     }
 
@@ -1433,7 +1454,7 @@ mod request_bound_tests {
             max_cwasm_bytes: MAX_CWASM_BYTES,
             props: Bytes::new(props),
             session_state: frame(),
-            event,
+            event: RoundEvent::seal(event).expect("the event seals"),
             resets: 0,
         }
     }

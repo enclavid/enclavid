@@ -44,6 +44,16 @@ pub const MAX_GUIDES_PART_BYTES: usize = 1024;
 /// ([`engine_types::limits::MAX_ANSWERS_BYTES`]), however they encode.
 pub const MAX_FORM_VALUES_BYTES: usize = 4 * engine_types::limits::MAX_ANSWERS_BYTES;
 
+/// The least a JSON response to the applicant's page about the session's
+/// rounds weighs: a screen, a step moved on, a form's faults. Whitespace after
+/// the document makes it up to here, or to its [`crate::dto::step`] past here,
+/// so a body that fits says nothing of the answers and values it holds or of
+/// the language it is in.
+pub const SCREEN_STEP_BYTES: usize = 64 * 1024;
+
+/// The same for a session's status, one of a few labels.
+pub const STATUS_STEP_BYTES: usize = 256;
+
 // ----- The consumer's props -----
 
 /// Hard cap on the props a consumer gives a session, measured as the

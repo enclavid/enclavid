@@ -122,9 +122,9 @@ use std::marker::PhantomData;
 use serde::de::{self, Deserialize, Deserializer};
 use serde::ser::{Serialize, Serializer};
 
-use session_types::{Decision, SessionState};
+use session_types::{Decision, Event, SessionState};
 
-use crate::execute::{CallbackError, ExecError, PropsRead, RoundProps, RunStatus};
+use crate::execute::{CallbackError, ExecError, PropsRead, RoundEvent, RoundProps, RunStatus};
 
 /// A value that did not fit the constant frame its type must occupy, or a frame
 /// that did not decode.
@@ -317,6 +317,42 @@ impl Framed for RoundProps {
     }
 }
 
+/// A round's answer at one length, whatever it holds — every [`Event`] but a
+/// capture: the answers a session keeps at most, which a form's are held to
+/// before any round runs, with a kilobyte for the action pressed and the CBOR
+/// around them. Every other answer is a few bytes.
+pub(crate) const EVENT_FRAME: usize = engine_types::limits::MAX_ANSWERS_BYTES + 1024;
+
+impl Framed for Event {
+    fn frame() -> usize {
+        EVENT_FRAME
+    }
+}
+
+impl RoundEvent {
+    /// `event` as the hop carries it: a capture as it is, any other answer
+    /// sealed in its frame.
+    pub fn seal(event: Event) -> Result<Self, FrameError> {
+        Ok(match event {
+            Event::Media(_) => Self::Capture(event),
+            answer => Self::Answer(Padded::seal(&answer)?),
+        })
+    }
+
+    /// The event, off its frame. Both ends seal by the same rule, so a capture
+    /// in an answer's frame, or an answer sent as a capture, is refused.
+    pub fn open(self) -> Result<Event, FrameError> {
+        match self {
+            Self::Capture(event @ Event::Media(_)) => Ok(event),
+            Self::Capture(_) => Err(FrameError("an answer outside its frame".into())),
+            Self::Answer(framed) => match framed.open()? {
+                Event::Media(_) => Err(FrameError("a capture inside an answer's frame".into())),
+                answer => Ok(answer),
+            },
+        }
+    }
+}
+
 impl Framed for PropsRead {
     /// Whatever a preparation read, at one length: the props in WAVE, at most
     /// `MAX_PROPS_BYTES`, or where they did not fit — the keys on that path the
@@ -333,7 +369,85 @@ impl Framed for PropsRead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use session_types::{Localized, Navigation, Prompt, Screen, Translation};
+    use session_types::{
+        Answer, Capture, FieldValue, FormSubmission, Localized, MediaResult, Navigation,
+        NavigationAction, PhotoCapture, Prompt, Screen, Translation, with_answers,
+    };
+
+    /// `event` as it crosses the hop, in bytes.
+    fn on_the_wire(event: Event) -> usize {
+        let mut wire = Vec::new();
+        ciborium::into_writer(&RoundEvent::seal(event).expect("seals"), &mut wire)
+            .expect("encodes");
+        wire.len()
+    }
+
+    #[test]
+    fn the_widest_answer_api_lets_through_fits_its_frame() {
+        use engine_types::limits::{MAX_ANSWERS_BYTES, MAX_FORM_KEY_BYTES};
+        let answers = |len| {
+            vec![Answer {
+                key: "k".repeat(MAX_FORM_KEY_BYTES),
+                value: FieldValue::Text("a".repeat(len)),
+            }]
+        };
+        // The longest text the session keeps: api refuses a form whose
+        // answers would take more before any round runs.
+        let values = (0..MAX_ANSWERS_BYTES)
+            .rev()
+            .map(answers)
+            .find(|values| with_answers(&[], values).is_ok())
+            .expect("some text fits");
+        let form = Event::Form(FormSubmission {
+            action: "a".repeat(MAX_FORM_KEY_BYTES),
+            values,
+        });
+        RoundEvent::seal(form).expect("the widest answer fits its frame");
+    }
+
+    #[test]
+    fn every_answer_crosses_at_one_length() {
+        let form = |text: String| {
+            Event::Form(FormSubmission {
+                action: "continue".into(),
+                values: vec![Answer {
+                    key: "name".into(),
+                    value: FieldValue::Text(text),
+                }],
+            })
+        };
+        let lengths: Vec<usize> = [
+            form("Li".into()),
+            form("A".repeat(1000)),
+            Event::ConsentDisclosure(true),
+            Event::ConsentDisclosure(false),
+            Event::Navigation(NavigationAction::Back),
+            Event::Start,
+            Event::TimedOut,
+        ]
+        .into_iter()
+        .map(on_the_wire)
+        .collect();
+        assert!(lengths.windows(2).all(|w| w[0] == w[1]), "{lengths:?}");
+    }
+
+    #[test]
+    fn a_capture_travels_as_it_is_and_an_answer_only_in_its_frame() {
+        let capture = Event::Media(MediaResult {
+            capture: Capture::Photo(PhotoCapture {
+                photo: vec![1, 2, 3],
+                guide: None,
+            }),
+        });
+        let sealed = RoundEvent::seal(capture.clone()).expect("seals");
+        assert!(matches!(sealed, RoundEvent::Capture(_)));
+        assert_eq!(sealed.open().expect("opens"), capture);
+        let start = RoundEvent::seal(Event::Start).expect("seals");
+        assert_eq!(start.open().expect("opens"), Event::Start);
+        assert!(RoundEvent::Capture(Event::Start).open().is_err());
+        let framed = Padded::seal(&capture).expect("a small capture fits the frame");
+        assert!(RoundEvent::Answer(framed).open().is_err());
+    }
 
     #[test]
     fn round_trips_through_the_frame() {

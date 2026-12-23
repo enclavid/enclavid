@@ -232,7 +232,7 @@ impl BundleStream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execute::{RUN_REQUEST_HEADROOM, RoundProps, RunRequest};
+    use crate::execute::{RUN_REQUEST_HEADROOM, RoundEvent, RoundProps, RunRequest};
     use crate::keys::CompositionKey;
     use crate::padded::{Framed, Padded};
     use engine_types::limits::{MAX_FLASH_COLORS, MAX_VIDEO_GUIDES};
@@ -315,12 +315,12 @@ mod tests {
             ]))
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&SessionState::default()).expect("fits the frame"),
-            event: Event::Media(MediaResult {
+            event: RoundEvent::Capture(Event::Media(MediaResult {
                 capture: Capture::Video(VideoCapture {
                     video: vec![0xFF; MAX_MEDIA_BYTES],
                     guides: vec![range; MAX_VIDEO_GUIDES],
                 }),
-            }),
+            })),
             resets: u32::MAX,
         };
         let mut b = Vec::new();
@@ -381,12 +381,12 @@ mod tests {
             ]))
             .expect("props at their bound fit their frame"),
             session_state: Padded::seal(&state).expect("the prompt fits its frame"),
-            event: Event::Media(MediaResult {
+            event: RoundEvent::Capture(Event::Media(MediaResult {
                 capture: Capture::Video(VideoCapture {
                     video: vec![0xFF; MAX_MEDIA_BYTES],
                     guides: vec![range; MAX_VIDEO_GUIDES],
                 }),
-            }),
+            })),
             resets: u32::MAX,
         };
         let mut b = Vec::new();
