@@ -255,7 +255,7 @@ What each measurement-relevant part is doing:
   | | `inference-max-bytes` | 384 MiB, no more than the composition's |
   | | `media-max-bytes` | 384 MiB, the decodes, beside the composition |
   | | `round-headroom-bytes` | 128 MiB |
-  | | `round-deadline-secs` | 120 |
+  | | `round-deadline-secs` | 130 |
   | | `round-fuel` | 10 000 000 000 |
   | | `picture-long-side` | 1920 |
   | | `picture-short-side` | 1920, no longer than the long side |
