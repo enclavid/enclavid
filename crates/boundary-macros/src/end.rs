@@ -174,6 +174,8 @@ impl Parse for Decl {
 impl Parse for Entry {
     fn parse(input: ParseStream) -> Result<Self> {
         let attrs = input.call(Attribute::parse_outer)?;
+        let (widths, attrs): (Vec<_>, Vec<_>) =
+            attrs.into_iter().partition(|a| a.path().is_ident("bits"));
         let docs = docs_of(&attrs)?;
         let target = if input.peek(Token![_]) {
             Target::Every(input.parse()?)
@@ -201,7 +203,56 @@ impl Parse for Entry {
             }
             _ => {}
         }
+        let bounds = kind.as_ref().is_some_and(bounds_a_channel);
+        match (bounds, widths.as_slice()) {
+            (true, []) => {
+                return Err(Error::new_spanned(
+                    &kind,
+                    "a bound says how wide the channel is: `#[bits(N per unit)]` above this line",
+                ));
+            }
+            (true, [width]) => {
+                width.parse_args::<Width>()?;
+            }
+            (false, []) => {}
+            (_, [width, ..]) => {
+                return Err(Error::new_spanned(
+                    width,
+                    "one `#[bits]` a line, on a line that bounds a covert channel",
+                ));
+            }
+        }
         Ok(Entry { docs, target, kind })
+    }
+}
+
+/// Whether `kind` answers the covert-channel concern by bounding the channel —
+/// the one answer that says how wide it is.
+fn bounds_a_channel(kind: &Path) -> bool {
+    let words: Vec<String> = kind.segments.iter().map(|s| s.ident.to_string()).collect();
+    matches!(words.as_slice(), [.., marker, kind] if marker == "Covert" && kind == "Bounded")
+}
+
+/// `bits(N per unit)`: a covert channel's width, in bits per what it is
+/// counted by — a round, a call, a write. Read here only to be refused when it
+/// is not one; the register of covert channels reads it off the source.
+struct Width;
+
+impl Parse for Width {
+    fn parse(input: ParseStream) -> Result<Self> {
+        let bits: Lit = input.parse()?;
+        if !matches!(bits, Lit::Int(_) | Lit::Float(_)) {
+            return Err(Error::new_spanned(bits, "a width is a number of bits"));
+        }
+        let per: Ident = input.parse()?;
+        if per != "per" {
+            return Err(Error::new(
+                per.span(),
+                "expected `per`: bits per what the channel is counted by",
+            ));
+        }
+        input.parse::<Ident>()?;
+        Ok(Width)
     }
 }
 
@@ -588,8 +639,30 @@ mod tests {
             }
             out (AuthZ, Covert) {
                 #[doc = "fixture"] _: AuthZ::NoSecret,
-                #[doc = "fixture"] Rep: Covert::Bounded,
+                #[doc = "fixture"] #[bits(1.6 per round)] Rep: Covert::Bounded,
             }
+        }));
+    }
+
+    /// A bound says how wide the channel is, and only a bound carries a
+    /// width.
+    #[test]
+    fn a_bound_carries_its_width_and_nothing_else_does() {
+        assert!(!reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] Rep: Covert::Bounded }
+        }));
+        assert!(!reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] #[bits(1 per round)] Rep: Covert::NotChosen }
+        }));
+        assert!(!reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] #[bits(many per round)] Rep: Covert::Bounded }
+        }));
+        assert!(reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] #[bits(0 per call)] Rep: Covert::Bounded }
         }));
     }
 

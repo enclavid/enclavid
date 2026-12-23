@@ -207,6 +207,7 @@ mod tests {
             /// test fixture
             _: AuthZ::NoSecret,
             /// test fixture
+            #[bits(0 per call)]
             _: Covert::Bounded,
             CompileReply,
             CompileError,

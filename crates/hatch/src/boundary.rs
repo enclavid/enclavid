@@ -95,8 +95,9 @@ boundary! {
         /// A failure of the pull this call asked for: the registry's word about the
         /// reference it sent, or this role's about the request itself.
         PullError: AuthZ::NoSecret,
-        /// One of a handful of fixed values: absent, refused, too large, or one of a
-        /// few fixed texts for a registry that did not answer as one does.
+        /// One of ten fixed values: absent, refused, too large, or one of seven
+        /// fixed texts for a registry that did not answer as one does.
+        #[bits(3.3 per pull)]
         PullError: Covert::Bounded,
         /// The blob this call's request named, as the registry streams it.
         bin::Receiver: AuthZ::NoSecret,
@@ -108,17 +109,20 @@ boundary! {
         KbsResponse: Covert::AlreadyHeld,
         /// A leg this call sent that did not happen, or that this role does not send.
         KbsError: AuthZ::NoSecret,
-        /// One of a few fixed texts: no answer, an answer that broke off or ran past
+        /// One of six fixed texts: no answer, an answer that broke off or ran past
         /// its bound, or a leg this role does not send.
+        #[bits(2.6 per key)]
         KbsError: Covert::Bounded,
         /// Whether the endpoint took the webhook this call sent.
         WebhookAnswer: AuthZ::NoSecret,
         /// One boolean.
+        #[bits(1 per webhook)]
         WebhookAnswer: Covert::Bounded,
         /// A webhook this call sent that got no answer, or one this role does not
         /// send.
         WebhookError: AuthZ::NoSecret,
         /// One of two fixed texts: no answer, or a URL this role does not send to.
+        #[bits(1 per webhook)]
         WebhookError: Covert::Bounded,
     }
 }

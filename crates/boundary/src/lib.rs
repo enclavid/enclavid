@@ -169,10 +169,44 @@ impl<M, By> std::fmt::Debug for Reason<M, By> {
 ///
 /// With the text alone, it justifies a log line (`safe-logger`), and no peel
 /// takes it.
+///
+/// A covert channel that is bounded, or a risk taken on one, says how wide it
+/// is, in bits per what it is counted by — a round, a call, a write — and does
+/// not compile without:
+///
+/// ```ignore
+/// ops.vouch(reason!(Covert::Bounded, bits(1 per round), "whether the round finished"))
+/// ```
+///
+/// The width is discarded with the text; `cargo xtask covert-register` reads
+/// both off the source into the register of covert channels.
+///
+/// ```
+/// use enclavid_boundary::{Covert, reason};
+/// let _ = reason!(Covert::Bounded, bits(1 per round), "whether the round finished");
+/// ```
+///
+/// ```compile_fail
+/// use enclavid_boundary::{Covert, reason};
+/// let _ = reason!(Covert::Bounded, "a bound that does not say how wide");
+/// ```
 #[macro_export]
 macro_rules! reason {
     ($explanation:literal) => {
         $crate::Reason::<(), ()>::__reason_macro_internal_do_not_call_directly()
+    };
+    (Covert::Bounded, $explanation:literal) => {
+        ::core::compile_error!(
+            "a bound says how wide the channel is: reason!(Covert::Bounded, bits(N per unit), \"…\")"
+        )
+    };
+    (Covert::AcceptedRisk, $explanation:literal) => {
+        ::core::compile_error!(
+            "a risk taken says how wide the channel is: reason!(Covert::AcceptedRisk, bits(N per unit), \"…\")"
+        )
+    };
+    ($kind:path, bits($bits:literal per $unit:ident), $explanation:literal) => {
+        $crate::Reason::__reason_macro_internal_for_kind($kind)
     };
     ($kind:path, $explanation:literal) => {
         $crate::Reason::__reason_macro_internal_for_kind($kind)
@@ -1104,7 +1138,7 @@ pub mod declaration {
 /// boundary! {
 ///     End { observer: Test }
 ///     in (Asserted,) { #[doc = "test fixture"] Req: Asserted::Bounded }
-///     out (Covert,) { #[doc = "test fixture"] Rep: Covert::Bounded }
+///     out (Covert,) { #[doc = "test fixture"] #[bits(0 per call)] Rep: Covert::Bounded }
 /// }
 /// ```
 ///
@@ -1114,7 +1148,7 @@ pub mod declaration {
 /// pub struct Req;
 /// boundary! {
 ///     End { observer: Test }
-///     in (Covert,) { #[doc = "test fixture"] Req: Covert::Bounded }
+///     in (Covert,) { #[doc = "test fixture"] #[bits(0 per call)] Req: Covert::Bounded }
 /// }
 /// ```
 ///
@@ -1476,7 +1510,7 @@ mod tests {
     fn exposed_answers_in_any_order() {
         let raw: Exposed<i64, (AuthN, AuthZ, Covert), End> = outbound::<End, _>(42);
         let v = raw
-            .vouch(reason!(Covert::Bounded, "test fixture"))
+            .vouch(reason!(Covert::Bounded, bits(0 per call), "test fixture"))
             .vouch(reason!(AuthN::SelfProduced, "test fixture"))
             .vouch(reason!(AuthZ::NoSecret, "test fixture"))
             .into_inner();
@@ -1496,7 +1530,7 @@ mod tests {
     #[test]
     fn exposed_takes_an_accepted_risk() {
         let v = outbound::<End, _>(3u32)
-            .vouch_accept_risk(reason!(Covert::AcceptedRisk, "test fixture"))
+            .vouch_accept_risk(reason!(Covert::AcceptedRisk, bits(32 per call), "test fixture"))
             .into_inner();
         assert_eq!(v, 3);
     }
@@ -1636,7 +1670,7 @@ mod tests {
     fn an_end_opens_what_its_declaration_left() {
         let open: Exposed<u32, (Covert,), End> = outbound::<End, _>(5);
         assert_eq!(
-            open.vouch(reason!(Covert::Bounded, "test fixture"))
+            open.vouch(reason!(Covert::Bounded, bits(0 per call), "test fixture"))
                 .into_inner(),
             5
         );

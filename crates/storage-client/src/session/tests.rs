@@ -36,7 +36,7 @@ fn ops(
     store
         .seal(id, fields)
         .unwrap()
-        .vouch(reason!(Covert::Bounded, "test fixture"))
+        .vouch(reason!(Covert::Bounded, bits(0 per write), "test fixture"))
 }
 
 fn set_metadata(md: &SessionMetadata) -> SetMetadata<'_> {

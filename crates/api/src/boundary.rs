@@ -58,11 +58,13 @@ boundary! {
         /// reply speaks about is the session the peer is running.
         Committed: AuthZ::Scoped,
         /// One bit: whether the write landed — this, or a `CallbackError`.
+        #[bits(1 per round)]
         Committed: Covert::Bounded,
         /// The callback server is stood up for this one round, so a failure speaks
         /// only about the session the peer is running.
         CallbackError: AuthZ::Scoped,
         /// One fixed value, carrying no detail.
+        #[bits(0 per call)]
         CallbackError: Covert::Bounded,
         /// A model file of the composition this session runs, released to the
         /// image this leg pins, which is the party that runs it.

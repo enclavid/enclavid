@@ -104,12 +104,14 @@ boundary! {
         /// anyway on every connection it splices.
         ExecError: AuthZ::NoSecret,
         /// Three fixed values and no detail.
+        #[bits(1.6 per round)]
         ExecError: Covert::Bounded,
         /// A hash the caller's own round named, going back to that caller.
         MediaHash: AuthZ::NoSecret,
         /// Every hash is one byte string of 32 bytes, so its length takes one value
         /// whichever the policy named; how many cross, the child's per-round memo
         /// bounds to one per blob.
+        #[bits(0 per call)]
         MediaHash: Covert::Bounded,
         /// The round's new state, computed from what the caller sent over code it
         /// cached itself; what this side adds is the round's fresh randomness and the
@@ -121,6 +123,7 @@ boundary! {
         ModelFileDigest: AuthZ::NoSecret,
         /// Every digest is one byte string of 32 bytes, so its length takes one
         /// value; how many cross, one fill per file of an entry bounds.
+        #[bits(0 per call)]
         ModelFileDigest: Covert::Bounded,
     }
 }

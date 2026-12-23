@@ -272,6 +272,7 @@ async fn takeover(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .vouch(reason!(
             Covert::Bounded,
+            bits(0 per write),
             "a fixed pair, so the count says only that a take happened"
         ));
     match state.session_store.write(Some(version), ops).await {

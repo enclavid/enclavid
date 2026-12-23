@@ -335,6 +335,7 @@ pub async fn record(
         Ok(ops) => {
             let ops = ops.vouch(reason!(
                 Covert::Bounded,
+                bits(1 per session),
                 "a single fixed field, and the notice where the consumer gave a webhook: \
                  whether it did is its own setup"
             ));

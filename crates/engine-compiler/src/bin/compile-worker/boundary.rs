@@ -56,6 +56,7 @@ boundary! {
         /// A value of a fixed set whose only text is a name held to the WIT
         /// alphabet and 128 bytes, so its length on the wire takes a few hundred
         /// values at most.
+        #[bits(9 per compile)]
         CompileError: Covert::Bounded,
     }
 }
