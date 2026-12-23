@@ -42,8 +42,10 @@ use crate::bundles::{MAX_IDLE, fill_charge};
 /// intact api-side state. Not `Policy`, even though a hanging policy is one way to
 /// reach this: a spawn failure arrives the same way and is ours, and this side
 /// cannot tell them apart.
-/// Generous so no legitimately slow round (ML inference, OCR) is false-killed.
-const DEFAULT_ROUND_DEADLINE_SECS: u64 = 120;
+/// Generous so no legitimately slow round (ML inference, OCR) is false-killed,
+/// and past the grid's 128 s node, with room for a commit on it to land
+/// ([`crate::grid`]).
+const DEFAULT_ROUND_DEADLINE_SECS: u64 = 130;
 
 /// Default L1 (memfd cwasm-cache) RAM budget (the `bundle-cache-bytes`
 /// setting). The cache is weighed by what

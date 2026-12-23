@@ -6,15 +6,14 @@
 //! policy gets to them, so their times would carry what the policy chose to
 //! spend before them — some ten bits a message at a millisecond's resolution.
 //! Held to the next node, a message tells only which node it took — one of
-//! nineteen within the default deadline, about four bits — and leaves at most
+//! twenty within the default deadline, about four bits — and leaves at most
 //! √2 times later than it would have, at an eighth of a second the soonest.
 //!
 //! The grid has no end, and a call whose node falls past the round's deadline
 //! does not leave at all: held there, it would reach api after the round's
 //! child was killed, racing the reply that says the round failed. So a round
-//! commits by the last node before its deadline — ninety seconds and a half
-//! under the default two minutes — or fails, and its reply leaves on a node
-//! all the same.
+//! commits by the last node before its deadline — 128 seconds under the
+//! default 130 — or fails, and its reply leaves on a node all the same.
 //!
 //! What the host can still read off a round's time: when the CVM's processors
 //! go idle once the policy is done, which no hold on a message hides.
@@ -84,7 +83,7 @@ impl Grid {
 mod tests {
     use super::*;
 
-    const ROUND_DEADLINE: Duration = Duration::from_secs(120);
+    const ROUND_DEADLINE: Duration = Duration::from_secs(130);
 
     /// The nodes agreed for the grid, the first past the default deadline
     /// with them.
@@ -92,7 +91,7 @@ mod tests {
     fn the_grid_starts_on_the_agreed_nodes() {
         let agreed = [
             125, 250, 354, 500, 707, 1_000, 1_414, 2_000, 2_828, 4_000, 5_657, 8_000, 11_314,
-            16_000, 22_627, 32_000, 45_255, 64_000, 90_510, 128_000,
+            16_000, 22_627, 32_000, 45_255, 64_000, 90_510, 128_000, 181_019,
         ];
         let first: Vec<u64> = nodes()
             .take(agreed.len())
@@ -137,15 +136,25 @@ mod tests {
         assert_eq!(grid.started.elapsed(), Duration::from_millis(125));
     }
 
+    /// Under the default deadline, a call ready at 100 s still leaves, on the
+    /// 128 s node.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_takes_the_last_node_before_the_deadline() {
+        let grid = Grid::start(ROUND_DEADLINE);
+        tokio::time::advance(Duration::from_secs(100)).await;
+        grid.hold().await.expect("its node is within the deadline");
+        assert_eq!(grid.started.elapsed(), Duration::from_secs(128));
+    }
+
     /// A call whose node falls past the deadline is refused at once, and the
     /// round's reply then leaves on that node all the same.
     #[tokio::test(start_paused = true)]
     async fn a_call_past_the_deadline_does_not_leave_and_the_reply_waits() {
         let grid = Grid::start(ROUND_DEADLINE);
-        tokio::time::advance(Duration::from_secs(100)).await;
+        tokio::time::advance(Duration::from_secs(129)).await;
         assert!(grid.hold().await.is_err());
-        assert_eq!(grid.started.elapsed(), Duration::from_secs(100));
+        assert_eq!(grid.started.elapsed(), Duration::from_secs(129));
         grid.hold_reply().await;
-        assert_eq!(grid.started.elapsed(), Duration::from_secs(128));
+        assert_eq!(grid.started.elapsed(), Duration::from_millis(181_019));
     }
 }
