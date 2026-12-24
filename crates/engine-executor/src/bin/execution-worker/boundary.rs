@@ -104,7 +104,7 @@ boundary! {
         /// anyway on every connection it splices.
         ExecError: AuthZ::NoSecret,
         /// Three fixed values and no detail.
-        #[bits(1.6 per round)]
+        #[bits(1.6 per round, by policy)]
         ExecError: Covert::Bounded,
         /// A hash the caller's own round named, going back to that caller.
         MediaHash: AuthZ::NoSecret,

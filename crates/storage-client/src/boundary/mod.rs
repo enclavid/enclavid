@@ -67,7 +67,7 @@ boundary! {
         /// Field tags each route fixes, or the name of one of the session's own
         /// captures, which a policy picks among the few its applicant made: one
         /// of the sixteen at most a round may decode, four bits a read.
-        #[bits(4 per read)]
+        #[bits(4 per read, by policy)]
         Fields<Storage>: Covert::Bounded,
         /// Sealed under a key only api holds: the store keeps what opens nowhere
         /// else.

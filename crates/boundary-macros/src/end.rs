@@ -233,9 +233,11 @@ fn bounds_a_channel(kind: &Path) -> bool {
     matches!(words.as_slice(), [.., marker, kind] if marker == "Covert" && kind == "Bounded")
 }
 
-/// `bits(N per unit)`: a covert channel's width, in bits per what it is
-/// counted by — a round, a call, a write. Read here only to be refused when it
-/// is not one; the register of covert channels reads it off the source.
+/// `bits(N per unit)`, or `bits(N per unit, by who)`: a covert channel's width,
+/// in bits per what it is counted by — a round, a call, a write — and who
+/// chooses what it carries: the policy, the consumer or the host. Read here
+/// only to be refused when it is not one; the register of covert channels reads
+/// it off the source.
 struct Width;
 
 impl Parse for Width {
@@ -252,6 +254,22 @@ impl Parse for Width {
             ));
         }
         input.parse::<Ident>()?;
+        if input.parse::<Option<Token![,]>>()?.is_some() {
+            let by: Ident = input.parse()?;
+            if by != "by" {
+                return Err(Error::new(
+                    by.span(),
+                    "expected `by`: who chooses what the channel carries",
+                ));
+            }
+            let who: Ident = input.parse()?;
+            if !["policy", "consumer", "host"].iter().any(|w| who == w) {
+                return Err(Error::new(
+                    who.span(),
+                    "a channel carries what is chosen `by policy`, `by consumer` or `by host`",
+                ));
+            }
+        }
         Ok(Width)
     }
 }
@@ -663,6 +681,27 @@ mod tests {
         assert!(reads(quote! {
             End { observer: Test }
             out (Covert,) { #[doc = "fixture"] #[bits(0 per call)] Rep: Covert::Bounded }
+        }));
+    }
+
+    /// A width may say who chooses what the channel carries, and only the
+    /// policy, the consumer or the host does.
+    #[test]
+    fn a_width_names_who_chooses_it_among_three() {
+        for who in ["policy", "consumer", "host"] {
+            let who = syn::Ident::new(who, proc_macro2::Span::call_site());
+            assert!(reads(quote! {
+                End { observer: Test }
+                out (Covert,) { #[doc = "fixture"] #[bits(1.6 per round, by #who)] Rep: Covert::Bounded }
+            }));
+        }
+        assert!(!reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] #[bits(1 per round, by nobody)] Rep: Covert::Bounded }
+        }));
+        assert!(!reads(quote! {
+            End { observer: Test }
+            out (Covert,) { #[doc = "fixture"] #[bits(1 per round, from policy)] Rep: Covert::Bounded }
         }));
     }
 

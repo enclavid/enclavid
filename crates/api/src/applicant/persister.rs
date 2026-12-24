@@ -661,7 +661,7 @@ impl SessionPersister {
             })?
             .vouch(reason!(
                 Covert::Bounded,
-                bits(2 per round),
+                bits(2 per round, by policy),
                 "one state op; one metadata op when the round finished, disclosed, captured \
                  or is the first since preparing — the bit a finishing round gives anyway, as \
                  is the notice it adds where the consumer gave a webhook; at most one \

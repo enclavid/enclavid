@@ -1,0 +1,1252 @@
+{
+  "answers": [
+    {
+      "file": "crates/api/src/applicant/handoff.rs",
+      "function": "takeover",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/applicant/handoff.rs",
+      "function": "takeover",
+      "kind": "AlreadyHeld",
+      "reason": "sealed under tee_seal_key; a lock is one size however many keys it holds, so one replacing another leaves the metadata's size as it was"
+    },
+    {
+      "file": "crates/api/src/applicant/handoff.rs",
+      "function": "takeover",
+      "kind": "Bounded",
+      "reason": "a fixed pair, so the count says only that a take happened",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "write"
+      }
+    },
+    {
+      "file": "crates/api/src/applicant/persister.rs",
+      "function": "seal_disclosures",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/applicant/persister.rs",
+      "function": "build_state_op",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/applicant/persister.rs",
+      "function": "build_media_ops",
+      "kind": "AlreadyHeld",
+      "reason": "each op is one frame api itself read off /input and content-addressed here, so op COUNT and each op's LENGTH are functions of the applicant's upload alone — the per-frame partition of a body the host already watched arrive encrypted. The worker supplies no byte, no hash and no member, and a non-media round emits zero ops. Unpadded unlike state because no policy-controlled quantity is left to pad; residual is that the worker still chooses whether to call session_change at all"
+    },
+    {
+      "file": "crates/api/src/applicant/persister.rs",
+      "function": "build_metadata_op",
+      "kind": "AlreadyHeld",
+      "reason": "sealed under tee_seal_key; caveat: ciphertext size + write-presence host-observable. Metadata grows by one fixed-size byte string per disclosure (its leaf hash), whatever the hash = a deterministic function of the disclosure count M, which the host ALREADY observes via each ListAppend — zero marginal covert bits, and the emission- ORDER channel (log2 M!) is REMOVED (set commitment sorts). Residual write- presence is host-compromise-gated, as before. The captured-media gate hashes also carried are NOT host-visible — a media write is keyed by an HKDF of tee_seal_key so the raw hash never leaves the TEE — but they grow this blob by one fixed-size byte string per frame, whatever its hash, a count the host reads off the SetMedia ops in this same batch anyway. On the round that finishes it carries the status and the decision's one byte: a size delta fixed per transition, whichever decision. What preparing the session settled rides in one fixed frame whatever the props, written by the session's first committed round whatever the policy did: a size delta fixed for that transition too. So does the data key's lock, one size whoever holds it, written by the round that claims the session"
+    },
+    {
+      "file": "crates/api/src/applicant/persister.rs",
+      "function": "commit_ops",
+      "kind": "Bounded",
+      "reason": "one state op; one metadata op when the round finished, disclosed, captured or is the first since preparing — the bit a finishing round gives anyway, as is the notice it adds where the consumer gave a webhook; at most one disclosure; one media op per frame the applicant uploaded, a count the policy does not choose",
+      "width": {
+        "bits": 2.0,
+        "by": "policy",
+        "per": "round"
+      }
+    },
+    {
+      "file": "crates/api/src/applicant/reset.rs",
+      "function": "reset",
+      "kind": "AlreadyHeld",
+      "reason": "sealed under tee_seal_key; this write SHRINKS the metadata to its size before any applicant, which tells the host a reset happened — something it already watched arrive as this very request"
+    },
+    {
+      "file": "crates/api/src/applicant/reset.rs",
+      "function": "reset",
+      "kind": "Bounded",
+      "reason": "a fixed pair, and a retry's notice of the session's time running out: the count says only that a reset or a retry happened, and a retry of a session the host watched end shows it no more than the rounds that follow would",
+      "width": {
+        "bits": 1.0,
+        "by": "consumer",
+        "per": "write"
+      }
+    },
+    {
+      "file": "crates/api/src/applicant/round/start.rs",
+      "function": "store_start",
+      "kind": "AlreadyHeld",
+      "reason": "sealed under tee_seal_key; the metadata as read, the data key's lock added only where a round's write would add it"
+    },
+    {
+      "file": "crates/api/src/applicant/round/start.rs",
+      "function": "store_start",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/applicant/round/start.rs",
+      "function": "store_start",
+      "kind": "Bounded",
+      "reason": "a fixed two, a state and a metadata op, once for each media prompt the applicant starts: the page starts every one, with a time limit or not, so the write says only that a capture began",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "write"
+      }
+    },
+    {
+      "end": "ExecutionWorker",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "The consumer's own props, whose length the host saw when the session was created, beside a key of fixed length and the ceiling the operator's limits gave; nothing of an applicant's is in any.",
+      "type": "PrepareRequest"
+    },
+    {
+      "end": "ExecutionWorker",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Its lengths are the composition's, fixed when it was compiled and never a function of applicant data; \"this composition was cold\" is already legible on this hop.",
+      "type": "BundleStream"
+    },
+    {
+      "end": "ExecutionWorker",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One bit: whether the write landed — this, or a `CallbackError`.",
+      "type": "Committed",
+      "width": {
+        "bits": 1.0,
+        "by": "host",
+        "per": "round"
+      }
+    },
+    {
+      "end": "ExecutionWorker",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value, carrying no detail.",
+      "type": "CallbackError",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "CompileWorker",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "The HOST performed the OCI pull that produced these bytes, so their length is a quantity it measured itself.",
+      "type": "CompileRequest"
+    },
+    {
+      "end": "Hatch",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "NotChosen",
+      "observer": "HostSplices",
+      "reason": "Nothing in either came from a policy: the header is the consumer's credential, the operation the route's.",
+      "type": "AuthorizeRequest"
+    },
+    {
+      "end": "Hatch",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "NotChosen",
+      "observer": "HostSplices",
+      "reason": "The reference and the bearer are the consumer's, given when the session was created; no policy chose either.",
+      "type": "ManifestRequest"
+    },
+    {
+      "end": "Hatch",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "NotChosen",
+      "observer": "HostSplices",
+      "reason": "Every part is the consumer's, or read from the consumer's own manifest; no policy chose any.",
+      "type": "BlobRequest"
+    },
+    {
+      "end": "Hatch",
+      "file": "crates/api/src/boundary.rs",
+      "kind": "NotChosen",
+      "observer": "HostSplices",
+      "reason": "The broker is the consumer's, the resource the one the artifact's pinned manifest names, and each leg's shape the protocol's; no policy chose any.",
+      "type": "KbsRequest"
+    },
+    {
+      "file": "crates/api/src/consumer/create.rs",
+      "function": "create",
+      "kind": "NotChosen",
+      "reason": "initial /create write before any policy runs; fields are consumer-controlled, not policy-controlled — zero covert bandwidth"
+    },
+    {
+      "file": "crates/api/src/consumer/create.rs",
+      "function": "create",
+      "kind": "NotChosen",
+      "reason": "no policy has run at /create: the metadata, and the notice where the consumer gave a webhook — whether it did is its own setup"
+    },
+    {
+      "file": "crates/api/src/executor.rs",
+      "function": "outbound_round",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/executor.rs",
+      "function": "outbound_blob",
+      "kind": "AlreadyHeld",
+      "reason": "media is sealed to the host WITHOUT padding under an HKDF name derived from (session, hash), so it held this blob's exact length and saw the read before this hop carried anything"
+    },
+    {
+      "file": "crates/api/src/init/mod.rs",
+      "function": "record",
+      "kind": "NotChosen",
+      "reason": "the error rides in a fixed frame, so the write says only that the session could not be prepared — which api decided before any policy code ran"
+    },
+    {
+      "file": "crates/api/src/init/mod.rs",
+      "function": "record",
+      "kind": "Bounded",
+      "reason": "a single fixed field, and the notice where the consumer gave a webhook: whether it did is its own setup",
+      "width": {
+        "bits": 1.0,
+        "by": "consumer",
+        "per": "session"
+      }
+    },
+    {
+      "file": "crates/api/src/model_files.rs",
+      "function": "serve",
+      "kind": "AcceptedRisk",
+      "reason": "its length is the file's, which the host measured pulling it; but a worker asks for it the first time a round runs its model, so a host that empties the worker's cache reads which models a round ran — a policy's branch, which the round's own duration shows it as well",
+      "width": {
+        "bits": 16.0,
+        "by": "policy",
+        "per": "round"
+      }
+    },
+    {
+      "file": "crates/api/src/webhooks.rs",
+      "function": "value",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/api/src/webhooks.rs",
+      "function": "notice",
+      "kind": "AlreadyHeld",
+      "reason": "the time of the write that ends the session, which the host watches land"
+    },
+    {
+      "file": "crates/api/src/webhooks.rs",
+      "function": "timer",
+      "kind": "AlreadyHeld",
+      "reason": "the consumer's expires_at: the record's deadline is it and the keep the host sets itself"
+    },
+    {
+      "file": "crates/api/src/webhooks.rs",
+      "function": "attempt",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/engine-compiler/src/bin/compile-worker/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "A value of a fixed set whose only text is a name held to the WIT alphabet and 128 bytes, so its length on the wire takes a few hundred values at most.",
+      "type": "CompileError",
+      "width": {
+        "bits": 9.0,
+        "by": "consumer",
+        "per": "compile"
+      }
+    },
+    {
+      "file": "crates/engine-compiler/src/bin/compile-worker/main.rs",
+      "function": "outbound_reply",
+      "kind": "AcceptedRisk",
+      "reason": "the cwasm's length and the metadata's are the compile's, a function of the composition its consumer pinned, and nothing of an applicant's reaches this role; but a child turned by one artifact could pick them to carry the plaintext of another compiled beside it — an encrypted plugin's, which the host holds only as ciphertext",
+      "width": {
+        "bits": 53.0,
+        "by": "consumer",
+        "per": "compile"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/engine-executor/src/bin/execution-worker/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "Three fixed values and no detail.",
+      "type": "ExecError",
+      "width": {
+        "bits": 1.6,
+        "by": "policy",
+        "per": "round"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/engine-executor/src/bin/execution-worker/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "Every hash is one byte string of 32 bytes, so its length takes one value whichever the policy named; how many cross, the child's per-round memo bounds to one per blob.",
+      "type": "MediaHash",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/engine-executor/src/bin/execution-worker/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "Every digest is one byte string of 32 bytes, so its length takes one value; how many cross, one fill per file of an entry bounds.",
+      "type": "ModelFileDigest",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/relay.rs",
+      "function": "session_change",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/relay.rs",
+      "function": "session_change",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_ran",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_cache_miss",
+      "kind": "Bounded",
+      "reason": "a variant plus this build's own ABI id, capped at 64 characters of a fixed alphabet and identical on every miss this image serves",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_reply",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_prepared",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_prepare_miss",
+      "kind": "Bounded",
+      "reason": "a variant plus this build's own ABI id, capped at 64 characters of a fixed alphabet and identical on every miss this image serves",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "file": "crates/engine-executor/src/bin/execution-worker/service.rs",
+      "function": "outbound_prepare_reply",
+      "kind": "Transformed",
+      "reason": ""
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "The answer the host's own hooks gave.",
+      "type": "Verdict"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "What the host's own hook did: no answer, an answer outside the contract, or the status it chose.",
+      "type": "AuthorizeError"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Carried in on the interface the host runs, so its length is in the records the host saw go by.",
+      "type": "Manifest"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One of ten fixed values: absent, refused, too large, or one of seven fixed texts for a registry that did not answer as one does.",
+      "type": "PullError",
+      "width": {
+        "bits": 3.3,
+        "by": "consumer",
+        "per": "pull"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Carried in on the interface the host runs, as a manifest is.",
+      "type": "bin::Receiver"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Carried in on the interface the host runs, as a manifest is.",
+      "type": "KbsResponse"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One of six fixed texts: no answer, an answer that broke off or ran past its bound, or a leg this role does not send.",
+      "type": "KbsError",
+      "width": {
+        "bits": 2.6,
+        "by": "consumer",
+        "per": "key"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One boolean.",
+      "type": "WebhookAnswer",
+      "width": {
+        "bits": 1.0,
+        "by": "consumer",
+        "per": "webhook"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/hatch/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One of two fixed texts: no answer, or a URL this role does not send to.",
+      "type": "WebhookError",
+      "width": {
+        "bits": 1.0,
+        "by": "consumer",
+        "per": "webhook"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Bytes and a version read off the volume the host provisions and reads.",
+      "type": "ReadResponse"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "A version the volume holds, bumped by a write the host watched land.",
+      "type": "WriteResponse"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Bytes read off the volume the host provisions and reads.",
+      "type": "Option<CacheBlob>"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value.",
+      "type": "Kept",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value.",
+      "type": "Dropped",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostSplices",
+      "reason": "Names, bytes and a time off the volume the host provisions and reads.",
+      "type": "TakeResponse"
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value.",
+      "type": "Settled",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value, never one the store fills in; what it failed on goes to the debug log.",
+      "type": "SessionError",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "AnyCaller",
+      "file": "crates/storage/src/boundary.rs",
+      "kind": "Bounded",
+      "observer": "HostSplices",
+      "reason": "One fixed value; what the store failed on goes to the debug log.",
+      "type": "CacheError",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "NotChosen",
+      "observer": "HostKeeps",
+      "reason": "Derived from a session id the TEE minted at random: no party with something to leak picked it.",
+      "type": "RecordName"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "Bounded",
+      "observer": "HostKeeps",
+      "reason": "A keyed digest of 32 bytes, so its length takes one value and all its reader can tell of one is whether it has seen it before; and a new one comes only with a compile.",
+      "type": "BlobName",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "call"
+      }
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "NotChosen",
+      "observer": "HostKeeps",
+      "reason": "Derived from a frame the applicant uploaded to this session: no party with something to leak picked it.",
+      "type": "MediaName"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "Bounded",
+      "observer": "HostKeeps",
+      "reason": "Field tags each route fixes, or the name of one of the session's own captures, which a policy picks among the few its applicant made: one of the sixteen at most a round may decode, four bits a read.",
+      "type": "Fields<Storage>",
+      "width": {
+        "bits": 4.0,
+        "by": "policy",
+        "per": "read"
+      }
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "Bounded",
+      "observer": "HostKeeps",
+      "reason": "One fixed op, with nothing filled in.",
+      "type": "ResetOp",
+      "width": {
+        "bits": 0.0,
+        "by": null,
+        "per": "write"
+      }
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostKeeps",
+      "reason": "The host counts every write it watches land, and watched the create: both are what it holds already.",
+      "type": "Expected"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostKeeps",
+      "reason": "Its length is a function of what it is a compile of — the composition the consumer pinned, which the host watched pulled — and carries nothing of an applicant's.",
+      "type": "BlobStream"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "NotChosen",
+      "observer": "HostKeeps",
+      "reason": "Derived from a session id the TEE minted at random: no party with something to leak picked it.",
+      "type": "NoticeName"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "NotChosen",
+      "observer": "HostKeeps",
+      "reason": "Constants of the measured image.",
+      "type": "TakeRequest"
+    },
+    {
+      "end": "Storage",
+      "file": "crates/storage-client/src/boundary/mod.rs",
+      "kind": "AlreadyHeld",
+      "observer": "HostKeeps",
+      "reason": "Whether the notice was acted on, which the host watched happen, and when it is due again, which a fixed schedule sets from when it was first due, a write the host watched land.",
+      "type": "Settle"
+    }
+  ],
+  "bound": "upper bounds: a class's widths are added, and where two channels say the same, both are counted",
+  "classes": {
+    "alone": {
+      "inside_threat_model": true,
+      "text": "crumbs about the applicant, read from an honest policy's patterns and the applicant's own browser, never the applicant's data itself",
+      "title": "The host alone"
+    },
+    "consumer": {
+      "inside_threat_model": true,
+      "text": "what its composition, artifacts and settings show, never the applicant's",
+      "title": "The consumer's own data"
+    },
+    "host": {
+      "inside_threat_model": true,
+      "text": "an outcome the host decides itself",
+      "title": "Nothing new to the host"
+    },
+    "policy": {
+      "inside_threat_model": false,
+      "text": "bits of what a policy colluding with the operator knows of the applicant",
+      "title": "A colluding policy"
+    }
+  },
+  "counted": [
+    {
+      "about": null,
+      "bits": 2.0,
+      "class": "policy",
+      "name": "commit_ops",
+      "per": "round",
+      "place": "crates/api/src/applicant/persister.rs",
+      "source": "code"
+    },
+    {
+      "about": null,
+      "bits": 1.0,
+      "class": "consumer",
+      "name": "reset",
+      "per": "write",
+      "place": "crates/api/src/applicant/reset.rs",
+      "source": "code"
+    },
+    {
+      "about": null,
+      "bits": 1.0,
+      "class": "host",
+      "name": "Committed",
+      "per": "round",
+      "place": "ExecutionWorker in crates/api/src/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 1.0,
+      "class": "consumer",
+      "name": "record",
+      "per": "session",
+      "place": "crates/api/src/init/mod.rs",
+      "source": "code"
+    },
+    {
+      "about": null,
+      "bits": 16.0,
+      "class": "policy",
+      "name": "serve",
+      "per": "round",
+      "place": "crates/api/src/model_files.rs",
+      "source": "code"
+    },
+    {
+      "about": null,
+      "bits": 9.0,
+      "class": "consumer",
+      "name": "CompileError",
+      "per": "compile",
+      "place": "AnyCaller in crates/engine-compiler/src/bin/compile-worker/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 53.0,
+      "class": "consumer",
+      "name": "outbound_reply",
+      "per": "compile",
+      "place": "crates/engine-compiler/src/bin/compile-worker/main.rs",
+      "source": "code"
+    },
+    {
+      "about": null,
+      "bits": 1.6,
+      "class": "policy",
+      "name": "ExecError",
+      "per": "round",
+      "place": "AnyCaller in crates/engine-executor/src/bin/execution-worker/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 3.3,
+      "class": "consumer",
+      "name": "PullError",
+      "per": "pull",
+      "place": "AnyCaller in crates/hatch/src/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 2.6,
+      "class": "consumer",
+      "name": "KbsError",
+      "per": "key",
+      "place": "AnyCaller in crates/hatch/src/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 1.0,
+      "class": "consumer",
+      "name": "WebhookAnswer",
+      "per": "webhook",
+      "place": "AnyCaller in crates/hatch/src/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 1.0,
+      "class": "consumer",
+      "name": "WebhookError",
+      "per": "webhook",
+      "place": "AnyCaller in crates/hatch/src/boundary.rs",
+      "source": "declaration"
+    },
+    {
+      "about": null,
+      "bits": 4.0,
+      "class": "policy",
+      "name": "Fields<Storage>",
+      "per": "read",
+      "place": "Storage in crates/storage-client/src/boundary/mod.rs",
+      "source": "declaration"
+    },
+    {
+      "about": "course",
+      "bits": 1.0,
+      "class": "alone",
+      "name": "When a round's messages leave for api",
+      "per": "round",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 4.3,
+      "class": "policy",
+      "name": "When a round's messages leave for api",
+      "per": "message",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": "course",
+      "bits": 1.0,
+      "class": "alone",
+      "name": "When the worker's processors go idle",
+      "per": "round",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 17.0,
+      "class": "policy",
+      "name": "When the worker's processors go idle",
+      "per": "round",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": "course",
+      "bits": 2.0,
+      "class": "alone",
+      "name": "The flow: which step follows which, how many rounds",
+      "per": "session",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 2.3,
+      "class": "policy",
+      "name": "The flow: which step follows which, how many rounds",
+      "per": "round",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": "captures",
+      "bits": 3.5,
+      "class": "alone",
+      "name": "A capture's size",
+      "per": "capture",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 1.5,
+      "class": "policy",
+      "name": "A capture's size",
+      "per": "capture",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 3.0,
+      "class": "policy",
+      "name": "A screen past 32 KiB",
+      "per": "screen",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": null,
+      "bits": 2.6,
+      "class": "policy",
+      "name": "A form's answers past 16 KiB",
+      "per": "send",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": "device",
+      "bits": 4.5,
+      "class": "alone",
+      "name": "Request headers: `Accept-Language`, `User-Agent`",
+      "per": "session",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    },
+    {
+      "about": "device",
+      "bits": 1.0,
+      "class": "alone",
+      "name": "Page files loaded when needed: font subsets, the face detector, the video muxer",
+      "per": "session",
+      "place": "a channel no single crossing carries",
+      "source": "channel"
+    }
+  ],
+  "examples": [
+    {
+      "assumptions": [
+        "5 rounds: the start, and one after each step",
+        "one record read a round",
+        "12 messages held on the time grid: each round's store, the two captures loaded once, and five model files",
+        "4 screens and 1 form send",
+        "no compile, pull or key: an earlier session prepared the composition",
+        "no reset, and one webhook when the session ends"
+      ],
+      "counts": {
+        "capture": 2,
+        "message": 12,
+        "read": 5,
+        "round": 5,
+        "screen": 4,
+        "send": 1,
+        "session": 1,
+        "webhook": 1
+      },
+      "host_alone_about": {
+        "captures": 7.0,
+        "course": 12.0,
+        "device": 5.5
+      },
+      "name": "KYC: an ID document and a selfie, in 4 steps",
+      "steps": [
+        "a form: the document's type",
+        "a photo of the document",
+        "a selfie",
+        "a consent to disclose"
+      ],
+      "terms": [
+        {
+          "bits": 2.0,
+          "class": "policy",
+          "name": "commit_ops",
+          "per": "round",
+          "times": 5,
+          "total": 10.0
+        },
+        {
+          "bits": 1.0,
+          "class": "host",
+          "name": "Committed",
+          "per": "round",
+          "times": 5,
+          "total": 5.0
+        },
+        {
+          "bits": 1.0,
+          "class": "consumer",
+          "name": "record",
+          "per": "session",
+          "times": 1,
+          "total": 1.0
+        },
+        {
+          "bits": 16.0,
+          "class": "policy",
+          "name": "serve",
+          "per": "round",
+          "times": 5,
+          "total": 80.0
+        },
+        {
+          "bits": 1.6,
+          "class": "policy",
+          "name": "ExecError",
+          "per": "round",
+          "times": 5,
+          "total": 8.0
+        },
+        {
+          "bits": 1.0,
+          "class": "consumer",
+          "name": "WebhookAnswer",
+          "per": "webhook",
+          "times": 1,
+          "total": 1.0
+        },
+        {
+          "bits": 1.0,
+          "class": "consumer",
+          "name": "WebhookError",
+          "per": "webhook",
+          "times": 1,
+          "total": 1.0
+        },
+        {
+          "bits": 4.0,
+          "class": "policy",
+          "name": "Fields<Storage>",
+          "per": "read",
+          "times": 5,
+          "total": 20.0
+        },
+        {
+          "bits": 1.0,
+          "class": "alone",
+          "name": "When a round's messages leave for api",
+          "per": "round",
+          "times": 5,
+          "total": 5.0
+        },
+        {
+          "bits": 4.3,
+          "class": "policy",
+          "name": "When a round's messages leave for api",
+          "per": "message",
+          "times": 12,
+          "total": 51.6
+        },
+        {
+          "bits": 1.0,
+          "class": "alone",
+          "name": "When the worker's processors go idle",
+          "per": "round",
+          "times": 5,
+          "total": 5.0
+        },
+        {
+          "bits": 17.0,
+          "class": "policy",
+          "name": "When the worker's processors go idle",
+          "per": "round",
+          "times": 5,
+          "total": 85.0
+        },
+        {
+          "bits": 2.0,
+          "class": "alone",
+          "name": "The flow: which step follows which, how many rounds",
+          "per": "session",
+          "times": 1,
+          "total": 2.0
+        },
+        {
+          "bits": 2.3,
+          "class": "policy",
+          "name": "The flow: which step follows which, how many rounds",
+          "per": "round",
+          "times": 5,
+          "total": 11.5
+        },
+        {
+          "bits": 3.5,
+          "class": "alone",
+          "name": "A capture's size",
+          "per": "capture",
+          "times": 2,
+          "total": 7.0
+        },
+        {
+          "bits": 1.5,
+          "class": "policy",
+          "name": "A capture's size",
+          "per": "capture",
+          "times": 2,
+          "total": 3.0
+        },
+        {
+          "bits": 3.0,
+          "class": "policy",
+          "name": "A screen past 32 KiB",
+          "per": "screen",
+          "times": 4,
+          "total": 12.0
+        },
+        {
+          "bits": 2.6,
+          "class": "policy",
+          "name": "A form's answers past 16 KiB",
+          "per": "send",
+          "times": 1,
+          "total": 2.6
+        },
+        {
+          "bits": 4.5,
+          "class": "alone",
+          "name": "Request headers: `Accept-Language`, `User-Agent`",
+          "per": "session",
+          "times": 1,
+          "total": 4.5
+        },
+        {
+          "bits": 1.0,
+          "class": "alone",
+          "name": "Page files loaded when needed: font subsets, the face detector, the video muxer",
+          "per": "session",
+          "times": 1,
+          "total": 1.0
+        }
+      ],
+      "totals": {
+        "alone": 24.5,
+        "consumer": 3.0,
+        "host": 5.0,
+        "policy": 283.7
+      }
+    }
+  ],
+  "host_alone_about": {
+    "captures": {
+      "in_total": [
+        {
+          "bits": 3.5,
+          "per": "capture"
+        }
+      ],
+      "text": "the size of the applicant's captures"
+    },
+    "course": {
+      "in_total": [
+        {
+          "bits": 2.0,
+          "per": "round"
+        },
+        {
+          "bits": 2.0,
+          "per": "session"
+        }
+      ],
+      "text": "how the session went: which branch, and how long each check took"
+    },
+    "device": {
+      "in_total": [
+        {
+          "bits": 5.5,
+          "per": "session"
+        }
+      ],
+      "text": "the applicant's browser and languages"
+    }
+  },
+  "not_counted": [
+    {
+      "name": "How a round ends: it ran, trapped or ran out",
+      "why": "the failure an `ExecError` carries, seen again on the applicant's leg: counted once, as `ExecError`"
+    },
+    {
+      "name": "Microarchitecture: page faults, ciphertext side channels",
+      "why": "a rate, about 0.5 Mbit/s with a colluding policy, not a count of a session's events"
+    },
+    {
+      "name": "Navigation: back, forward, a time-out",
+      "why": "the applicant's own presses, which no count of bits describes"
+    },
+    {
+      "name": "The consumer's view of a session",
+      "why": "what the consumer's own reads show of its session"
+    },
+    {
+      "name": "When a session starts and ends",
+      "why": "times of day, not bits"
+    },
+    {
+      "name": "The network: the applicant's address, each connection's time, a hand-off to a phone",
+      "why": "the applicant's network address, which any network on the path sees"
+    }
+  ],
+  "outside_threat_model": "enclavid's guarantees hold against the operator acting alone. A consumer whose policy signals data to the operator works against its own applicants: it can ask them for any data on the consent screen, and the policy that leaks is its own, pinned by digest in every session's attestation. What such a policy could send is still bounded, and counted here for reference.",
+  "rendered_by": "cargo xtask covert-register",
+  "totals": {
+    "alone": [
+      {
+        "bits": 2.0,
+        "per": "round"
+      },
+      {
+        "bits": 7.5,
+        "per": "session"
+      },
+      {
+        "bits": 3.5,
+        "per": "capture"
+      }
+    ],
+    "consumer": [
+      {
+        "bits": 1.0,
+        "per": "write"
+      },
+      {
+        "bits": 1.0,
+        "per": "session"
+      },
+      {
+        "bits": 62.0,
+        "per": "compile"
+      },
+      {
+        "bits": 3.3,
+        "per": "pull"
+      },
+      {
+        "bits": 2.6,
+        "per": "key"
+      },
+      {
+        "bits": 2.0,
+        "per": "webhook"
+      }
+    ],
+    "host": [
+      {
+        "bits": 1.0,
+        "per": "round"
+      }
+    ],
+    "policy": [
+      {
+        "bits": 38.9,
+        "per": "round"
+      },
+      {
+        "bits": 4.0,
+        "per": "read"
+      },
+      {
+        "bits": 4.3,
+        "per": "message"
+      },
+      {
+        "bits": 1.5,
+        "per": "capture"
+      },
+      {
+        "bits": 3.0,
+        "per": "screen"
+      },
+      {
+        "bits": 2.6,
+        "per": "send"
+      }
+    ]
+  }
+}
