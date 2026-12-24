@@ -1,19 +1,26 @@
 //! The register of covert channels: what the host can learn from what it
 //! measures, read off the code's own answers to the covert-channel concern —
 //! `Covert` in `enclavid-boundary` — beside the channels no single crossing
-//! carries, and rendered into [`FILE`] at the repository's root.
+//! carries. Rendered into [`FILE`] at the repository's root, and as data into
+//! [`DATA`] beside it.
 //!
 //! An answer is read where it is written: a line of a `boundary!` declaration,
-//! its reason the `///` above it and its width a `#[bits(N per unit)]`; or a
-//! `reason!` given at a call site, its width a `bits(N per unit)` beside its
-//! text; or a `vouch_with` whose work is the answer. Test code answers nothing
-//! for the fleet and is passed over, as are the boundary crates themselves.
+//! its reason the `///` above it and its width a `#[bits(N per unit, by who)]`;
+//! or a `reason!` given at a call site, its width a `bits(N per unit, by who)`
+//! beside its text; or a `vouch_with` whose work is the answer. Test code
+//! answers nothing for the fleet and is passed over, as are the boundary crates
+//! themselves.
+//!
+//! A width wider than nothing names who chooses what its channel carries, and
+//! that is the class it is counted in: the totals add each class's widths per
+//! unit, and over each session of [`examples`].
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use quote::ToTokens;
+use serde_json::{Map, Value, json};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::visit::{self, Visit};
@@ -23,20 +30,81 @@ use syn::{
 };
 
 mod channels;
+mod examples;
+
+use channels::{About, CHANNELS, Channel};
+use examples::{EXAMPLES, Example};
 
 /// The register, from the repository's root.
 pub const FILE: &str = "covert-channels.md";
 
+/// The register as data, beside it.
+pub const DATA: &str = "covert-channels.json";
+
 /// What a width may be counted by.
 const UNITS: &[&str] = &[
-    "call", "round", "read", "write", "session", "compile", "pull", "key", "webhook",
+    "call", "round", "read", "write", "session", "compile", "pull", "key", "webhook", "message",
+    "capture", "screen", "send",
 ];
 
-/// The register as the code declares it, rendered.
-pub fn render(root: &Path) -> Result<String> {
+/// Who may choose what a channel carries.
+const BY: &[&str] = &["policy", "consumer", "host"];
+
+/// A class a counted width falls in.
+struct Class {
+    key: &'static str,
+    title: &'static str,
+    text: &'static str,
+    inside_threat_model: bool,
+}
+
+/// The classes, the threat model's first.
+const CLASSES: &[Class] = &[
+    Class {
+        key: "alone",
+        title: "The host alone",
+        text: "crumbs about the applicant, read from an honest policy's patterns and the applicant's own browser, never the applicant's data itself",
+        inside_threat_model: true,
+    },
+    Class {
+        key: "consumer",
+        title: "The consumer's own data",
+        text: "what its composition, artifacts and settings show, never the applicant's",
+        inside_threat_model: true,
+    },
+    Class {
+        key: "host",
+        title: "Nothing new to the host",
+        text: "an outcome the host decides itself",
+        inside_threat_model: true,
+    },
+    Class {
+        key: "policy",
+        title: "A colluding policy",
+        text: "bits of what a policy colluding with the operator knows of the applicant",
+        inside_threat_model: false,
+    },
+];
+
+/// Why a colluding policy is outside the threat model.
+const OUTSIDE: &str = "enclavid's guarantees hold against the operator acting alone. A consumer \
+whose policy signals data to the operator works against its own applicants: it can ask them for \
+any data on the consent screen, and the policy that leaks is its own, pinned by digest in every \
+session's attestation. What such a policy could send is still bounded, and counted here for \
+reference.";
+
+/// How far the totals are to be trusted.
+const BOUND: &str = "upper bounds: a class's widths are added, and where two channels say the same, both are counted";
+
+/// The register as the code declares it: the page, then its data.
+pub fn render(root: &Path) -> Result<Vec<(&'static str, String)>> {
     let answers = scan(root)?;
     check(&answers)?;
-    Ok(format(&answers))
+    let tally = tally(&answers);
+    Ok(vec![
+        (FILE, format(&answers, &tally)),
+        (DATA, data(&answers, &tally)?),
+    ])
 }
 
 /// One answer to the covert-channel concern.
@@ -64,10 +132,17 @@ enum Place {
     Site { function: String },
 }
 
-/// `bits(N per unit)`.
+/// `bits(N per unit)`, or `bits(N per unit, by who)`.
 struct Width {
     bits: String,
     unit: String,
+    by: Option<String>,
+}
+
+impl Width {
+    fn value(&self) -> f64 {
+        self.bits.parse().unwrap_or(f64::NAN)
+    }
 }
 
 impl Parse for Width {
@@ -87,9 +162,19 @@ impl Parse for Width {
             return Err(syn::Error::new(per.span(), "expected `per`"));
         }
         let unit: Ident = input.parse()?;
+        let by = if input.parse::<Option<Token![,]>>()?.is_some() {
+            let word: Ident = input.parse()?;
+            if word != "by" {
+                return Err(syn::Error::new(word.span(), "expected `by`"));
+            }
+            Some(input.parse::<Ident>()?.to_string())
+        } else {
+            None
+        };
         Ok(Width {
             bits,
             unit: unit.to_string(),
+            by,
         })
     }
 }
@@ -438,7 +523,8 @@ fn docs(attrs: &[Attribute]) -> String {
 }
 
 /// Every bound and every risk says how wide its channel is, in a unit the
-/// register counts by, and nothing else carries a width.
+/// register counts by; one wider than nothing says who chooses what it
+/// carries; and nothing else carries a width.
 fn check(answers: &[Answer]) -> Result<()> {
     let mut wrong = Vec::new();
     for answer in answers {
@@ -453,11 +539,27 @@ fn check(answers: &[Answer]) -> Result<()> {
                 "{at}: {} carries no width; only a bound or a risk does",
                 answer.kind
             )),
-            (Some(width), true) if !UNITS.contains(&width.unit.as_str()) => wrong.push(format!(
-                "{at}: `per {}` is not a unit the register counts by: {}",
-                width.unit,
-                UNITS.join(", ")
-            )),
+            (Some(width), true) => {
+                if !UNITS.contains(&width.unit.as_str()) {
+                    wrong.push(format!(
+                        "{at}: `per {}` is not a unit the register counts by: {}",
+                        width.unit,
+                        UNITS.join(", ")
+                    ));
+                }
+                match (&width.by, width.value() > 0.0) {
+                    (None, true) => wrong.push(format!(
+                        "{at}: a width wider than nothing says who chooses what it carries: `by policy`, `by consumer` or `by host`"
+                    )),
+                    (Some(_), false) => wrong.push(format!(
+                        "{at}: a width of nothing is chosen by no one: drop its `by`"
+                    )),
+                    (Some(by), true) if !BY.contains(&by.as_str()) => wrong.push(format!(
+                        "{at}: `by {by}` is not `by policy`, `by consumer` or `by host`"
+                    )),
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
@@ -470,8 +572,13 @@ fn check(answers: &[Answer]) -> Result<()> {
 /// How an answer's width reads in the register.
 fn width(answer: &Answer) -> String {
     match (&answer.width, answer.kind.as_str()) {
-        (Some(w), _) if w.bits == "1" => format!("1 bit per {}", w.unit),
-        (Some(w), _) => format!("{} bits per {}", w.bits, w.unit),
+        (Some(w), _) => {
+            let n = bits_per(w.value(), &w.unit);
+            match &w.by {
+                Some(by) => format!("{n}, by {by}"),
+                None => n,
+            }
+        }
         (None, "Transformed") => "0, transformed".into(),
         (None, "NotChosen") => "0, not chosen".into(),
         (None, "AlreadyHeld") => "0, already held".into(),
@@ -479,28 +586,241 @@ fn width(answer: &Answer) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The totals
+
+/// One width counted in a class.
+struct Counted {
+    class: &'static str,
+    bits: f64,
+    per: String,
+    name: String,
+    place: String,
+    source: &'static str,
+    about: Option<About>,
+}
+
+/// Bits per unit, the units in the order they were first counted.
+type PerUnit = Vec<(String, f64)>;
+
+struct Tally {
+    counted: Vec<Counted>,
+    totals: Vec<(&'static str, PerUnit)>,
+    /// What the host alone reads, by what it is about.
+    about: Vec<(About, PerUnit)>,
+    worked: Vec<Worked>,
+}
+
+/// One session of [`examples`], worked out.
+struct Worked {
+    example: &'static Example,
+    /// Each width the session has: its place in the counted, how many of its
+    /// unit the session has, and the bits that come to.
+    terms: Vec<(usize, u32, f64)>,
+    totals: Vec<(&'static str, f64)>,
+    about: Vec<(About, f64)>,
+}
+
+/// Every width wider than nothing, in its class, added up.
+fn tally(answers: &[Answer]) -> Tally {
+    let mut counted = Vec::new();
+    for answer in answers {
+        let Some(width) = &answer.width else { continue };
+        let Some(class) = width
+            .by
+            .as_ref()
+            .and_then(|by| BY.iter().find(|b| *b == by))
+        else {
+            continue;
+        };
+        let (name, place, source) = match &answer.place {
+            Place::End { end, ty, .. } => (
+                ty.clone(),
+                format!("{end} in {}", answer.file),
+                "declaration",
+            ),
+            Place::Site { function } => (function.clone(), answer.file.clone(), "code"),
+        };
+        counted.push(Counted {
+            class,
+            bits: width.value(),
+            per: width.unit.clone(),
+            name,
+            place,
+            source,
+            about: None,
+        });
+    }
+    for channel in CHANNELS {
+        for (class, count) in [("alone", &channel.alone), ("policy", &channel.colluding)] {
+            if let Some(count) = count {
+                counted.push(Counted {
+                    class,
+                    bits: count.bits,
+                    per: count.per.to_string(),
+                    name: channel.name.to_string(),
+                    place: "a channel no single crossing carries".to_string(),
+                    source: "channel",
+                    about: count.about,
+                });
+            }
+        }
+    }
+
+    let mut totals: Vec<(&'static str, PerUnit)> =
+        CLASSES.iter().map(|c| (c.key, PerUnit::new())).collect();
+    let mut about: Vec<(About, PerUnit)> = Vec::new();
+    for c in &counted {
+        if let Some((_, list)) = totals.iter_mut().find(|(k, _)| *k == c.class) {
+            add(list, &c.per, c.bits);
+        }
+        if let Some(a) = c.about {
+            if let Some((_, list)) = about.iter_mut().find(|(k, _)| *k == a) {
+                add(list, &c.per, c.bits);
+            } else {
+                let mut list = PerUnit::new();
+                add(&mut list, &c.per, c.bits);
+                about.push((a, list));
+            }
+        }
+    }
+    about.sort_by_key(|(a, _)| *a);
+
+    let worked = EXAMPLES
+        .iter()
+        .map(|example| {
+            let mut terms = Vec::new();
+            let mut totals: Vec<(&'static str, f64)> =
+                CLASSES.iter().map(|c| (c.key, 0.0)).collect();
+            let mut about: Vec<(About, f64)> = Vec::new();
+            for (i, c) in counted.iter().enumerate() {
+                let times = example
+                    .counts
+                    .iter()
+                    .find(|(unit, _)| *unit == c.per)
+                    .map_or(0, |(_, n)| *n);
+                if times == 0 {
+                    continue;
+                }
+                let bits = round(c.bits * f64::from(times));
+                terms.push((i, times, bits));
+                if let Some((_, sum)) = totals.iter_mut().find(|(k, _)| *k == c.class) {
+                    *sum = round(*sum + bits);
+                }
+                if let Some(a) = c.about {
+                    if let Some((_, sum)) = about.iter_mut().find(|(k, _)| *k == a) {
+                        *sum = round(*sum + bits);
+                    } else {
+                        about.push((a, bits));
+                    }
+                }
+            }
+            about.sort_by_key(|(a, _)| *a);
+            Worked {
+                example,
+                terms,
+                totals,
+                about,
+            }
+        })
+        .collect();
+
+    Tally {
+        counted,
+        totals,
+        about,
+        worked,
+    }
+}
+
+fn add(list: &mut PerUnit, per: &str, bits: f64) {
+    match list.iter_mut().find(|(unit, _)| unit == per) {
+        Some((_, sum)) => *sum = round(*sum + bits),
+        None => list.push((per.to_string(), round(bits))),
+    }
+}
+
+/// To two places, so that a sum reads as the widths it adds.
+fn round(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// A number as the register writes it, without a trailing `.0`.
+fn num(x: f64) -> String {
+    if x.fract() == 0.0 {
+        format!("{x:.0}")
+    } else {
+        format!("{x}")
+    }
+}
+
+fn bits_per(bits: f64, unit: &str) -> String {
+    if bits == 1.0 {
+        format!("1 bit per {unit}")
+    } else {
+        format!("{} bits per {unit}", num(bits))
+    }
+}
+
+fn per_unit(list: &PerUnit) -> String {
+    if list.is_empty() {
+        return "—".to_string();
+    }
+    list.iter()
+        .map(|(unit, bits)| bits_per(*bits, unit))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn class(key: &str) -> &'static Class {
+    CLASSES.iter().find(|c| c.key == key).unwrap_or(&CLASSES[0])
+}
+
+// ---------------------------------------------------------------------------
+// The page
+
 /// A table cell: one line, its pipes escaped.
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn format(answers: &[Answer]) -> String {
+/// What a channel no single crossing carries is counted as, if anything.
+fn counted_cell(channel: &Channel) -> String {
+    if let Some(why) = channel.uncounted {
+        return format!("not counted: {why}");
+    }
+    let mut parts = Vec::new();
+    if let Some(n) = &channel.alone {
+        parts.push(format!("the host alone, {}", bits_per(n.bits, n.per)));
+    }
+    if let Some(n) = &channel.colluding {
+        parts.push(format!("colluding, {}", bits_per(n.bits, n.per)));
+    }
+    parts.join("; ")
+}
+
+fn format(answers: &[Answer], tally: &Tally) -> String {
     let mut out = String::new();
     out.push_str(INTRO);
 
     out.push_str("\n## Channels no single crossing carries\n\n");
-    out.push_str("| Channel | Indirect: the host alone | Direct: with the policy | Note |\n");
-    out.push_str("|---|---|---|---|\n");
-    for c in channels::CHANNELS {
+    out.push_str(
+        "| Channel | Indirect: the host alone | Direct: a colluding policy | Counted | Note |\n",
+    );
+    out.push_str("|---|---|---|---|---|\n");
+    for c in CHANNELS {
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} |",
             cell(c.name),
             cell(c.indirect),
             cell(c.direct),
+            cell(&counted_cell(c)),
             cell(c.note)
         );
     }
+
+    totals(&mut out, tally);
 
     out.push_str(CROSSINGS);
     let mut ends: Vec<(&str, &str, &str)> = Vec::new();
@@ -562,26 +882,120 @@ fn format(answers: &[Answer]) -> String {
     out
 }
 
+/// The totals per class, what the host alone reads by what it is about, and
+/// each session of [`examples`] worked out.
+fn totals(out: &mut String, tally: &Tally) {
+    let _ = write!(
+        out,
+        "\n## What can reach the host, in total\n\n\
+         Each class's widths added, per what they are counted by: those the code \
+         declares, and those of the channels above. These are {BOUND}.\n\n\
+         | Class | In total |\n|---|---|\n"
+    );
+    let row = |out: &mut String, key: &str, list: &PerUnit| {
+        let c = class(key);
+        let _ = writeln!(out, "| **{}**: {} | {} |", c.title, c.text, per_unit(list));
+    };
+    for (key, list) in &tally.totals {
+        if class(key).inside_threat_model {
+            row(out, key, list);
+        }
+    }
+    out.push_str(
+        "\nWhat the host alone reads, by what it is about:\n\n| About | In total |\n|---|---|\n",
+    );
+    for (about, list) in &tally.about {
+        let _ = writeln!(out, "| {} | {} |", about.text(), per_unit(list));
+    }
+    let _ = write!(
+        out,
+        "\n### Outside the threat model\n\n{OUTSIDE}\n\n| Class | In total |\n|---|---|\n"
+    );
+    for (key, list) in &tally.totals {
+        if !class(key).inside_threat_model {
+            row(out, key, list);
+        }
+    }
+
+    for worked in &tally.worked {
+        let example = worked.example;
+        let _ = write!(
+            out,
+            "\n### {}\n\nIts steps: {}. Assumed:\n\n",
+            example.name,
+            example.steps.join("; ")
+        );
+        for a in example.assumptions {
+            let _ = writeln!(out, "- {a}");
+        }
+        out.push_str("\n| Class | Bits a session |\n|---|---|\n");
+        for (key, sum) in &worked.totals {
+            let c = class(key);
+            let title = if c.inside_threat_model {
+                c.title.to_string()
+            } else {
+                format!("{}, outside the threat model", c.title)
+            };
+            let detail = if *key == "alone" && !worked.about.is_empty() {
+                let parts: Vec<String> = worked
+                    .about
+                    .iter()
+                    .map(|(a, b)| format!("{} {}", a.text(), num(*b)))
+                    .collect();
+                format!(": {}", parts.join("; "))
+            } else {
+                String::new()
+            };
+            let _ = writeln!(out, "| {title} | {}{} |", num(*sum), cell(&detail));
+        }
+        out.push_str("\n| Class | Width | Of | Times | Bits |\n|---|---|---|---|---|\n");
+        for (i, times, bits) in &worked.terms {
+            let c = &tally.counted[*i];
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {times} | {} |",
+                class(c.class).title,
+                cell(&c.name),
+                bits_per(c.bits, &c.per),
+                num(*bits)
+            );
+        }
+    }
+
+    out.push_str("\n### Not counted\n\n");
+    for c in CHANNELS {
+        if let Some(why) = c.uncounted {
+            let _ = writeln!(out, "- **{}**: {why}.", c.name);
+        }
+    }
+}
+
 const INTRO: &str = "\
 # Covert channels
 
-<!-- Rendered by `cargo xtask covert-register` from the code. Edit the code, then
-render it again: a pull request whose register is stale does not pass. -->
+<!-- Rendered by `cargo xtask covert-register` from the code, beside its data in
+`covert-channels.json`. Edit the code, then render it again: a pull request
+whose register is stale does not pass. -->
 
 What the host can learn from what it measures. The host — the operator, who
 carries every byte between the applicant's browser, the fleet's guests and the
 outside, and reads none of them — sees how long each message is, when it goes,
 and which messages there are.
 
-Two observers, and two kinds of bits:
+A channel wider than nothing says who chooses what it carries, and that is the
+class it is counted in:
 
-- **Direct**: a consumer's policy working with the host chooses what a channel
-  carries. A width is how many bits it can send.
-- **Indirect**: the host alone, with an honest policy. No channel carries the
-  applicant's data itself, so nothing concrete — a document number, a name, a
-  date of birth — can be read off. What can leak are crumbs, such as \"over 18\"
-  or \"a passport rather than an ID card\", and only where the host has learned
-  the policy's own patterns well enough to read them back over many sessions.
+- **The host alone**, with an honest policy, reads crumbs. No channel carries
+  the applicant's data itself, so nothing concrete — a document number, a name,
+  a date of birth — can be read off: only such as \"over 18\" or \"a passport
+  rather than an ID card\", and only where the host has learned the policy's own
+  patterns well enough to read them back over many sessions. This is the threat
+  model.
+- **The consumer** chooses what its own composition, artifacts and settings
+  show: never the applicant's data.
+- **The host** chooses some: outcomes it decides itself, nothing new to it.
+- **A policy colluding with the operator** could choose the rest. That is
+  outside the threat model, and counted for reference.
 ";
 
 const CROSSINGS: &str = "
@@ -590,10 +1004,150 @@ const CROSSINGS: &str = "
 Every value that crosses a leg the host splices, or lands on a disk it reads,
 answers the covert-channel concern where it leaves: at the end that declares it,
 or where it is given. A width is per occurrence, in bits per what it is counted
-by. It is 0 where the encoding was made independent of its content
-(transformed), where no party with something to leak chose it (not chosen), or
-where the host held it already (already held).
+by, and names who chooses what it carries. It is 0 where the encoding was made
+independent of its content (transformed), where no party with something to leak
+chose it (not chosen), or where the host held it already (already held).
 ";
+
+// ---------------------------------------------------------------------------
+// The data
+
+fn per_unit_data(list: &PerUnit) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|(unit, bits)| json!({ "per": unit, "bits": bits }))
+            .collect(),
+    )
+}
+
+fn data(answers: &[Answer], tally: &Tally) -> Result<String> {
+    let classes: Map<String, Value> = CLASSES
+        .iter()
+        .map(|c| {
+            (
+                c.key.to_string(),
+                json!({
+                    "title": c.title,
+                    "text": c.text,
+                    "inside_threat_model": c.inside_threat_model,
+                }),
+            )
+        })
+        .collect();
+    let totals: Map<String, Value> = tally
+        .totals
+        .iter()
+        .map(|(key, list)| ((*key).to_string(), per_unit_data(list)))
+        .collect();
+    let about: Map<String, Value> = tally
+        .about
+        .iter()
+        .map(|(a, list)| {
+            (
+                a.key().to_string(),
+                json!({ "text": a.text(), "in_total": per_unit_data(list) }),
+            )
+        })
+        .collect();
+    let examples: Vec<Value> = tally
+        .worked
+        .iter()
+        .map(|w| {
+            let counts: Map<String, Value> = w
+                .example
+                .counts
+                .iter()
+                .map(|(unit, n)| ((*unit).to_string(), json!(n)))
+                .collect();
+            let terms: Vec<Value> = w
+                .terms
+                .iter()
+                .map(|(i, times, bits)| {
+                    let c = &tally.counted[*i];
+                    json!({
+                        "class": c.class,
+                        "name": c.name,
+                        "bits": c.bits,
+                        "per": c.per,
+                        "times": times,
+                        "total": bits,
+                    })
+                })
+                .collect();
+            let totals: Map<String, Value> = w
+                .totals
+                .iter()
+                .map(|(key, sum)| ((*key).to_string(), json!(sum)))
+                .collect();
+            let about: Map<String, Value> = w
+                .about
+                .iter()
+                .map(|(a, sum)| (a.key().to_string(), json!(sum)))
+                .collect();
+            json!({
+                "name": w.example.name,
+                "steps": w.example.steps,
+                "assumptions": w.example.assumptions,
+                "counts": counts,
+                "terms": terms,
+                "totals": totals,
+                "host_alone_about": about,
+            })
+        })
+        .collect();
+    let counted: Vec<Value> = tally
+        .counted
+        .iter()
+        .map(|c| {
+            json!({
+                "class": c.class,
+                "bits": c.bits,
+                "per": c.per,
+                "name": c.name,
+                "place": c.place,
+                "source": c.source,
+                "about": c.about.map(About::key),
+            })
+        })
+        .collect();
+    let not_counted: Vec<Value> = CHANNELS
+        .iter()
+        .filter_map(|c| c.uncounted.map(|why| json!({ "name": c.name, "why": why })))
+        .collect();
+    let answers: Vec<Value> = answers
+        .iter()
+        .map(|a| {
+            let mut v = json!({ "file": a.file, "kind": a.kind, "reason": a.reason });
+            match &a.place {
+                Place::End { end, observer, ty } => {
+                    v["end"] = json!(end);
+                    v["observer"] = json!(observer);
+                    v["type"] = json!(ty);
+                }
+                Place::Site { function } => v["function"] = json!(function),
+            }
+            if let Some(w) = &a.width {
+                v["width"] = json!({ "bits": w.value(), "per": w.unit, "by": w.by });
+            }
+            v
+        })
+        .collect();
+    let all = json!({
+        "rendered_by": "cargo xtask covert-register",
+        "bound": BOUND,
+        "classes": classes,
+        "outside_threat_model": OUTSIDE,
+        "totals": totals,
+        "host_alone_about": about,
+        "examples": examples,
+        "counted": counted,
+        "not_counted": not_counted,
+        "answers": answers,
+    });
+    let mut text = serde_json::to_string_pretty(&all)?;
+    text.push('\n');
+    Ok(text)
+}
 
 #[cfg(test)]
 mod tests {
@@ -607,7 +1161,7 @@ mod tests {
             "crates/x/src/lib.rs",
             r#"
             fn persist() {
-                ops.vouch(reason!(Covert::Bounded, bits(1.6 per round), "three values"));
+                ops.vouch(reason!(Covert::Bounded, bits(1.6 per round, by policy), "three values"));
                 debug!(reason!("a log line"));
                 state.vouch_with(Covert::Transformed, |s| seal(s));
             }
@@ -615,7 +1169,7 @@ mod tests {
         )
         .expect("reads");
         assert_eq!(answers.len(), 2);
-        assert_eq!(width(&answers[0]), "1.6 bits per round");
+        assert_eq!(width(&answers[0]), "1.6 bits per round, by policy");
         assert_eq!(answers[0].reason, "three values");
         assert!(matches!(&answers[0].place, Place::Site { function } if function == "persist"));
         assert_eq!(width(&answers[1]), "0, transformed");
@@ -644,7 +1198,7 @@ mod tests {
                     Rep: AuthZ::NoSecret,
                     /// Three fixed values
                     /// and no detail.
-                    #[bits(1.6 per round)]
+                    #[bits(1.6 per round, by policy)]
                     Rep: Covert::Bounded,
                     /// Minted at random.
                     Padded<Option<Name>>: Covert::NotChosen,
@@ -660,7 +1214,7 @@ mod tests {
             Place::End { end, observer, ty } if end == "Worker" && observer == "HostSplices" && ty == "Rep"
         ));
         assert_eq!(answers[0].reason, "Three fixed values and no detail.");
-        assert_eq!(width(&answers[0]), "1.6 bits per round");
+        assert_eq!(width(&answers[0]), "1.6 bits per round, by policy");
         assert!(matches!(&answers[1].place, Place::End { ty, .. } if ty == "Padded<Option<Name>>"));
         assert_eq!(width(&answers[1]), "0, not chosen");
     }
@@ -683,29 +1237,93 @@ mod tests {
         assert!(answers.is_empty());
     }
 
-    /// A bound with no width, a width where no bound is, and a unit the
-    /// register does not count by are each refused.
+    /// A bound with no width, a width where no bound is, a unit the register
+    /// does not count by, a width wider than nothing that names no one, and a
+    /// width of nothing that names someone are each refused.
     #[test]
     fn a_width_where_it_does_not_belong_is_refused() {
         for source in [
             r#"fn f() { x.vouch(enclavid_boundary::reason!(Covert::Bounded, "no width")); }"#,
-            r#"fn f() { x.vouch(reason!(Covert::NotChosen, bits(1 per call), "random")); }"#,
-            r#"fn f() { x.vouch(reason!(Covert::Bounded, bits(1 per fortnight), "odd")); }"#,
+            r#"fn f() { x.vouch(reason!(Covert::NotChosen, bits(1 per call, by host), "random")); }"#,
+            r#"fn f() { x.vouch(reason!(Covert::Bounded, bits(1 per fortnight, by host), "odd")); }"#,
+            r#"fn f() { x.vouch(reason!(Covert::Bounded, bits(1 per round), "chosen by whom")); }"#,
+            r#"fn f() { x.vouch(reason!(Covert::Bounded, bits(0 per call, by host), "nothing")); }"#,
         ] {
             let answers = read("crates/x/src/lib.rs", source).expect("reads");
             assert!(check(&answers).is_err(), "{source}");
         }
     }
 
-    /// The register committed is the one the code declares.
+    /// A class's widths are added per unit, and a session counts each width
+    /// as many times as it has of its unit.
+    #[test]
+    fn a_class_adds_its_widths_and_a_session_counts_them() {
+        let answers = read(
+            "crates/x/src/lib.rs",
+            r#"
+            fn round() {
+                a.vouch(reason!(Covert::Bounded, bits(1.5 per round, by consumer), "one"));
+                b.vouch(reason!(Covert::Bounded, bits(2 per round, by consumer), "two"));
+                c.vouch(reason!(Covert::Bounded, bits(0 per round), "nothing"));
+            }
+            "#,
+        )
+        .expect("reads");
+        let tally = tally(&answers);
+        let consumer = &tally
+            .totals
+            .iter()
+            .find(|(k, _)| *k == "consumer")
+            .expect("a class")
+            .1;
+        assert_eq!(consumer, &vec![("round".to_string(), 3.5)]);
+        let rounds = EXAMPLES[0]
+            .counts
+            .iter()
+            .find(|(unit, _)| *unit == "round")
+            .expect("a session has rounds")
+            .1;
+        let worked = &tally.worked[0];
+        let sum = worked
+            .totals
+            .iter()
+            .find(|(k, _)| *k == "consumer")
+            .expect("a class")
+            .1;
+        assert_eq!(sum, round(3.5 * f64::from(rounds)));
+    }
+
+    /// Every count of a channel no single crossing carries is in a unit the
+    /// register counts by, and every session counts only such units.
+    #[test]
+    fn the_channels_and_sessions_count_by_known_units() {
+        for c in CHANNELS {
+            for count in [&c.alone, &c.colluding].into_iter().flatten() {
+                assert!(UNITS.contains(&count.per), "{}: per {}", c.name, count.per);
+            }
+            assert!(
+                c.uncounted.is_some() != (c.alone.is_some() || c.colluding.is_some()),
+                "{}: counted, or said why not, and not both",
+                c.name
+            );
+        }
+        for e in EXAMPLES {
+            for (unit, _) in e.counts {
+                assert!(UNITS.contains(unit), "{}: per {unit}", e.name);
+            }
+        }
+    }
+
+    /// The register committed is the one the code declares, page and data.
     #[test]
     fn the_register_is_current() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        let rendered = render(&root).expect("renders");
-        let committed = std::fs::read_to_string(root.join(FILE)).unwrap_or_default();
-        assert!(
-            committed == rendered,
-            "{FILE} is stale: run `cargo xtask covert-register`"
-        );
+        for (file, rendered) in render(&root).expect("renders") {
+            let committed = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+            assert!(
+                committed == rendered,
+                "{file} is stale: run `cargo xtask covert-register`"
+            );
+        }
     }
 }

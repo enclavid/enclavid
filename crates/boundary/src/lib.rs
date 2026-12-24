@@ -172,23 +172,33 @@ impl<M, By> std::fmt::Debug for Reason<M, By> {
 ///
 /// A covert channel that is bounded, or a risk taken on one, says how wide it
 /// is, in bits per what it is counted by — a round, a call, a write — and does
-/// not compile without:
+/// not compile without. A channel wider than nothing also says who chooses what
+/// it carries: `by policy`, the consumer's policy in a session, which sees the
+/// applicant's data; `by consumer`, the consumer's own artifacts and systems;
+/// `by host`, an outcome the host decides:
 ///
 /// ```ignore
-/// ops.vouch(reason!(Covert::Bounded, bits(1 per round), "whether the round finished"))
+/// ops.vouch(reason!(Covert::Bounded, bits(2 per round, by policy), "which parts the round wrote"))
 /// ```
 ///
 /// The width is discarded with the text; `cargo xtask covert-register` reads
-/// both off the source into the register of covert channels.
+/// both off the source into the register of covert channels, which holds a
+/// width wider than nothing to naming who chooses it.
 ///
 /// ```
 /// use enclavid_boundary::{Covert, reason};
-/// let _ = reason!(Covert::Bounded, bits(1 per round), "whether the round finished");
+/// let _ = reason!(Covert::Bounded, bits(1 per round, by policy), "whether the round failed");
+/// let _ = reason!(Covert::Bounded, bits(0 per call), "one fixed value");
 /// ```
 ///
 /// ```compile_fail
 /// use enclavid_boundary::{Covert, reason};
 /// let _ = reason!(Covert::Bounded, "a bound that does not say how wide");
+/// ```
+///
+/// ```compile_fail
+/// use enclavid_boundary::{Covert, reason};
+/// let _ = reason!(Covert::Bounded, bits(1 per round, by nobody), "chosen by no one it names");
 /// ```
 #[macro_export]
 macro_rules! reason {
@@ -203,6 +213,20 @@ macro_rules! reason {
     (Covert::AcceptedRisk, $explanation:literal) => {
         ::core::compile_error!(
             "a risk taken says how wide the channel is: reason!(Covert::AcceptedRisk, bits(N per unit), \"…\")"
+        )
+    };
+    ($kind:path, bits($bits:literal per $unit:ident, by policy), $explanation:literal) => {
+        $crate::Reason::__reason_macro_internal_for_kind($kind)
+    };
+    ($kind:path, bits($bits:literal per $unit:ident, by consumer), $explanation:literal) => {
+        $crate::Reason::__reason_macro_internal_for_kind($kind)
+    };
+    ($kind:path, bits($bits:literal per $unit:ident, by host), $explanation:literal) => {
+        $crate::Reason::__reason_macro_internal_for_kind($kind)
+    };
+    ($kind:path, bits($bits:literal per $unit:ident, by $who:ident), $explanation:literal) => {
+        ::core::compile_error!(
+            "a channel carries what is chosen `by policy`, `by consumer` or `by host`"
         )
     };
     ($kind:path, bits($bits:literal per $unit:ident), $explanation:literal) => {

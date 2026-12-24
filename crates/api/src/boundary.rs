@@ -58,7 +58,7 @@ boundary! {
         /// reply speaks about is the session the peer is running.
         Committed: AuthZ::Scoped,
         /// One bit: whether the write landed — this, or a `CallbackError`.
-        #[bits(1 per round)]
+        #[bits(1 per round, by host)]
         Committed: Covert::Bounded,
         /// The callback server is stood up for this one round, so a failure speaks
         /// only about the session the peer is running.

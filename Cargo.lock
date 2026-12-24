@@ -6628,6 +6628,7 @@ dependencies = [
  "enclavid-embedded",
  "proc-macro2",
  "quote",
+ "serde_json",
  "syn 2.0.119",
  "tempfile",
  "wit-component 0.258.3",
