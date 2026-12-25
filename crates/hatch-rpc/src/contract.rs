@@ -14,8 +14,10 @@ use crate::{
     ManifestRequest, PullError, Verdict, WebhookAnswer, WebhookError, WebhookRequest,
 };
 
-/// What api asks of the hatch. The hatch serves one of these per api
-/// connection, and sends api its client on the connection's base channel.
+/// api reaches outside the fleet through the hatch: the operator's hooks,
+/// registries, key brokers and the consumer's webhook endpoint. The hatch serves
+/// one of these per api connection, and sends api its client on the
+/// connection's base channel.
 ///
 /// `#[protocol]` writes what its serving end declares (`RemoteHatchServes`) and
 /// how its server receives (`RemoteHatchAt`), which is the only shape
@@ -23,21 +25,24 @@ use crate::{
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteHatch {
-    /// Who a consumer's request is from, and whether it may go on — and for a
-    /// creation, the terms its session is held to.
+    /// Ask the operator's hook who a consumer's request is from and whether it
+    /// may go on; for a new session, the terms it is held to.
     async fn authorize(&self, req: AuthorizeRequest) -> Result<Verdict, AuthorizeError>;
 
-    /// The raw manifest a pinned reference names.
+    /// Pull an artifact's manifest from its registry. It is the raw manifest a
+    /// pinned reference names.
     async fn manifest(&self, req: ManifestRequest) -> Result<Manifest, PullError>;
 
-    /// One blob, its bytes streaming beside the reply as one message of
-    /// `req.size` bytes. A stream abandoned part-way is a blob that did not
-    /// arrive.
+    /// Pull one blob of an artifact, such as a layer, from its registry. Its
+    /// bytes stream beside the reply as one message of `req.size` bytes. A
+    /// stream abandoned part-way is a blob that did not arrive.
     async fn blob(&self, req: BlobRequest) -> Result<bin::Receiver, PullError>;
 
-    /// One leg of a key broker's handshake.
+    /// One step of the handshake with the key broker that releases an encrypted
+    /// artifact's key.
     async fn kbs(&self, req: KbsRequest) -> Result<KbsResponse, KbsError>;
 
-    /// One attempt at a webhook: whether to try again is the caller's.
+    /// Make one attempt to send a session-ended webhook to the consumer's
+    /// endpoint. Whether to try again is the caller's.
     async fn webhook(&self, req: WebhookRequest) -> Result<WebhookAnswer, WebhookError>;
 }

@@ -1,0 +1,30 @@
+# The boundary map, read off the crates: `cargo boundary-map` writes
+# `boundary.json`, and with `--view` a page to read it by.
+#
+# A workspace of its own: rust-analyzer's crates depend on crates the fleet's
+# binaries depend on too, and in one workspace their versions are chosen
+# together, so this tool could change what the binaries are built from.
+[package]
+name = "boundary-map"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syn = { version = "2", features = ["full", "visit"] }
+ra_ap_cfg = "=0.0.373"
+ra_ap_hir = "=0.0.373"
+ra_ap_intern = "=0.0.373"
+ra_ap_ide_db = "=0.0.373"
+ra_ap_load-cargo = "=0.0.373"
+ra_ap_project_model = "=0.0.373"
+ra_ap_syntax = "=0.0.373"
+ra_ap_vfs = "=0.0.373"
+
+[workspace]

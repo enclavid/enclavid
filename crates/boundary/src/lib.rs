@@ -181,9 +181,9 @@ impl<M, By> std::fmt::Debug for Reason<M, By> {
 /// ops.vouch(reason!(Covert::Bounded, bits(2 per round, by policy), "which parts the round wrote"))
 /// ```
 ///
-/// The width is discarded with the text; `cargo xtask covert-register` reads
-/// both off the source into the register of covert channels, which holds a
-/// width wider than nothing to naming who chooses it.
+/// The width is discarded with the text; `cargo boundary-map` reads both off
+/// the source into the boundary map, which holds a width wider than nothing to
+/// naming who chooses it.
 ///
 /// ```
 /// use enclavid_boundary::{Covert, reason};

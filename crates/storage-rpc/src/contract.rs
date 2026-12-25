@@ -17,8 +17,9 @@ use crate::{
     WriteResponse,
 };
 
-/// A session's record: its state, media and disclosures, one record per
-/// session. Method payloads are the [`session`](crate::session) DTOs.
+/// api keeps one record a session: its state, captures, disclosures and the
+/// notice of its webhook. Method payloads are the [`session`](crate::session)
+/// DTOs.
 ///
 /// `#[protocol]` writes what its serving end declares
 /// (`RemoteSessionStoreServes`) and how its server receives
@@ -28,16 +29,19 @@ use crate::{
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteSessionStore {
-    /// Batched typed read. Empty `req.fields` is a version probe; version 0 in
-    /// the response means no record goes by `record`.
+    /// Read fields of a session's record, with the record's version. Empty
+    /// `req.fields` is a version probe; version 0 in the response means no
+    /// record goes by `record`.
     async fn read(
         &self,
         record: RecordName,
         req: ReadRequest,
     ) -> Result<ReadResponse, SessionError>;
 
-    /// Atomic CAS write. `req.expected_version`: `None` = must-not-exist
-    /// (create), `Some(v)` = the record's version must equal `v`; otherwise
+    /// Write a session's record, only if its version is still the one api read,
+    /// or create it if there is none. `req.expected_version`: `None` =
+    /// must-not-exist (create), `Some(v)` = the record's version must equal `v`;
+    /// otherwise
     /// [`SessionError::VersionMismatch`]. A create carries its deadline in `req`,
     /// committed with the record; a `/reset` is a write too (`Op::Reset`), so it
     /// is version-checked like any other.
@@ -47,13 +51,16 @@ pub trait RemoteSessionStore {
         req: WriteRequest,
     ) -> Result<WriteResponse, SessionError>;
 
-    /// The caller's notices that are due by the store's clock, earliest first,
-    /// at most `req.max` of them. Each is held — not due — for `req.hold_secs`,
-    /// so no other take hands it out meanwhile.
+    /// Take the session-ended webhooks that are due, holding each so no other
+    /// take hands it out meanwhile. They are the caller's notices due by the
+    /// store's clock, earliest first, at most `req.max` of them, each held — not
+    /// due — for `req.hold_secs`.
     async fn take_notices(&self, req: TakeRequest) -> Result<TakeResponse, SessionError>;
 
-    /// Drop the caller's notice `notice` names, or make it due again, as `settle`
-    /// says — whether or not one is still kept under that name.
+    /// Drop a webhook's notice once it is delivered, or make it due again for the
+    /// next attempt. It drops the caller's notice `notice` names, or makes it
+    /// due again, as `settle` says — whether or not one is still kept under that
+    /// name.
     async fn settle_notice(
         &self,
         notice: NoticeName,
@@ -61,6 +68,9 @@ pub trait RemoteSessionStore {
     ) -> Result<Settled, SessionError>;
 }
 
+/// api keeps compiled code between sessions, sealed, so a composition is not
+/// compiled twice.
+///
 /// The L2 compiled-artifact (cwasm) cache — a blind opaque-blob KV under the
 /// names api derives, which the store derives again under the calling peer's own
 /// scope before it touches a blob.
@@ -75,15 +85,17 @@ pub trait RemoteSessionStore {
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteCache {
-    /// Keep the blob streaming beside the call under `blob`, in place of any
-    /// before it. It is in place only once all of it has arrived: a stream that
-    /// fails leaves what was there.
+    /// Keep compiled code under its name, in place of any before it. The blob
+    /// streams beside the call, and is in place only once all of it has
+    /// arrived: a stream that fails leaves what was there.
     async fn store(&self, blob: BlobName, body: CacheBlob) -> Result<Kept, CacheError>;
 
-    /// The blob under `blob`, streaming beside the reply, or `None`.
+    /// Get compiled code by its name, if it is kept. The blob under `blob`
+    /// streams beside the reply; `None` where none is kept.
     async fn load(&self, blob: BlobName) -> Result<Option<CacheBlob>, CacheError>;
 
-    /// Drop the blob under `blob`, if there is one.
+    /// Drop compiled code by its name. Where none is kept under `blob`, there is
+    /// nothing to drop.
     async fn remove(&self, blob: BlobName) -> Result<Dropped, CacheError>;
 }
 
