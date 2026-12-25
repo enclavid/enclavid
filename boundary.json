@@ -8587,7 +8587,7 @@
       "end": null,
       "file": "crates/api/src/endorsement.rs",
       "function": "build_attestor",
-      "holds": null,
+      "holds": "SnpAttestor",
       "kind": "Fresh",
       "on": [],
       "open": [
@@ -8608,7 +8608,7 @@
       "end": null,
       "file": "crates/api/src/endorsement.rs",
       "function": "build_attestor",
-      "holds": null,
+      "holds": "SnpAttestor",
       "kind": "NoPrincipal",
       "on": [],
       "open": [

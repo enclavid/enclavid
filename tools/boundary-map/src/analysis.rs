@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use ra_ap_cfg::{CfgAtom, CfgDiff};
 use ra_ap_hir::{
     AsAssocItem, AssocItem, AssocItemContainer, Crate, DisplayTarget, Function, HirDisplay, Impl,
     InFile, Module, ModuleDef, PathResolution, Semantics, Trait,
 };
 use ra_ap_ide_db::RootDatabase;
+use ra_ap_intern::Symbol;
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at};
-use ra_ap_project_model::{CargoConfig, CargoFeatures, RustLibSource};
+use ra_ap_project_model::{CargoConfig, CargoFeatures, CfgOverrides, RustLibSource};
 use ra_ap_syntax::{AstNode, SyntaxNode, ast, ast::HasName};
 use ra_ap_vfs::Vfs;
 
@@ -26,6 +28,33 @@ pub const FEATURES: &[&str] = &[
     "engine-compiler/worker",
     "engine-executor/worker",
 ];
+
+/// The crates read as the measured build compiles them, x86_64 Linux, on
+/// whatever machine reads them, so every machine writes one map. It is only
+/// what rust-analyzer takes to be true of `cfg`: nothing is built for Linux.
+fn as_measured() -> CfgOverrides {
+    let atom = |key: &str, value: &str| CfgAtom::KeyValue {
+        key: Symbol::intern(key),
+        value: Symbol::intern(value),
+    };
+    CfgOverrides {
+        global: CfgDiff::new(
+            vec![
+                atom("target_os", "linux"),
+                atom("target_env", "gnu"),
+                atom("target_vendor", "unknown"),
+                atom("target_arch", "x86_64"),
+            ],
+            vec![
+                atom("target_os", "macos"),
+                atom("target_env", ""),
+                atom("target_vendor", "apple"),
+                atom("target_arch", "aarch64"),
+            ],
+        ),
+        selective: Default::default(),
+    }
+}
 
 /// How many calls deep a closing's function is followed to a door.
 const DEPTH: usize = 8;
@@ -92,6 +121,7 @@ pub fn analyze(
             features: FEATURES.iter().map(|f| f.to_string()).collect(),
             no_default_features: false,
         },
+        cfg_overrides: as_measured(),
         ..Default::default()
     };
     let load_config = LoadCargoConfig {
