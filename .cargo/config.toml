@@ -3,3 +3,6 @@
 # `cargo xtask build-plugins <dir>` builds + componentizes + embeds every
 # plugin as it is published.
 xtask = "run --package xtask --"
+# `cargo boundary-map` writes `boundary.json`, and with `--view` a page to read
+# it by (see `tools/boundary-map`).
+boundary-map = "run --release --manifest-path tools/boundary-map/Cargo.toml --"

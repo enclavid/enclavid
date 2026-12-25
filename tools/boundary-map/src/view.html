@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>enclavid boundary map</title>
+<style>
+/* api as a column on the left, each other CVM on the right of its lane, and
+   between them the methods each lane carries, one arrow a method. A method
+   opens in place: what it carries each way, what each side asks of it, and how
+   each is closed. */
+:root {
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --sunk: #eef1f5;
+  --ink: #17202b;
+  --muted: #5a6575;
+  --faint: #8b95a3;
+  --line: #d8dde5;
+  --line-strong: #a9b3c1;
+  --accent: #0b6e86;
+  --accent-soft: #dff0f4;
+  --work: #1d7348;
+  --work-soft: #e1f2e8;
+  --argued: #3b4fae;
+  --argued-soft: #e6e9f8;
+  --risk: #b93e0f;
+  --risk-soft: #fae6dc;
+  --left: #806512;
+  --left-soft: #f8f0d6;
+  --cons: #2f6690;
+  --cons-soft: #e1edf6;
+  --coll: #7a3fa0;
+  --coll-soft: #f2e8f8;
+  --alone: #8a5a00;
+  --alone-soft: #faefd9;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 6px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e131a;
+    --panel: #151c25;
+    --sunk: #111821;
+    --ink: #e3e8ef;
+    --muted: #9aa5b4;
+    --faint: #6d7888;
+    --line: #253041;
+    --line-strong: #46546a;
+    --accent: #45b9d3;
+    --accent-soft: #0f2b34;
+    --work: #5cc893;
+    --work-soft: #11281c;
+    --argued: #95a6ff;
+    --argued-soft: #1a2040;
+    --risk: #ff9063;
+    --risk-soft: #331a10;
+    --left: #e2bd55;
+    --left-soft: #2c2410;
+    --cons: #7fb6e0;
+    --cons-soft: #12263a;
+    --coll: #d7a6f2;
+    --coll-soft: #2b1838;
+    --alone: #f0b45a;
+    --alone-soft: #2f2210;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e131a;
+  --panel: #151c25;
+  --sunk: #111821;
+  --ink: #e3e8ef;
+  --muted: #9aa5b4;
+  --faint: #6d7888;
+  --line: #253041;
+  --line-strong: #46546a;
+  --accent: #45b9d3;
+  --accent-soft: #0f2b34;
+  --work: #5cc893;
+  --work-soft: #11281c;
+  --argued: #95a6ff;
+  --argued-soft: #1a2040;
+  --risk: #ff9063;
+  --risk-soft: #331a10;
+  --left: #e2bd55;
+  --left-soft: #2c2410;
+  --cons: #7fb6e0;
+  --cons-soft: #12263a;
+  --coll: #d7a6f2;
+  --coll-soft: #2b1838;
+  --alone: #f0b45a;
+  --alone-soft: #2f2210;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 10;
+  background: var(--panel);
+}
+a { color: var(--accent); text-underline-offset: 2px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
+code { background: var(--sunk); padding: 0 0.25em; border-radius: 3px; }
+h1, h2, h5, h6 { font-weight: 600; text-wrap: balance; margin: 0; }
+p { margin: 0 0 0.6em; }
+p:last-child { margin-bottom: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+summary { cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+
+.wrap {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.top {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 5;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.top .wrap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding-block: 12px; }
+.top h1 { font-size: 21px; }
+.top .commit { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+
+main { padding-block: 18px 56px; display: grid; gap: 18px; }
+.lede { color: var(--muted); max-width: 88ch; font-size: 15px; margin: 0; }
+.lede strong { color: var(--ink); font-weight: 500; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+
+/* The fleet */
+.fleet { padding: 14px 16px 16px; border-style: dashed; border-color: var(--line-strong); }
+.host-line { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 12px; }
+.host-line b { font-size: 15px; color: var(--muted); }
+.host-line span { color: var(--faint); font-size: 12.5px; }
+.grid { display: grid; grid-template-columns: 150px minmax(0, 1fr) 170px; column-gap: 22px; row-gap: 16px; }
+.node {
+  background: var(--panel); border: 1.5px solid var(--line-strong); border-radius: 10px;
+  padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.node .name { font-size: 19px; font-weight: 600; }
+.node .sub { color: var(--muted); font-size: 12px; }
+.node.bus { grid-column: 1; justify-content: flex-start; padding-top: 18px; border-width: 2px; }
+.node.peer { grid-column: 3; }
+.lane { grid-column: 2; min-width: 0; display: grid; gap: 2px; }
+.cap { font-size: 12.5px; color: var(--muted); padding: 2px 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.cap:not(:first-child) { margin-top: 10px; }
+.cap .proto { font-family: var(--font-mono); color: var(--ink); font-size: 12px; }
+.cap .inside { font-style: italic; }
+
+/* One method: an arrow from the side that calls */
+.mrow { border-radius: var(--radius); }
+.mrow > summary { position: relative; padding: 6px 10px 15px; border-radius: var(--radius); }
+.mrow > summary:hover { background: var(--sunk); }
+.mrow[open] > summary { background: var(--accent-soft); }
+.mrow > summary::after {
+  content: ""; position: absolute; left: -22px; right: -22px; bottom: 7px;
+  border-bottom: 2px solid var(--line-strong);
+}
+.mrow[open] > summary::after, .mrow > summary:hover::after { border-bottom-color: var(--accent); }
+.mrow .dot { position: absolute; bottom: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); z-index: 1; }
+.mrow .tip { position: absolute; bottom: 2px; width: 0; height: 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; z-index: 1; }
+.mrow.right .dot { left: -24px; }
+.mrow.right .tip { right: -24px; border-left: 11px solid var(--line-strong); }
+.mrow.left .dot { right: -24px; }
+.mrow.left .tip { left: -24px; border-right: 11px solid var(--line-strong); }
+.mrow[open] .tip, .mrow > summary:hover .tip { border-left-color: var(--accent); border-right-color: var(--accent); }
+.mrow.right[open] .tip, .mrow.right > summary:hover .tip { border-right-color: transparent; }
+.mrow.left[open] .tip, .mrow.left > summary:hover .tip { border-left-color: transparent; }
+.mhead { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.mname { font-family: var(--font-mono); font-weight: 600; font-size: 13.5px; }
+.mpurpose { color: var(--muted); font-size: 13.5px; flex: 1 1 320px; min-width: 0; }
+.mrisks { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.rchip { font-size: 11.5px; font-weight: 500; color: var(--risk); background: var(--risk-soft); border: 1px solid color-mix(in srgb, var(--risk) 45%, transparent); border-radius: 10px; padding: 0 8px; white-space: nowrap; }
+.rchip.lk-policy { color: var(--coll); background: var(--coll-soft); border-color: color-mix(in srgb, var(--coll) 40%, transparent); }
+.rchip.lk-consumer { color: var(--cons); background: var(--cons-soft); border-color: color-mix(in srgb, var(--cons) 35%, transparent); }
+.lbadge { font-size: 11.5px; font-weight: 600; border-radius: 10px; padding: 0 8px; white-space: nowrap; border: 1px solid transparent; }
+.lbadge.policy { color: var(--coll); background: var(--coll-soft); border: 1px dashed var(--coll); }
+.lbadge.consumer { color: var(--cons); background: var(--cons-soft); border-color: color-mix(in srgb, var(--cons) 35%, transparent); }
+.lbadge.host { color: var(--muted); background: var(--sunk); border-color: var(--line-strong); }
+.lbadge.alone { color: var(--alone); background: var(--alone-soft); border-color: color-mix(in srgb, var(--alone) 40%, transparent); }
+.cpill.risky.lk-policy { border-color: var(--coll); background: var(--coll-soft); color: var(--coll); }
+.cpill.risky.lk-consumer { border-color: var(--cons); background: var(--cons-soft); color: var(--cons); }
+.risk-line.lk-policy { color: var(--coll); }
+.risk-line.lk-consumer { color: var(--cons); }
+.closing.k-Risk.lk-policy { border-left-color: var(--coll); }
+.closing.k-Risk.lk-consumer { border-left-color: var(--cons); }
+.closing.k-Risk.lk-policy .plain b, .closing .who-risk.lk-policy { color: var(--coll); }
+.closing.k-Risk.lk-consumer .plain b, .closing .who-risk.lk-consumer { color: var(--cons); }
+
+/* Totals */
+.totals { padding: 16px 18px; }
+.totals h2 { font-size: 20px; }
+.trows { display: grid; margin-top: 4px; }
+.trow { display: grid; grid-template-columns: minmax(240px, max-content) minmax(0, 1fr) minmax(0, 1fr) max-content; gap: 4px 16px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
+.trow .tdesc { color: var(--muted); font-size: 13px; }
+.trow .tper { font-size: 12.5px; }
+.trow .tex { white-space: nowrap; }
+.trow .tex b { font-size: 15px; }
+.trow .tex span { color: var(--muted); font-size: 12.5px; }
+.trow.outside { opacity: 0.85; }
+@media (max-width: 960px) { .trow { grid-template-columns: minmax(0, 1fr); } }
+.outside-head { margin-top: 14px; padding-top: 10px; border-top: 2px dashed var(--line-strong); display: grid; gap: 2px; }
+.outside-head b { font-size: 15px; font-weight: 600; color: var(--muted); }
+.outside-head span { color: var(--muted); font-size: 12.5px; max-width: 92ch; }
+.tmore { margin-top: 10px; }
+.tmore > summary { color: var(--accent); font-size: 13.5px; }
+.tex-body { padding: 8px 0 0; display: grid; gap: 12px; font-size: 13px; }
+.tex-body ul, .tmore > ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.tex-body li, .tmore li { margin-bottom: 3px; }
+.tterms .scroll { margin-top: 4px; }
+.tterms table { border-collapse: collapse; width: auto; font-size: 12.5px; }
+.tterms td { padding: 2px 16px 2px 0; border-bottom: 1px dashed var(--line); vertical-align: top; }
+.tterms td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tsub { display: grid; gap: 4px; padding: 0 0 10px 14px; margin-left: 6px; border-left: 3px solid var(--alone-soft); }
+.tsrow { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) max-content; gap: 2px 16px; font-size: 13px; align-items: baseline; }
+@media (max-width: 960px) { .tsrow { grid-template-columns: minmax(0, 1fr); } }
+.leak { font-size: 13px; }
+
+@media (max-width: 760px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .node.bus, .node.peer, .lane { grid-column: 1; grid-row: auto !important; }
+  .node.bus { padding-top: 12px; }
+  .mrow > summary::after { left: 0; right: 0; }
+  .mrow.right .dot { left: -2px; } .mrow.right .tip { right: -2px; }
+  .mrow.left .dot { right: -2px; } .mrow.left .tip { left: -2px; }
+}
+
+/* A method opened */
+.drill { padding: 10px 10px 16px; display: grid; gap: 14px; border-left: 2px solid var(--accent); margin: 2px 0 10px 6px; }
+.dpurpose { font-size: 14.5px; max-width: 82ch; }
+.dcontract { color: var(--muted); font-size: 13px; max-width: 82ch; display: grid; gap: 4px; }
+.leg { border-top: 3px solid var(--line-strong); padding-top: 10px; }
+.leg.response { border-top-style: dashed; }
+.leg h5 { font-size: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.leg h5 .kind { font-weight: 500; font-size: 11.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.leg h5 .arr { color: var(--accent); }
+.carries { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.carries li { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 2px 12px; font-size: 13px; }
+.carries .tn { font-family: var(--font-mono); font-weight: 500; overflow-wrap: anywhere; }
+.carries .td { color: var(--muted); }
+@media (max-width: 640px) { .carries li { grid-template-columns: minmax(0, 1fr); } }
+.side { margin-top: 12px; }
+.side h6 { font-size: 14.5px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.side h6 .role { font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; }
+.side h6 .what { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+
+.concern { border: 1px solid var(--line); border-radius: var(--radius); margin-top: 8px; background: var(--panel); scroll-margin-top: 80px; }
+.concern[open] { border-color: var(--line-strong); }
+.concern > summary { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 12px; padding: 10px 12px; }
+.concern > summary:hover { background: var(--sunk); }
+.cpill {
+  align-self: start; justify-self: start;
+  font-family: var(--font-mono); font-weight: 500; font-size: 13px;
+  padding: 2px 9px; border-radius: 12px; background: var(--panel); border: 1.2px solid var(--line-strong);
+}
+.cpill.risky { border-color: var(--risk); background: var(--risk-soft); color: var(--risk); }
+.qtext { font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; align-items: center; }
+.chips-label { font-size: 11.5px; color: var(--muted); }
+.chips-label:not(:first-child) { margin-left: 8px; }
+.risk-line { color: var(--risk); font-size: 12.5px; font-weight: 500; margin-top: 4px; }
+.concern .more { color: var(--accent); font-size: 12.5px; margin-top: 4px; }
+.concern[open] .more { display: none; }
+.concern .resolve { padding: 2px 12px 14px 116px; display: grid; gap: 14px; }
+@media (max-width: 640px) {
+  .concern > summary { grid-template-columns: minmax(0, 1fr); }
+  .concern .resolve { padding-left: 12px; }
+}
+.entry { display: grid; gap: 7px; }
+.entry + .entry { border-top: 1px solid var(--line); padding-top: 12px; }
+.ety { font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere; }
+.ety .also { font-weight: 400; color: var(--faint); font-size: 12px; }
+.note { color: var(--muted); font-size: 13px; max-width: 78ch; }
+.nosite { color: var(--muted); font-size: 13px; font-style: italic; }
+.closing { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; display: grid; gap: 4px; max-width: 88ch; }
+.closing.k-Work { border-left-color: var(--work); }
+.closing.k-Argued { border-left-color: var(--argued); }
+.closing.k-Risk { border-left-color: var(--risk); }
+.closing .where { font-size: 13px; font-weight: 500; }
+.closing .where a { font-weight: 400; font-size: 12.5px; }
+.closing .codeline code { font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; display: inline-block; padding: 1px 6px; }
+.closing .kind { font-size: 12.5px; color: var(--faint); }
+.closing .plain { font-size: 13.5px; }
+.closing .plain b { font-weight: 600; }
+.closing.k-Risk .plain b { color: var(--risk); }
+.closing .who-risk { color: var(--risk); font-size: 13px; font-weight: 500; }
+.closing .why { font-size: 13.5px; }
+.closing .tie { font-size: 12px; color: var(--faint); }
+.w { font-family: var(--font-mono); font-size: 12px; color: var(--ink); background: var(--sunk); padding: 0 5px; border-radius: 3px; white-space: nowrap; }
+.chip {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.35;
+  padding: 1px 7px; border-radius: 4px; border: 1px solid transparent; white-space: nowrap;
+}
+.chip.k-Work { background: var(--work-soft); color: var(--work); }
+.chip.k-Argued { background: var(--argued-soft); color: var(--argued); }
+.chip.k-Risk { background: var(--risk-soft); color: var(--risk); border-color: color-mix(in srgb, var(--risk) 45%, transparent); font-weight: 500; }
+.chip.k-Left { background: var(--left-soft); color: var(--left); border: 1px dashed var(--left); }
+
+.untied { margin-top: 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.untied > summary { padding: 8px 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.untied > summary:hover { background: var(--sunk); }
+.untied > summary b { color: var(--ink); font-weight: 500; }
+.untied .body { padding: 4px 12px 12px; display: grid; gap: 12px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 12.5px; align-items: center; margin-top: 12px; }
+.legend .sample { display: inline-block; vertical-align: middle; margin-right: 6px; position: relative; width: 44px; height: 12px; }
+.legend .sample::after { content: ""; position: absolute; left: 6px; right: 6px; top: 5px; border-bottom: 2px solid var(--line-strong); }
+.legend .sample .dot { position: absolute; left: 0; top: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+.legend .sample .tip { position: absolute; right: 0; top: 0; width: 0; height: 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; border-left: 11px solid var(--line-strong); }
+.howto { background: var(--sunk); border-radius: var(--radius); padding: 10px 14px; display: grid; gap: 5px; max-width: 96ch; font-size: 13.5px; margin-top: 12px; }
+.howto b { font-weight: 600; }
+
+/* Below */
+.more-sections { display: grid; gap: 12px; }
+.more-sections > details { padding: 14px 18px; }
+.more-sections > details > summary { font-weight: 600; font-size: 17px; }
+.more-sections > details > summary .n { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
+.more-sections .inner { margin-top: 10px; }
+.sub-note { color: var(--muted); font-size: 13px; margin-bottom: 10px; max-width: 80ch; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; }
+.channels { min-width: 860px; font-size: 13px; }
+.channels th, .channels td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; text-align: left; }
+.channels thead th { font-weight: 500; font-size: 12px; color: var(--muted); }
+.channels td:first-child { font-weight: 500; min-width: 200px; }
+.unplaced { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.unplaced li { display: grid; gap: 2px; font-size: 13.5px; max-width: 90ch; }
+.unplaced .at { font-size: 12px; color: var(--muted); }
+.logs details { border-top: 1px solid var(--line); padding: 8px 0; }
+.logs details summary { font-weight: 600; font-size: 15px; }
+.logs details summary .n { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
+.logline { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 2px 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.logline:last-child { border-bottom: none; }
+.lvl { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.lvl.error, .lvl.fatal { color: var(--risk); }
+.lvl.warn { color: var(--left); }
+.logline .fmt { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.logline .at { font-size: 12px; color: var(--muted); }
+.logline .why { font-size: 12.5px; color: var(--muted); }
+.logline ul { margin: 2px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); }
+.error-box { padding: 16px 18px; border-left: 3px solid var(--risk); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>enclavid boundary map</h1>
+    <span class="commit" id="commit"></span>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="failed" class="card error-box" hidden></div>
+
+  <p class="lede">The CVMs, and the methods they call on each other. Each arrow is one method, from the side with the dot; it sends a request and gets a response back. <strong>Open a method</strong> to see what it carries each way, which questions each side asks about it, how each is closed, and who takes which risk.</p>
+
+  <div class="card totals" id="totals"></div>
+
+  <div class="card fleet">
+    <div class="host-line"><b>the host</b><span>runs every CVM, carries every call, and keeps the storage volume</span></div>
+    <div class="grid" id="grid"></div>
+    <div class="legend" id="legend"></div>
+    <div class="howto">
+      <div><b>Each method is read one direction at a time. </b>The request goes from the caller to the other side, the response comes back.</div>
+      <div><b>Each side asks its own questions: </b>the sender about what it lets out, the receiver about what it lets in. The code cannot use a value until every question on it is closed; the compiler checks this.</div>
+      <div><b>A side closes its questions </b>in its end's declaration, once for a type or for every type, or in its own code. A closing names a kind from a fixed list and gives its reason. An accepted risk is a closing too, and the side that asks takes it.</div>
+    </div>
+  </div>
+
+  <div class="more-sections">
+    <details class="card" id="unplaced"></details>
+    <details class="card" id="side"></details>
+    <details class="card logs" id="logs"></details>
+  </div>
+</main>
+
+<script id="data" type="application/json">"__DATA__"</script>
+<script>
+(function () {
+  "use strict";
+
+  const DATA = JSON.parse(document.getElementById("data").textContent);
+  const M = DATA.model;
+  const C = M.covert;
+  const LINK = `${DATA.repository}/blob/${DATA.commit || "main"}/`;
+  const OUT = M.concerns.filter((c) => c.outbound).map((c) => c.name);
+  const IN = M.concerns.filter((c) => c.inbound).map((c) => c.name);
+
+  // Each concern as one plain question, by the side that asks it.
+  const QUESTION = {
+    "AuthN:out": "Can anyone but the intended reader read it?",
+    "AuthN:in": "Could it be forged or swapped on the way?",
+    "AuthZ:out": "May the receiver have it?",
+    "AuthZ:in": "May the sender ask for this?",
+    "Replay:in": "Could the store hand back an old version?",
+    "Asserted:in": "Is it only the peer's word, made by the consumer's code?",
+    "Covert:out": "Could its size, count or timing tell the host something?",
+  };
+  const CLASS_WORDS = { Work: "work done on the value", Argued: "argued", Risk: "accepted risk" };
+  // Each kind in plain words, by the side that answers with it.
+  const PLAIN = {
+    "AuthN:Verified:in": "Checked: a seal, a signature or a digest proves who made it.",
+    "AuthN:Verified:out": "Sealed under a key the receiver cannot hold, so it cannot read it.",
+    "AuthN:Identified:in": "The channel is pinned to one image; only it could have sent this.",
+    "AuthN:Identified:out": "The channel is pinned to one image; only it can read this.",
+    "AuthN:SelfProduced:in": "This side's own value, read back; nobody else made it.",
+    "AuthN:Indifferent:in": "Who sent it does not matter: any value is safe to act on.",
+    "AuthN:Indifferent:out": "Anyone may read it: it is public, or the reader's own.",
+    "AuthZ:Matched:in": "Checked: the requester is compared with the owner.",
+    "AuthZ:Matched:out": "It goes to the party it belongs to.",
+    "AuthZ:Scoped:in": "Its name is derived from the requester, so it reaches only its own.",
+    "AuthZ:Scoped:out": "Its name is derived from the receiver, so it gets only its own.",
+    "AuthZ:NoSecret:in": "Nothing to guard: the answer tells the requester only what it holds already.",
+    "AuthZ:NoSecret:out": "The receiver learns nothing new: it sent this, or holds it already.",
+    "AuthZ:NoPrincipal:in": "Nobody to authorize: it answers this side's own call.",
+    "AuthZ:NoPrincipal:out": "Nobody to authorize on this path.",
+    "Replay:Fresh:in": "Checked: a version, a counter or a nonce shows it is the latest.",
+    "Replay:Idempotent:in": "An old value acts the same as the latest.",
+    "Replay:Harmless:in": "An old value costs only time or a retry, never secrecy or integrity.",
+    "Asserted:ReDerived:in": "This side works it out again itself.",
+    "Asserted:Bound:in": "Checked against what another party established: a digest, the applicant's echo.",
+    "Asserted:Bounded:in": "Any value is harmless: a small fixed set.",
+    "Asserted:Contained:in": "It goes back only to the code that made it, or to the applicant, who sees it all.",
+    "Covert:Transformed:out": "Made the same size and shape whatever it holds: padded, in a fixed order.",
+    "Covert:Bounded:out": "A small fixed set of values: a few bits at most, as the width says.",
+    "Covert:NotChosen:out": "Nobody with something to leak chose it: a random id or a constant.",
+    "Covert:AlreadyHeld:out": "The host knows it already, by a path it controls.",
+  };
+  // Who chooses what a covert channel carries, worst first: a colluding
+  // policy can carry what it knows of the applicant, a consumer its own data.
+  const BY_ORDER = ["policy", "consumer", "host"];
+  const TOTAL_ORDER = ["alone", "consumer", "host", "policy"];
+  const WRAPPERS = new Set(["Option", "Vec", "Box", "Arc", "Result", "B", "Padded", "PhantomData"]);
+  const S = { ends: new Map(), protocols: new Map(), kinds: new Map(), channels: [] };
+
+  // ---------------------------------------------------------------- helpers
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "html") el.innerHTML = v;
+      else if (k === "style") el.setAttribute("style", v);
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false) continue;
+      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+  function inline(text) {
+    let out = esc(text);
+    out = out.replace(/\[(`[^`]+`)\]\([^)]*\)/g, "$1").replace(/\[(`[^`]+`)\]/g, "$1");
+    out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return out;
+  }
+  function prose(text) {
+    if (!text) return "";
+    return text.split(/\n\s*\n/).map((para) => {
+      const lines = para.split("\n");
+      if (/^\s*[*-]\s+/.test(lines[0])) {
+        const items = [];
+        for (const line of lines) {
+          if (/^\s*[*-]\s+/.test(line)) items.push(line.replace(/^\s*[*-]\s+/, ""));
+          else if (items.length) items[items.length - 1] += " " + line.trim();
+        }
+        return "<ul>" + items.map((i) => "<li>" + inline(i) + "</li>").join("") + "</ul>";
+      }
+      return "<p>" + inline(lines.map((l) => l.trim()).join(" ")) + "</p>";
+    }).join("");
+  }
+  function firstPara(text) {
+    return (text || "").split(/\n\s*\n/)[0].split("\n").map((l) => l.trim()).join(" ");
+  }
+  function sentences(text) {
+    return firstPara(text).match(/[^.!?]+(?:[.!?]+(?=\s+[A-Z`*(]|\s*$)|$)/g) || [];
+  }
+  // A kind's meaning in one sentence, for the side it is asked on.
+  function meaning(concern, kind, side) {
+    const k = S.kinds.get(`${concern}::${kind}`);
+    if (!k) return "";
+    const all = sentences(k.doc).map((x) => x.trim());
+    if (side === "out") {
+      const out = all.find((x) => x.startsWith("Outbound"));
+      if (out) return out.replace(/^Outbound,\s*/, "").replace(/^./, (c) => c.toUpperCase());
+    }
+    return all.filter((x) => !x.startsWith("Outbound"))[0] || all[0] || "";
+  }
+  function plain(concern, kind, side) {
+    if (kind === "AcceptedRisk") return "No answer fits: a risk taken, and the reason says what limits it.";
+    return PLAIN[`${concern}:${kind}:${side}`] || PLAIN[`${concern}:${kind}:in`] || "";
+  }
+  function bare(ty) {
+    return String(ty).replace(/\b[a-z_][a-z0-9_]*::/g, "");
+  }
+  function codeLink(file, line, label) {
+    const text = label || `${file.replace(/^crates\//, "")}:${line}`;
+    return h("a", { href: `${LINK}${file}#L${line}`, target: "_blank", rel: "noopener" }, text);
+  }
+  function bitsPer(bits, per) {
+    return `${bits} ${bits === 1 ? "bit" : "bits"} per ${per}`;
+  }
+  function width(w) {
+    return w ? bitsPer(Number(w.bits), w.per) : "";
+  }
+  function roleOrder(role) {
+    const i = M.roles.findIndex((r) => r.id === role);
+    return i < 0 ? 99 : i;
+  }
+  function chip(cls, label) {
+    return h("span", { class: `chip k-${cls}` }, label);
+  }
+  // Who chooses what a covert channel carries, as the register names it.
+  function badgeText(by) {
+    const c = C.classes[by];
+    return c.inside_threat_model ? c.title : `${c.title} · outside the threat model`;
+  }
+  function badge(by) {
+    return h("span", { class: `lbadge ${by}` }, badgeText(by));
+  }
+  function worst(widths) {
+    return BY_ORDER.find((k) => widths.some((w) => w.by === k)) || null;
+  }
+  // A risk taken on a covert channel is in the color of who chooses what it
+  // carries.
+  function riskClass(concern, w) {
+    return concern === "Covert" && w && w.by ? w.by : "risk";
+  }
+  function leakLine(w) {
+    return h("div", { class: "leak" }, badge(w.by), ` up to ${width(w)}: ${C.classes[w.by].text}.`);
+  }
+
+  // ---------------------------------------------------------------- model
+  function index() {
+    for (const e of M.ends) S.ends.set(e.id, e);
+    for (const p of M.protocols) S.protocols.set(p.name, p);
+    for (const c of M.concerns) for (const k of c.kinds) S.kinds.set(`${c.name}::${k.name}`, k);
+    const byPair = new Map();
+    for (const leg of M.legs) {
+      const a = S.ends.get(leg.caller);
+      const b = S.ends.get(leg.server);
+      const roles = [a.role, b.role].sort((x, y) => roleOrder(x) - roleOrder(y));
+      const key = roles.join("-");
+      if (!byPair.has(key)) byPair.set(key, { key, roles, legs: [] });
+      byPair.get(key).legs.push(leg);
+    }
+    S.channels = [...byPair.values()].sort((x, y) => roleOrder(x.roles[1]) - roleOrder(y.roles[1]));
+    for (const c of S.channels) build(c);
+  }
+
+  // A channel's methods, grouped by the side that calls them, each with what
+  // it carries each way, the questions each side asks of it, and how they
+  // close.
+  function build(c) {
+    const groups = new Map();
+    for (const leg of c.legs) {
+      const caller = S.ends.get(leg.caller);
+      const server = S.ends.get(leg.server);
+      if (!groups.has(caller.id)) groups.set(caller.id, { caller, server, legs: [], methods: [] });
+      const g = groups.get(caller.id);
+      g.legs.push(leg);
+      const proto = S.protocols.get(leg.protocol);
+      for (const lm of leg.methods) {
+        const m = proto.methods.find((x) => x.name === lm.name);
+        const mm = { proto, m, caller, server, legs: {}, risks: new Map() };
+        for (const arrow of ["request", "response"]) {
+          const a = lm[arrow];
+          const sender = arrow === "request" ? caller : server;
+          const receiver = arrow === "request" ? server : caller;
+          const on = (end, direction) => M.sites.filter((x) => x.end === end.id && x.direction === direction
+            && x.on.some((o) => o.protocol === proto.name && o.method === m.name && o.arrow === arrow));
+          const senderCross = sender.crossings.filter((x) => x.direction === "out" && a.sender.includes(x.ty));
+          const receiverCross = receiver.crossings.filter((x) => x.direction === "in" && a.receiver.includes(x.ty));
+          const way = {
+            from: sender.role, to: receiver.role, sender, receiver,
+            types: [...new Set([...senderCross, ...receiverCross].map((x) => bare(x.ty)))],
+          };
+          way.senderRows = OUT.map((q) => question(q, "out", sender, senderCross, on(sender, "out"))).filter(Boolean);
+          way.receiverRows = IN.map((q) => question(q, "in", receiver, receiverCross, on(receiver, "in"))).filter(Boolean);
+          for (const row of [...way.senderRows, ...way.receiverRows]) {
+            for (const cls of row.riskClasses) {
+              const k = `${row.end.role}|${cls}`;
+              mm.risks.set(k, (mm.risks.get(k) || 0) + 1);
+            }
+          }
+          mm.legs[arrow] = way;
+        }
+        g.methods.push(mm);
+      }
+    }
+    c.groups = [...groups.values()].sort((a, b) => (a.caller.role === c.roles[0] ? 0 : 1) - (b.caller.role === c.roles[0] ? 0 : 1));
+    for (const g of c.groups) {
+      g.inside = c.groups.filter((o) => o !== g && o.caller.id === g.server.id)
+        .flatMap((o) => o.methods.filter(({ m }) => m.args.some((a) => a.capability)).map(({ m }) => m.name));
+    }
+    const endIds = new Set(c.legs.flatMap((l) => [l.caller, l.server]));
+    c.untied = M.sites.filter((x) => x.end && endIds.has(x.end) && !x.on.length);
+  }
+
+  // One question an end asks about the values on one way, and how it closes it.
+  function question(concern, side, end, crossings0, sites0) {
+    const crossings = crossings0.filter((x) => x.opens.includes(concern));
+    if (!crossings.length) return null;
+    const groups = new Map();
+    const left = [];
+    for (const x of crossings) {
+      const a = x.answers.find((y) => y.concern === concern);
+      if (!a) { left.push(x); continue; }
+      const key = `${a.kind}${a.every_type ? ":every" : ""}`;
+      if (!groups.has(key)) groups.set(key, { kind: a.kind, cls: a.class, every: a.every_type, items: [] });
+      groups.get(key).items.push({ ty: x.ty, reason: a.reason, line: a.line, width: a.width });
+    }
+    const sites = sites0.filter((x) => x.concern === concern);
+    const declared = [...groups.values()].flatMap((g) => g.items.map((i) => ({ cls: g.cls, width: i.width })));
+    const all = [...declared, ...sites.map((x) => ({ cls: x.class, width: x.width }))];
+    const riskClasses = all.filter((x) => x.cls === "Risk").map((x) => riskClass(concern, x.width));
+    const widths = all.map((x) => x.width).filter((w) => w && w.by);
+    const riskCls = riskClasses.length && riskClasses.every((k) => k === riskClasses[0]) ? riskClasses[0] : "risk";
+    return { concern, side, end, crossings, groups: [...groups.values()], left, sites, riskClasses, riskCls, widths };
+  }
+
+  // ---------------------------------------------------------------- the fleet
+  function renderFleet() {
+    const grid = document.getElementById("grid");
+    const hub = S.channels.length ? S.channels[0].roles[0] : "api";
+    const kids = [h("div", { class: "node bus", style: `grid-row: 1 / span ${S.channels.length}` },
+      h("div", { class: "name" }, hub), h("div", { class: "sub" }, "starts every call"))];
+    S.channels.forEach((c, ci) => {
+      const lane = h("div", { class: "lane", style: `grid-row: ${ci + 1}` });
+      c.groups.forEach((g) => {
+        const protos = g.legs.map((l) => S.protocols.get(l.protocol));
+        lane.append(h("div", { class: "cap" },
+          h("span", null, `${g.caller.role} calls ${g.server.role}`),
+          protos.map((p) => [h("span", { class: "proto" }, p.name), p.summary ? h("span", { html: `· ${inline(p.summary)}` }) : null]),
+          g.inside.length ? h("span", { class: "inside" }, `only inside ${g.server.role}'s ${g.inside.join(", ")}`) : null));
+        for (const mm of g.methods) lane.append(methodRow(c, mm, g));
+      });
+      if (c.untied.length) lane.append(untiedBlock(c));
+      kids.push(lane);
+      kids.push(h("div", { class: "node peer", style: `grid-row: ${ci + 1}` },
+        h("div", { class: "name" }, c.roles[1]), h("div", { class: "sub" }, "CVM")));
+    });
+    grid.replaceChildren(...kids);
+
+    const drawn = new Set(S.channels.flatMap((c) => c.roles));
+    const missing = M.roles.map((r) => r.id).filter((r) => r !== "shared" && !drawn.has(r));
+    document.getElementById("legend").replaceChildren(
+      h("span", null, h("span", { class: "sample" }, h("span", { class: "dot" }), h("span", { class: "tip" })), "a method: the side with the dot calls it, the arrow points at the side that answers"),
+      h("span", null, h("span", { class: "rchip" }, "risk: api"), " a risk taken in this method, by the side named"),
+      h("span", null, BY_ORDER.filter((k) => C.classes[k]).map((k) => [badge(k), " "]), "what a covert channel in this method can carry to the host, by who chooses its value"),
+      missing.length ? h("span", null, "Not drawn: ", missing.map((r, i) => [i ? ", " : "", h("span", { class: "mono" }, r)]), ", which declare no end of a leg.") : null);
+  }
+
+  function methodRow(c, mm, g) {
+    const dir = mm.caller.role === c.roles[0] ? "right" : "left";
+    const chips = [...mm.risks.entries()].map(([k, n]) => {
+      const [role, cls] = k.split("|");
+      const on = cls === "risk" ? "" : `, on a covert channel: ${badgeText(cls)}`;
+      return h("span", { class: cls === "risk" ? "rchip" : `rchip lk-${cls}`, title: `${role} takes ${n === 1 ? "a risk" : `${n} risks`} in this method${on}` }, `risk: ${role}`);
+    });
+    const widths = Object.values(mm.legs).flatMap((way) => [...way.senderRows, ...way.receiverRows]).flatMap((r) => r.widths);
+    const top = worst(widths);
+    if (top && top !== "host") {
+      chips.push(h("span", { class: `lbadge ${top}`, title: widths.map(width).join("; ") }, badgeText(top)));
+    }
+    const row = h("details", { class: `mrow ${dir}`, id: `m-${c.key}-${mm.proto.name}-${mm.m.name}` },
+      h("summary", null,
+        h("span", { class: "dot" }), h("span", { class: "tip" }),
+        h("div", { class: "mhead" },
+          h("span", { class: "mname" }, mm.m.name),
+          h("span", { class: "mpurpose", html: inline(mm.m.summary || "No description in the code.") }),
+          chips.length ? h("span", { class: "mrisks" }, chips) : null)));
+    // Built on first open: most methods are never opened.
+    row.addEventListener("toggle", () => {
+      if (row.open && !row.dataset.built) {
+        row.dataset.built = "1";
+        row.append(drill(mm));
+      }
+    });
+    return row;
+  }
+
+  // A doc without its first sentence, which the map shows apart.
+  function afterSummary(summary, doc) {
+    const paras = (doc || "").trim().split(/\n\s*\n/).map((p) => p.split("\n").map((l) => l.trim()).join(" "));
+    if (summary && paras[0].startsWith(summary)) paras[0] = paras[0].slice(summary.length).trim();
+    return paras.filter(Boolean).join("\n\n");
+  }
+
+  function drill(mm) {
+    const endNames = M.ends.map((e) => e.name);
+    const more = afterSummary(mm.m.summary, mm.m.doc);
+    return h("div", { class: "drill" },
+      h("div", { class: "dpurpose", html: inline(mm.m.summary || "No description in the code.") }),
+      h("div", { class: "dcontract" },
+        more ? h("div", { html: prose(more) }) : null,
+        h("div", null, codeLink(mm.proto.file, mm.m.line, "the contract in the code"))),
+      wayBlock(mm, "request", endNames),
+      wayBlock(mm, "response", endNames));
+  }
+
+  function wayBlock(mm, arrow, endNames) {
+    const way = mm.legs[arrow];
+    const named = [];
+    for (const ty of way.types) {
+      const n = ty.split(/[^A-Za-z0-9_]+/).find((w) => /^[A-Z]/.test(w) && !WRAPPERS.has(w) && !endNames.includes(w));
+      if (n && !named.some((x) => x.ty === ty)) named.push({ ty, n });
+    }
+    return h("div", { class: `leg ${arrow}` },
+      h("h5", null, h("span", { class: "kind" }, arrow === "request" ? "Request" : "Response"), way.from, h("span", { class: "arr" }, "→"), way.to),
+      h("ul", { class: "carries" }, named.map(({ ty, n }) => {
+        const t = M.types[n];
+        return h("li", null,
+          h("span", { class: "tn" }, t ? codeLink(t.file, t.line, ty) : ty),
+          h("span", { class: "td", html: t ? inline(t.summary) : "No description in the code." }));
+      })),
+      h("div", { class: "side" },
+        h("h6", null, "Before it leaves ", h("span", { class: "role" }, way.from), h("span", { class: "what" }, "the sender's questions about what it lets out")),
+        way.senderRows.length ? way.senderRows.map(questionRow) : h("p", { class: "nosite" }, "It asks nothing here.")),
+      h("div", { class: "side" },
+        h("h6", null, "When it arrives at ", h("span", { class: "role" }, way.to), h("span", { class: "what" }, "the receiver's questions about what it lets in")),
+        way.receiverRows.length ? way.receiverRows.map(questionRow) : h("p", { class: "nosite" }, "It asks nothing here.")));
+  }
+
+  function questionRow(row) {
+    const inCode = new Map();
+    for (const x of row.sites) {
+      const k = `${x.class}|${x.kind}`;
+      inCode.set(k, (inCode.get(k) || 0) + 1);
+    }
+    const declChips = row.groups.map((g) => chip(g.cls, g.every ? `${g.kind} · every type` : `${g.kind} ×${g.items.length}`));
+    const codeChips = [...inCode.entries()].map(([k, n]) => {
+      const [cls, kind] = k.split("|");
+      return chip(cls, `${kind} ×${n}`);
+    });
+    if (row.left.length && !row.sites.length) codeChips.push(chip("Left", `not tied ×${row.left.length}`));
+    const risks = row.riskClasses.length;
+    const top = worst(row.widths);
+    return h("details", { class: "concern" },
+      h("summary", null,
+        h("span", { class: `cpill${risks ? ` risky lk-${row.riskCls}` : ""}` }, row.concern),
+        h("div", null,
+          h("div", { class: "qtext" }, QUESTION[`${row.concern}:${row.side}`] || row.concern),
+          h("div", { class: "chips" },
+            declChips.length ? [h("span", { class: "chips-label" }, `closed in ${row.end.role}'s declaration`), declChips] : null,
+            codeChips.length ? [h("span", { class: "chips-label" }, `in ${row.end.role}'s code`), codeChips] : null),
+          risks ? h("div", { class: `risk-line lk-${row.riskCls}` }, `${row.end.role} takes ${risks === 1 ? "a risk" : `${risks} risks`} here`) : null,
+          top ? h("div", { class: "chips" }, badge(top), h("span", { class: "chips-label" }, row.widths.map(width).join("; "))) : null,
+          h("div", { class: "more" }, "Show how each value is closed"))),
+      questionBody(row));
+  }
+
+  function questionBody(row) {
+    const body = h("div", { class: "resolve" });
+    const verb = row.side === "out" ? "sends" : "receives";
+    for (const g of row.groups.filter((x) => x.every)) {
+      body.append(h("div", { class: "entry" },
+        h("div", { class: "ety" }, "every type", h("span", { class: "also" }, ` (${g.items.map((i) => bare(i.ty)).join(", ")})`)),
+        closing({
+          where: `Closed once in ${row.end.id}'s declaration, for every type in its block`,
+          link: codeLink(row.end.file, g.items[0].line),
+          code: `_: ${row.concern}::${g.kind}`,
+          cls: g.cls, concern: row.concern, kind: g.kind, side: row.side, role: row.end.role,
+          reason: g.items[0].reason, width: g.items[0].width,
+        })));
+    }
+    for (const x of row.crossings) {
+      const a = x.answers.find((y) => y.concern === row.concern);
+      if (!a || a.every_type) continue;
+      body.append(h("div", { class: "entry" },
+        h("div", { class: "ety" }, x.ty),
+        closing({
+          where: `Closed in ${row.end.id}'s declaration`,
+          link: codeLink(row.end.file, a.line),
+          code: `${x.ty}: ${row.concern}::${a.kind}`,
+          cls: a.class, concern: row.concern, kind: a.kind, side: row.side, role: row.end.role,
+          reason: a.reason, width: a.width,
+        })));
+    }
+    if (row.left.length) {
+      body.append(h("div", { class: "entry" },
+        h("div", { class: "ety" }, row.left.map((x) => x.ty).join(", ")),
+        h("div", { class: "note" }, row.left.length === 1
+          ? `The declaration names ${bare(row.left[0].ty)} without closing this question, so the code of ${row.end.role} that ${verb} it closes it.`
+          : `The declaration names these without closing this question, so the code of ${row.end.role} that ${verb} them closes it.`),
+        row.sites.length
+          ? row.sites.map(siteClosing)
+          : h("p", { class: "nosite" }, `No closing in the code of ${row.end.role} is tied to this method; those not tied to one are listed under the channel's methods.`)));
+    }
+    return body;
+  }
+
+  function tieText(x) {
+    if (x.tied === "type" || !x.tied) return null;
+    const names = [...new Set(x.on.map((o) => o.method))];
+    const whose = x.tied === "callers" ? "the code that calls its function" : "its function";
+    return names.length > 1
+      ? `On this method by the calls ${whose} makes: it calls ${names.join(" and ")}, and the code does not say which one this value is from.`
+      : `On this method by the calls ${whose} makes.`;
+  }
+
+  function siteClosing(x) {
+    const bits = x.width ? `, bits(${x.width.bits} per ${x.width.per}${x.width.by ? `, by ${x.width.by}` : ""})` : "";
+    const code = x.peel.endsWith("_with")
+      ? `.${x.peel}(${x.concern}::${x.kind}, ${x.work || "…"})`
+      : `.${x.peel}(reason!(${x.concern}::${x.kind}${bits}, "…"))`;
+    return closing({
+      where: h("span", null, "Closed in ", h("span", { class: "mono" }, `${x.function || "—"}()`)),
+      link: codeLink(x.file, x.line),
+      code,
+      cls: x.class, concern: x.concern, kind: x.kind, side: x.direction, role: x.role,
+      reason: x.reason, width: x.width, holds: x.holds, open: x.open, work: !x.reason, tie: tieText(x),
+    });
+  }
+
+  function closing(o) {
+    const lk = o.cls === "Risk" ? riskClass(o.concern, o.width) : "risk";
+    const lkc = lk === "risk" ? "" : ` lk-${lk}`;
+    return h("div", { class: `closing k-${o.cls}${lkc}` },
+      h("div", { class: "where" }, o.where, " · ", o.link),
+      h("div", { class: "codeline" }, h("code", null, o.code)),
+      o.cls === "Risk" ? h("div", { class: `who-risk${lkc}` }, `${o.role} takes this risk.`) : null,
+      h("div", { class: "plain" }, h("b", { class: "mono" }, o.kind), " · ", plain(o.concern, o.kind, o.side)),
+      h("div", { class: "kind" }, `${CLASS_WORDS[o.cls] || o.cls}. In the code: `, meaning(o.concern, o.kind, o.side)),
+      o.tie ? h("div", { class: "tie" }, o.tie) : null,
+      o.reason ? h("div", { class: "why", html: prose(o.reason) }) : o.work ? h("div", { class: "why" }, "The work in the call is the closing.") : null,
+      o.width ? h("div", { class: "kind" }, "Width: ", h("span", { class: "w" }, width(o.width))) : null,
+      o.width && o.width.by ? leakLine(o.width) : null,
+      o.holds ? h("div", { class: "tie" }, "The value it holds here: ", h("span", { class: "mono" }, o.holds),
+        o.open && o.open.length ? [", with ", h("span", { class: "mono" }, o.open.join(", ")), " still open"] : null) : null);
+  }
+
+  function untiedBlock(c) {
+    const risks = c.untied.filter((x) => x.class === "Risk").length;
+    const roles = [...new Set(c.untied.map((x) => x.role))];
+    const block = h("details", { class: "untied" },
+      h("summary", null,
+        h("b", null, `${c.untied.length} ${c.untied.length === 1 ? "closing" : "closings"} in ${roles.join(" and ")}'s code not tied to one method`),
+        risks ? h("span", { class: "rchip" }, `${risks} ${risks === 1 ? "risk" : "risks"}`) : null,
+        h("span", null, "Neither the type of the value each holds nor the calls its function makes tie it to one method.")));
+    block.addEventListener("toggle", () => {
+      if (block.open && !block.dataset.built) {
+        block.dataset.built = "1";
+        block.append(h("div", { class: "body" }, c.untied.map((x) => h("div", null,
+          h("div", { class: "chips" }, h("span", { class: `cpill${x.class === "Risk" ? " risky" : ""}` }, x.concern),
+            h("span", { class: "qtext" }, QUESTION[`${x.concern}:${x.direction}`] || ""),
+            h("span", { class: "chips-label" }, `asked by ${x.role}, ${x.direction === "out" ? "sending" : "receiving"}`)),
+          siteClosing(x)))));
+      }
+    });
+    return block;
+  }
+
+  // ---------------------------------------------------------------- totals
+  function renderTotals() {
+    const ex = C.examples[0];
+    const classes = TOTAL_ORDER.filter((k) => C.classes[k]);
+    const inside = classes.filter((k) => C.classes[k].inside_threat_model);
+    const outside = classes.filter((k) => !C.classes[k].inside_threat_model);
+    const row = (cls) => [h("div", { class: `trow${outside.includes(cls) ? " outside" : ""}` },
+      h("div", null, badge(cls)),
+      h("div", { class: "tdesc" }, C.classes[cls].text),
+      h("div", { class: "tper mono" }, (C.totals[cls] || []).map((t) => bitsPer(t.bits, t.per)).join(" · ") || "—"),
+      ex ? h("div", { class: "tex" }, h("b", { class: "mono" }, `${ex.totals[cls]} bits`), h("span", null, " in the example below")) : null),
+      cls === "alone" ? aboutRows(ex) : null];
+    document.getElementById("totals").replaceChildren(
+      h("h2", null, "What can reach the host, in total"),
+      h("p", { class: "sub-note" }, "What the host can learn from what it measures. The host — the operator, who carries every byte between the applicant's browser, the fleet's guests and the outside, and reads none of them — sees how long each message is, when it goes, and which messages there are. A channel wider than nothing says who chooses what it carries, and that is the class it is counted in."),
+      h("p", { class: "sub-note" }, `Each line adds the widths of one class: those the code declares and those of the channels no single crossing carries. They are ${C.bound}.`),
+      h("div", { class: "trows" }, inside.map(row)),
+      outside.length ? h("div", { class: "outside-head" }, h("b", null, "Outside the threat model"), h("span", null, C.outside_threat_model)) : null,
+      outside.length ? h("div", { class: "trows" }, outside.map(row)) : null,
+      ex ? exampleBlock(ex) : null,
+      C.not_counted.length ? h("details", { class: "tmore" },
+        h("summary", null, `Not counted: ${C.not_counted.length}`),
+        h("ul", null, C.not_counted.map((n) => h("li", null, h("b", { html: inline(n.name) }), h("span", { html: `: ${inline(n.why)}.` }))))) : null);
+  }
+  // What the host alone reads, by what it is about.
+  function aboutRows(ex) {
+    const inEx = (ex && ex.host_alone_about) || {};
+    return h("div", { class: "tsub" },
+      Object.entries(C.host_alone_about || {}).map(([k, a]) => h("div", { class: "tsrow" },
+        h("span", null, a.text),
+        h("span", { class: "mono" }, a.in_total.map((t) => bitsPer(t.bits, t.per)).join(" · ")),
+        inEx[k] != null ? h("span", { class: "mono" }, `${inEx[k]} bits in the example`) : h("span", null, ""))));
+  }
+  function exampleBlock(ex) {
+    return h("details", { class: "tmore" },
+      h("summary", null, `The example: ${ex.name}`),
+      h("div", { class: "tex-body" },
+        h("div", null, `Steps: ${ex.steps.join(", ")}.`, h("ul", null, ex.assumptions.map((a) => h("li", null, a)))),
+        TOTAL_ORDER.map((cls) => {
+          const terms = ex.terms.filter((t) => t.class === cls);
+          if (!terms.length) return null;
+          return h("div", { class: "tterms" },
+            h("div", null, badge(cls), " ", h("b", { class: "mono" }, `${ex.totals[cls]} bits`)),
+            h("div", { class: "scroll" }, h("table", null, h("tbody", null, terms.map((t) => h("tr", null,
+              h("td", { html: inline(t.name) }),
+              h("td", { class: "mono" }, `${t.bits} × ${t.times} ${t.per}${t.times === 1 ? "" : "s"}`),
+              h("td", { class: "mono num" }, `${t.total}`)))))));
+        })));
+  }
+
+  // ---------------------------------------------------------------- below
+  function renderMore() {
+    const unplaced = M.sites.filter((x) => !x.end);
+    document.getElementById("unplaced").replaceChildren(
+      h("summary", null, "Closings in code on no leg", h("span", { class: "n" }, `${unplaced.length}`)),
+      h("div", { class: "inner" },
+        h("p", { class: "sub-note" }, "These close questions on values minted at no declared end, with Untrusted::new: they come from no leg, so they are on no method above."),
+        h("ul", { class: "unplaced" }, unplaced.map((x) => h("li", null,
+          h("div", null, chip(x.class, `${x.concern}::${x.kind}`), " ", h("span", { class: "mono" }, x.function || "—"), ` · ${x.role}, ${x.direction === "out" ? "sending" : "receiving"}`),
+          x.reason ? h("div", { html: inline(x.reason) }) : h("div", { class: "mono" }, x.work || ""),
+          h("div", { class: "at" }, codeLink(x.file, x.line)))))));
+
+    document.getElementById("side").replaceChildren(
+      h("summary", null, "What else the host reads: channels no crossing carries", h("span", { class: "n" }, `${C.channels.length}`)),
+      h("div", { class: "inner scroll" }, h("table", { class: "channels" },
+        h("thead", null, h("tr", null, h("th", null, "Channel"), h("th", null, "The host alone"), h("th", null, "With a colluding policy"), h("th", null, "Note"))),
+        h("tbody", null, C.channels.map((c) => h("tr", null,
+          h("td", { html: inline(c.name) }), h("td", { html: inline(c.indirect) }), h("td", { html: inline(c.direct) }), h("td", { html: inline(c.note) })))))));
+
+    const roles = [...new Set(M.logs.map((l) => l.role))].sort((a, b) => roleOrder(a) - roleOrder(b));
+    document.getElementById("logs").replaceChildren(
+      h("summary", null, "What each CVM prints to its log", h("span", { class: "n" }, `${M.logs.length} lines`)),
+      h("div", { class: "inner" },
+        h("p", { class: "sub-note" }, "A CVM's log goes to the host as it is printed. Each line says why its words may be read there, and so does each value in it."),
+        roles.map((role) => {
+          const lines = M.logs.filter((l) => l.role === role);
+          return h("details", null,
+            h("summary", null, role, h("span", { class: "n" }, `${lines.length} lines`)),
+            lines.map((l) => {
+              const level = l.level === "error_and_panic" ? "fatal" : l.level;
+              return h("div", { class: "logline" },
+                h("div", { class: `lvl ${level}` }, level),
+                h("div", null,
+                  h("div", { class: "fmt" }, l.text),
+                  h("div", { class: "at" }, h("span", { class: "mono" }, l.function || "—"), " · ", codeLink(l.file, l.line)),
+                  h("div", { class: "why" }, "Why it may be read: ", l.reason),
+                  l.args.length ? h("ul", null, l.args.map((a) => h("li", null, h("code", null, a.expr), a.reason ? `: ${a.reason}` : ""))) : null));
+            }));
+        })));
+  }
+
+  try {
+    const at = DATA.commit ? DATA.commit.slice(0, 12) : null;
+    document.getElementById("commit").textContent = !at ? "read from the working tree"
+      : DATA.changed ? `read from the working tree, changed since ${at}` : `read from the code at ${at}`;
+    index();
+    renderTotals();
+    renderFleet();
+    renderMore();
+  } catch (err) {
+    const box = document.getElementById("failed");
+    box.hidden = false;
+    box.replaceChildren(h("strong", null, "The map did not render. "), String((err && err.message) || err));
+  }
+})();
+</script>
+</body>
+</html>

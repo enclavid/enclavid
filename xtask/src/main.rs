@@ -60,14 +60,6 @@ enum Cmd {
         #[arg(long)]
         allow_unpublished: bool,
     },
-    /// Render the register of covert channels from the crates' answers to
-    /// the covert-channel concern into `covert-channels.md`, and its data into
-    /// `covert-channels.json`.
-    CovertRegister {
-        /// Write nothing: fail if the files are not what the code declares.
-        #[arg(long)]
-        check: bool,
-    },
 }
 
 fn main() -> Result<()> {
@@ -78,31 +70,7 @@ fn main() -> Result<()> {
             registry,
             allow_unpublished,
         } => check_wit(&registry, allow_unpublished),
-        Cmd::CovertRegister { check } => covert_register(check),
     }
-}
-
-/// The register as the code declares it, written to its files — or, with
-/// `check`, held against the files and refused where one differs.
-fn covert_register(check: bool) -> Result<()> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    for (name, rendered) in xtask::covert::render(&root)? {
-        let file = root.join(name);
-        if check {
-            let committed = std::fs::read_to_string(&file).unwrap_or_default();
-            if committed != rendered {
-                bail!(
-                    "{name} is not what the code declares: run `cargo xtask covert-register` and commit it"
-                );
-            }
-            println!("{name} is what the code declares");
-        } else {
-            std::fs::write(&file, rendered)
-                .with_context(|| format!("writing {}", file.display()))?;
-            println!("wrote {name}");
-        }
-    }
-    Ok(())
 }
 
 /// The plugins as published: well-known; face-detect, face-age and

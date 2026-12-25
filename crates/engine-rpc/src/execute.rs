@@ -538,6 +538,9 @@ pub struct PrepareReply {
     pub props: Padded<PropsRead>,
 }
 
+/// During a round, the worker asks api for what only api holds: captured media,
+/// model files, and the right to store the round.
+///
 /// The orchestrator-served CALLBACK boundary the keyless execution-worker calls
 /// BACK DURING a run: the worker holds no seal key, so blob rehydration
 /// (`media_load`) and state persistence (`session_change`) happen orchestrator-
@@ -556,15 +559,15 @@ pub struct PrepareReply {
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteCallbacks {
-    /// Rehydrate a stored blob by content hash (orchestrator unseals). `None` =
-    /// miss (unknown / never-stored ref) — the worker's `from-blob-ref` traps
+    /// Get a photo or video the applicant captured earlier, by its hash; api
+    /// unseals it. `None` = miss (unknown / never-stored ref) — the worker's `from-blob-ref` traps
     /// on it, same as the in-process gate.
     async fn media_load(&self, hash: MediaHash) -> Result<Option<MediaBytes>, CallbackError>;
 
-    /// Seal + persist the post-round session state and, on the round that
-    /// finishes, the policy's decision — the owned form of the engine's borrowed
-    /// `SessionChange`, committed in ONE write under the seal key the worker
-    /// never holds. One write, so a reply lost after it leaves a session that
+    /// Hand api the round's new state, and on the last round the policy's
+    /// decision, for api to seal and store. It is the owned form of the engine's
+    /// borrowed `SessionChange`, committed in ONE write under the seal key the
+    /// worker never holds. One write, so a reply lost after it leaves a session that
     /// reads as finished rather than one whose state has finished while it
     /// still reads as running.
     ///
@@ -586,9 +589,9 @@ pub trait RemoteCallbacks {
         decision: Padded<Option<Decision>>,
     ) -> Result<Committed, CallbackError>;
 
-    /// One of the model files of the composition the round runs, by the digest
-    /// its bundle gives it: a graph or a data file of a model the round runs,
-    /// the first time any round of the composition runs it. api serves only a
+    /// Get a file of a model the round runs, by the digest the code names. It is
+    /// a graph or a data file, loaded the first time any round of the
+    /// composition runs it. api serves only a
     /// file its pins name for the round's composition, so the worker says when,
     /// and which of the files api chose — never what to fetch.
     async fn model_file_load(
@@ -597,8 +600,10 @@ pub trait RemoteCallbacks {
     ) -> Result<ModelFileStream, CallbackError>;
 }
 
-/// The execute boundary as a remote trait. The execution-worker serves it; the
-/// orchestrator calls it with a [`RemoteCallbacksClient`] pointing at its own
+/// api runs the session's policy on the worker, one round at a time.
+///
+/// The execution-worker serves it; the orchestrator calls it with a
+/// [`RemoteCallbacksClient`] pointing at its own
 /// callback server so the keyless worker can rehydrate media / persist state
 /// mid-round without ever holding the seal key. Two methods split the cache paths
 /// cleanly:
@@ -623,12 +628,17 @@ pub trait RemoteCallbacks {
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteExecutor {
+    /// Run one round of the policy from code the worker already holds; if it
+    /// holds none, say so, and api sends the code with `run_with_bundle`.
     async fn run(
         &self,
         req: RunRequest,
         #[capability(crate::Callbacks)] callbacks: RemoteCallbacksClient<remoc::codec::Ciborium>,
     ) -> Result<RunOutcome, ExecError>;
 
+    /// Run one round, handing the worker the session's compiled code it does not
+    /// hold.
+    ///
     /// `bundle` streams beside the request rather than riding in it — a header in
     /// the call, the bytes on two `bin` ends — so the request is the round alone
     /// and stays one bounded item whatever the bundle weighs. The caller writes
@@ -644,14 +654,16 @@ pub trait RemoteExecutor {
         #[capability(crate::Callbacks)] callbacks: RemoteCallbacksClient<remoc::codec::Ciborium>,
     ) -> Result<RunReply, ExecError>;
 
-    /// Hold the composition for the session's rounds, and read its props when
-    /// asked — no round: see [`PrepareRequest`]. The L1-cache path, as
+    /// Load the session's code and read the policy's props, without running a
+    /// round; if the worker holds no code, say so. See [`PrepareRequest`]. The
+    /// L1-cache path, as
     /// [`run`](RemoteExecutor::run) is: [`PrepareOutcome::CacheMiss`] on a miss.
     async fn prepare(&self, req: PrepareRequest) -> Result<PrepareOutcome, ExecError>;
 
-    /// The post-miss path, as [`run_with_bundle`](RemoteExecutor::run_with_bundle)
-    /// is: the bundle streams beside the request, and the worker files it in L1
-    /// and prepares.
+    /// Load the session's code from the compiled code handed over, and read the
+    /// policy's props. The post-miss path, as
+    /// [`run_with_bundle`](RemoteExecutor::run_with_bundle) is: the bundle streams
+    /// beside the request, and the worker files it in L1 and prepares.
     async fn prepare_with_bundle(
         &self,
         req: PrepareRequest,

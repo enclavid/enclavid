@@ -340,8 +340,8 @@ pub struct CompileReply {
     pub body: bin::Receiver,
 }
 
-/// The compile boundary as a remote trait. The worker (compile-worker CVM)
-/// serves it; the orchestrator reaches it through
+/// api has the session's policy and plugins compiled to native code. The worker
+/// (compile-worker CVM) serves it; the orchestrator reaches it through
 /// [`CompilerLeg`](crate::CompilerLeg), never through the generated client, which
 /// this crate does not export.
 ///
@@ -358,6 +358,8 @@ pub struct CompileReply {
 #[enclavid_boundary_macros::protocol]
 #[remoc::rtc::remote]
 pub trait RemoteCompiler {
+    /// Fuse the policy and its plugins into one component and compile it to
+    /// native code.
     async fn compile(&self, req: CompileRequest) -> Result<CompileReply, CompileError>;
 }
 

@@ -236,8 +236,8 @@ fn bounds_a_channel(kind: &Path) -> bool {
 /// `bits(N per unit)`, or `bits(N per unit, by who)`: a covert channel's width,
 /// in bits per what it is counted by — a round, a call, a write — and who
 /// chooses what it carries: the policy, the consumer or the host. Read here
-/// only to be refused when it is not one; the register of covert channels reads
-/// it off the source.
+/// only to be refused when it is not one; the boundary map reads it off the
+/// source.
 struct Width;
 
 impl Parse for Width {
