@@ -37,3 +37,13 @@ hex = "0.4"
 # on drop. It's a serde-serialized field, so it can't be a `SecretBox` — a manual
 # `Drop` + redacting `Debug` on `PrivateLayerBlockCipherOptions` instead.
 zeroize = "1"
+
+# A layer key sealed to an ML-KEM-768 key as a JWE, `ML-KEM-768+A192KW` with
+# `A256GCM` ([`crate::jwe`]): the KEM, cSHAKE256 for the KMAC256 that derives
+# the wrap key, AES-KW and AES-GCM. RustCrypto throughout, as CoCo's KBS and
+# attester build it; `ml-kem` and `cshake` share one Keccak. A decapsulation
+# key, the seed's, is wiped on drop.
+ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
+cshake = "0.2"
+aes-kw = "0.2"
+aes-gcm = "0.10"

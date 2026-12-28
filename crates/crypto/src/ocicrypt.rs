@@ -42,6 +42,9 @@ pub const ANNOTATION_PUBOPTS: &str = "org.opencontainers.image.enc.pubopts";
 /// Layer-annotation prefix for the wrapped private opts; the keywrap
 /// scheme name is appended (e.g. `...keys.provider.enclavid-kbs`).
 pub const ANNOTATION_KEYS_PREFIX: &str = "org.opencontainers.image.enc.keys.";
+/// Layer annotation: the private opts sealed to each ML-KEM-768 key that may
+/// open the layer ([`crate::jwe`]), as [`jwe_annotation`] writes them.
+pub const ANNOTATION_JWE: &str = "org.opencontainers.image.enc.keys.jwe";
 /// mediaType suffix ocicrypt appends to the original layer type.
 pub const ENCRYPTED_MEDIA_SUFFIX: &str = "+encrypted";
 
@@ -243,6 +246,39 @@ pub fn privopts_to_json(private: &PrivateLayerBlockCipherOptions) -> Result<Vec<
 /// yields — from the inbound key, or the KBS response).
 pub fn privopts_from_json(bytes: &[u8]) -> Result<PrivateLayerBlockCipherOptions, CryptoError> {
     serde_json::from_slice(bytes).map_err(|e| CryptoError::new(e.to_string()))
+}
+
+/// The [`ANNOTATION_JWE`] value for `private` sealed to each of `recipients`,
+/// ML-KEM-768 encapsulation keys: one JWE each, in standard base64, joined by
+/// commas as ocicrypt joins a scheme's wrapped keys.
+pub fn jwe_annotation(
+    private: &PrivateLayerBlockCipherOptions,
+    recipients: &[Vec<u8>],
+) -> Result<String, CryptoError> {
+    let json = zeroize::Zeroizing::new(privopts_to_json(private)?);
+    let sealed = recipients
+        .iter()
+        .map(|public| {
+            Ok(Base64::encode_string(
+                crate::jwe::seal(public, &json)?.as_bytes(),
+            ))
+        })
+        .collect::<Result<Vec<_>, CryptoError>>()?;
+    Ok(sealed.join(","))
+}
+
+/// The JWEs of an [`ANNOTATION_JWE`] value, one for each key the layer is
+/// sealed to.
+pub fn jwes_in(value: &str) -> Result<Vec<String>, CryptoError> {
+    value
+        .split(',')
+        .map(|entry| {
+            let bytes = Base64::decode_vec(entry.trim())
+                .map_err(|_| CryptoError::new("an enc.keys.jwe entry is not base64"))?;
+            String::from_utf8(bytes)
+                .map_err(|_| CryptoError::new("an enc.keys.jwe entry is not UTF-8"))
+        })
+        .collect()
 }
 
 /// serde adapter: `Vec<u8>` ⇄ standard-base64 string (ocicrypt JSON).
