@@ -15,7 +15,7 @@ use enclavid_attestation::ReportData;
 use enclavid_boundary::{Covert, reason};
 use session_types::{
     Consumer, ConsumerAccess, Key, PluginPin, SessionMetadata, SessionQuote, SessionStatus,
-    Webhook, is_wit_name,
+    Webhook, is_reference,
 };
 use storage_client::boundary::Storage;
 use storage_client::{MetadataOp, SetMetadata, WriteField};
@@ -24,7 +24,7 @@ use crate::clock;
 use crate::dto::{PluginView, ResolvedPolicyView};
 use crate::init;
 use crate::limits::{
-    MAX_CONSUMER_REF_LEN, MAX_PLUGINS, MAX_REGISTRY_AUTH_LEN, MAX_WEBHOOK_URL_LEN,
+    MAX_CONSUMER_REF_LEN, MAX_KEYS, MAX_PLUGINS, MAX_REGISTRY_AUTH_LEN, MAX_WEBHOOK_URL_LEN,
     SESSION_ID_RANDOM_BYTES, SESSION_TOKEN_BYTES, WEBHOOK_SECRET_BYTES,
 };
 use crate::policy_pull;
@@ -37,13 +37,9 @@ use super::state::ConsumerState;
 
 #[derive(Deserialize)]
 pub struct CreateSessionRequest {
-    /// Full pinned OCI reference for the policy artifact:
-    /// `<registry>/<repository>@sha256:<hex>`. Tag-form rejected at
-    /// parse — TEE only ever asks the registry by digest. The
-    /// registry hostname is part of the ref, so any OCI-compliant
-    /// registry works (our Angos by default; ghcr, ECR, etc. via
-    /// PR4 once `registry_auth` is wired up).
-    pub policy: String,
+    /// What the session runs: the policy, the plugins it is composed with, and
+    /// the keys their encrypted layers open with. See [`PolicyRequest`].
+    pub policy: PolicyRequest,
     /// The X25519 public key, as 64 hex digits, that applicant-consented data
     /// is sealed to.
     pub disclosure_pubkey: String,
@@ -55,36 +51,10 @@ pub struct CreateSessionRequest {
     /// before the handler even runs.
     #[serde(default, deserialize_with = "deserialize_external_ref")]
     pub consumer_ref: Option<String>,
-    /// Per-hostname registry bearer map. Key = registry hostname
-    /// (authority portion of an OCI ref, e.g. `closed.vendor.com`);
-    /// value = the full `Authorization` header value the host should
-    /// attach when pulling from that registry (e.g. `"Bearer <token>"`).
-    /// Applies uniformly to the policy ref AND every plugin's
-    /// `impl_ref`.
-    ///
-    /// Missing hostname / empty value ⇒ anonymous pull. The
-    /// `Authorization` this request is made with is never taken for a
-    /// registry: a registry gets only the bearer named for it here.
-    ///
-    /// Total serialized size bounded by [`MAX_REGISTRY_AUTH_LEN`]
-    /// (sum of all values) to keep session metadata blobs cheap.
+    /// The credentials the session's artifacts are reached with. See
+    /// [`AuthRequest`].
     #[serde(default)]
-    pub registry_auth: BTreeMap<String, String>,
-
-    /// Plugin pins declared by the consumer at session creation. One
-    /// entry per non-host-provided WIT package the policy imports.
-    /// Each `impl_ref` MUST be digest-pinned (`@sha256:<hex>`).
-    /// Hostname portion of `impl_ref` drives the
-    /// [`Self::registry_auth`] lookup at pull time.
-    ///
-    /// Empty when the policy has no plugin imports.
-    #[serde(default)]
-    pub plugins: Vec<PluginRequest>,
-
-    /// The policy artifact's decryption key. Omit ⇒ not encrypted. See
-    /// [`KeyRequest`].
-    #[serde(default)]
-    pub policy_key: Option<KeyRequest>,
+    pub auth: AuthRequest,
 
     /// The props the policy reads for this session, as the JSON value of the
     /// type the policy declares for them (`enclavid-ext:policy/props`): an
@@ -187,81 +157,77 @@ fn webhook(setup: WebhookSetup) -> Result<Webhook, StatusCode> {
     })
 }
 
-/// One plugin pin in the create-session request. Mirrors the sealed
-/// `domain::PluginPin` with serde-friendly field types; converted before
-/// persistence.
+/// What a session runs:
+/// `{"reference": "<registry>/<repository>@sha256:<hex>", "keys": [...],
+/// "plugins": [{"reference": ...}]}`.
 #[derive(Deserialize)]
-pub struct PluginRequest {
-    /// WIT package id this pin satisfies, e.g. `vendor:plugin@0.1.0`.
-    pub package: String,
-    /// Full pinned OCI reference, e.g.
-    /// `closed.vendor.com/plugin@sha256:<hex>`. Tag-form rejected at
-    /// the handler.
-    pub impl_ref: String,
-    /// This plugin's decryption key. Omit ⇒ not encrypted. See
-    /// [`KeyRequest`].
+#[serde(deny_unknown_fields)]
+pub struct PolicyRequest {
+    /// The policy artifact's full pinned OCI reference, e.g.
+    /// `registry.acme.com/kyc/policy@sha256:<hex>`, within
+    /// [`MAX_REFERENCE_BYTES`](session_types::MAX_REFERENCE_BYTES). Tag-form is
+    /// refused: the TEE only ever asks the registry by digest, and a consumer
+    /// wanting `:latest` resolves the tag to a digest in its own control plane.
+    pub reference: String,
+    /// The keys the encrypted layers of the policy and its plugins open with,
+    /// each the base64 of the 64-byte seed of an ML-KEM-768 key pair: a layer
+    /// opens with the key its JWE names, in whichever artifact it is. None for
+    /// a composition with nothing sealed to a seed. Every key must open a
+    /// layer, and at most [`MAX_KEYS`] are taken. A seed reads every layer
+    /// sealed to its key, so it is given for the consumer's own artifacts.
     #[serde(default)]
-    pub key: Option<KeyRequest>,
+    pub keys: Vec<String>,
+    /// The plugins the policy is composed with. A component's import is served
+    /// by the plugin that exports the interface it names, so the plugins
+    /// together export each such interface once. Empty when the policy imports
+    /// none.
+    #[serde(default)]
+    pub plugins: Vec<PluginRequest>,
 }
 
-/// Consumer-supplied artifact key. Either the key itself as a base64 string
-/// (`"key": "<base64>"`, owner-supplied) or a KBS reference
-/// (`"key": { "kbs": { endpoint } }`). The KBS resource URI naming the key
-/// lives in the artifact's digest-pinned `enc.keys.*` annotation, so the
-/// consumer supplies only which KBS to dial. Converted to the sealed
-/// [`session_types::Key`] before persistence (the secrets then only ride
-/// inside AEAD-sealed metadata).
+/// A plugin a session composes its policy with.
 #[derive(Deserialize)]
-#[serde(untagged)]
-pub enum KeyRequest {
-    /// `"key": "<base64>"` — the symmetric layer key, supplied inline.
-    Inline(String),
-    /// `"key": { "kbs": { ... } }` — released by an attestation-gated KBS.
-    Kbs { kbs: KbsKeyRequest },
+#[serde(deny_unknown_fields)]
+pub struct PluginRequest {
+    /// Its full pinned OCI reference, held as the policy's is.
+    pub reference: String,
 }
 
-#[derive(Deserialize)]
-pub struct KbsKeyRequest {
-    /// KBS origin the hatch dials, e.g. `https://kbs.vendor.com:8080`.
-    pub endpoint: String,
+/// The credentials a session's artifacts are reached with, each kept for the
+/// host it names.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthRequest {
+    /// Per-hostname registry bearer map. Key = registry hostname
+    /// (authority portion of an OCI ref, e.g. `closed.vendor.com`);
+    /// value = the full `Authorization` header value the host should
+    /// attach when pulling from that registry (e.g. `"Bearer <token>"`).
+    /// Applies uniformly to the policy's reference AND every plugin's, and is
+    /// asked by the registry in every session: a vendor's license.
+    ///
+    /// Missing hostname / empty value ⇒ anonymous pull. The
+    /// `Authorization` this request is made with is never taken for a
+    /// registry: a registry gets only the bearer named for it here.
+    ///
+    /// Total serialized size bounded by [`MAX_REGISTRY_AUTH_LEN`]
+    /// (sum of all values) to keep session metadata blobs cheap.
+    #[serde(default)]
+    pub registry: BTreeMap<String, String>,
 }
 
-impl KeyRequest {
-    /// Convert to the sealed domain form, decoding base64 key material.
-    /// `None` ⇒ not encrypted. Bad base64 ⇒ `Err(BAD_REQUEST)`.
-    fn into_domain(this: Option<Self>) -> Result<Option<session_types::Key>, StatusCode> {
-        use session_types::{KbsKey, Key};
-        Ok(match this {
-            None => None,
-            Some(KeyRequest::Inline(key)) => {
-                let key = Base64::decode_vec(&key).map_err(|_| StatusCode::BAD_REQUEST)?;
-                if key.is_empty() {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
-                Some(Key::Inline(key))
-            }
-            Some(KeyRequest::Kbs { kbs }) => {
-                // The evidence api presents a broker carries no hardware signature
-                // (`keyprovider`), and a broker that releases on it releases to
-                // anyone: the measured build takes no broker-released key.
-                if cfg!(feature = "sev-snp") {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
-                // A broker is reached over http(s), as the hatch reaches it: an
-                // endpoint written any other way is one no handshake ever answers.
-                let host = kbs
-                    .endpoint
-                    .strip_prefix("https://")
-                    .or_else(|| kbs.endpoint.strip_prefix("http://"));
-                if host.is_none_or(str::is_empty) {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
-                Some(Key::Kbs(KbsKey {
-                    endpoint: kbs.endpoint,
-                }))
-            }
-        })
-    }
+/// The key `given` names: a seed in base64, refused unless it is 64 bytes.
+fn seed(given: &str) -> Result<Key, StatusCode> {
+    Base64::decode_vec(given)
+        .ok()
+        .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
+        .map(Key::Seed)
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+
+/// Whether `reference` is one a session pins: held to the rule a refusal names
+/// a plugin by, and to a digest.
+fn is_pinned(reference: &str) -> bool {
+    is_reference(reference) && policy_pull::split_pinned_ref(reference).is_some()
 }
 
 /// What a creation pins — the policy, its plugins, their keys, and the bearers
@@ -271,26 +237,46 @@ struct Pins {
     /// The policy's digest, the hex after `@sha256:`.
     policy_digest: String,
     plugins: Vec<PluginPin>,
-    policy_key: Option<Key>,
+    keys: Vec<Key>,
     registry_auth: HashMap<String, Vec<u8>>,
 }
 
 /// Validate what a request pins. Every refusal is a 400, before anything is
 /// kept or compiled.
 fn pins(
-    policy: String,
-    plugin_requests: Vec<PluginRequest>,
+    policy: PolicyRequest,
     registry_auth_requests: BTreeMap<String, String>,
-    policy_key: Option<KeyRequest>,
 ) -> Result<Pins, StatusCode> {
-    // Validate the ref shape up-front — tag-form (no `@sha256:`) or
-    // bad-algo refs trap here with a clean 400, instead of failing
-    // later inside policy_pull with an opaque error. The TEE only ever
-    // runs digest-pinned artifacts; a consumer wanting `:latest`
-    // ergonomics resolves the tag to a digest in their own control plane.
+    let PolicyRequest {
+        reference: policy,
+        keys,
+        plugins: plugin_requests,
+    } = policy;
+    // The shape up-front — tag-form (no `@sha256:`) or bad-algo refs trap here
+    // with a clean 400, instead of failing later inside policy_pull with an
+    // opaque error.
+    if !is_pinned(&policy) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let policy_digest = policy_pull::split_pinned_ref(&policy)
         .map(|(_, d)| d.to_string())
         .ok_or(StatusCode::BAD_REQUEST)?;
+
+    // Each key a seed, none twice.
+    if keys.len() > MAX_KEYS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let keys = keys
+        .iter()
+        .map(|given| seed(given))
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys
+        .iter()
+        .enumerate()
+        .any(|(i, key)| keys[..i].contains(key))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
 
     // The hostname-keyed bearer map, as the body names it — which hostname
     // gets which bearer (covers heterogeneous "policy in our Angos, plugin in
@@ -307,38 +293,25 @@ fn pins(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    // Validate every plugin ref is digest-pinned (`@sha256:<hex>`)
-    // before persistence — surfaces typos as a clean 400 instead of
-    // an opaque pull error at /connect. Also dedupe-checks on
-    // package id — two pins for the same WIT package would create
-    // ambiguity at link time and is almost certainly a caller bug.
-    // The package is spelled as a WIT package name is: it is what the
-    // session's init error names a plugin by.
-    if plugin_requests.len() > MAX_PLUGINS {
+    // Every plugin pinned as the policy is, before persistence — a typo is a
+    // clean 400 rather than an opaque pull error at /connect. An artifact
+    // pinned twice, as two plugins or as a plugin and the policy, would
+    // export each of its interfaces twice.
+    if plugin_requests.len() > MAX_PLUGINS
+        || !plugin_requests.iter().all(|p| is_pinned(&p.reference))
+    {
         return Err(StatusCode::BAD_REQUEST);
-    }
-    let mut seen_packages: std::collections::HashSet<&str> = Default::default();
-    for pr in &plugin_requests {
-        if !is_wit_name(&pr.package) || pr.impl_ref.is_empty() {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        if policy_pull::split_pinned_ref(&pr.impl_ref).is_none() {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        if !seen_packages.insert(pr.package.as_str()) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
     }
     let plugins: Vec<PluginPin> = plugin_requests
         .into_iter()
-        .map(|pr| {
-            Ok(PluginPin {
-                package: pr.package,
-                impl_ref: pr.impl_ref,
-                key: KeyRequest::into_domain(pr.key)?,
-            })
+        .map(|p| PluginPin {
+            reference: p.reference,
         })
-        .collect::<Result<_, StatusCode>>()?;
+        .collect();
+    let mut seen = std::collections::HashSet::from([policy.as_str()]);
+    if !plugins.iter().all(|p| seen.insert(p.reference.as_str())) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
 
     // The hatch reads a ref's scheme only as `http://` or `https://` in
     // lowercase, once at its front: a ref written another way is one it cannot
@@ -350,7 +323,7 @@ fn pins(
             .unwrap_or(r);
         !rest.contains("://")
     };
-    if !schemed(&policy) || plugins.iter().any(|p| !schemed(&p.impl_ref)) {
+    if !schemed(&policy) || plugins.iter().any(|p| !schemed(&p.reference)) {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -361,7 +334,7 @@ fn pins(
     let in_clear = |r: &str| {
         r.starts_with("http://") && !policy_pull::bearer_for_ref(&registry_auth, r).is_empty()
     };
-    if in_clear(&policy) || plugins.iter().any(|p| in_clear(&p.impl_ref)) {
+    if in_clear(&policy) || plugins.iter().any(|p| in_clear(&p.reference)) {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -373,7 +346,7 @@ fn pins(
             .is_some_and(|host| hatch_rpc::public_as_written(&format!("https://{host}/")))
     };
     if cfg!(feature = "sev-snp")
-        && !(public(&policy) && plugins.iter().all(|p| public(&p.impl_ref)))
+        && !(public(&policy) && plugins.iter().all(|p| public(&p.reference)))
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -382,7 +355,7 @@ fn pins(
         policy_ref: policy,
         policy_digest,
         plugins,
-        policy_key: KeyRequest::into_domain(policy_key)?,
+        keys,
         registry_auth,
     })
 }
@@ -481,17 +454,12 @@ async fn create(
     Terms(asked): Terms,
     Json(body): Json<CreateSessionRequest>,
 ) -> Result<Json<CreateSessionResponse>, StatusCode> {
-    let pins = pins(
-        body.policy,
-        body.plugins,
-        body.registry_auth,
-        body.policy_key,
-    )?;
+    let pins = pins(body.policy, body.auth.registry)?;
     let Pins {
         policy_ref,
         policy_digest,
         plugins,
-        policy_key,
+        keys,
         registry_auth,
     } = pins;
 
@@ -570,7 +538,7 @@ async fn create(
         // compares to the host-served set to detect tampering. The empty-set
         // commitment is implicit (verify recomputes it), so no seed is needed.
         disclosure_entry_hashes: Vec::new(),
-        policy_key,
+        keys,
         // No media captured yet — the `from-blob-ref` gate set starts empty and
         // the persister appends each capture's hash as rounds run.
         captured_media: Vec::new(),
@@ -684,22 +652,34 @@ mod tests {
 
     const PULL: Duration = Duration::from_secs(30);
 
-    fn pinned(at: &str) -> String {
-        format!("{at}/team/p@sha256:{}", "ab".repeat(32))
+    fn pinned(registry: &str) -> String {
+        format!("{registry}/team/p@sha256:{}", "ab".repeat(32))
+    }
+
+    /// The policy `reference` with `plugins`, and no keys.
+    fn composed(reference: String, plugins: Vec<PluginRequest>) -> PolicyRequest {
+        PolicyRequest {
+            reference,
+            keys: Vec::new(),
+            plugins,
+        }
+    }
+
+    /// A plugin at `reference`, its repository renamed so it is never the
+    /// policy's.
+    fn plugin(reference: String) -> PluginRequest {
+        PluginRequest {
+            reference: reference.replace("/p@", "/plugin@"),
+        }
     }
 
     /// A bearer is never pinned to a registry reached in the clear: plain HTTP
     /// is for anonymous pulls, and a bearer over TLS stands, as it was named.
     #[test]
     fn a_bearer_is_never_sent_in_the_clear() {
-        let plugin = |impl_ref: String| PluginRequest {
-            package: "vendor:plugin@0.1.0".into(),
-            impl_ref,
-            key: None,
-        };
         let auth = |host: &str| BTreeMap::from([(host.to_string(), "Bearer t".to_string())]);
         let ask = |policy: String, plugins, registry_auth| {
-            pins(policy, plugins, registry_auth, None).map(|pins| pins.registry_auth)
+            pins(composed(policy, plugins), registry_auth).map(|pins| pins.registry_auth)
         };
         // Plain HTTP with a bearer the consumer names for its host: the
         // policy's, or a plugin's.
@@ -743,12 +723,8 @@ mod tests {
     /// each plugin's, by address or as localhost refused.
     #[test]
     fn a_registry_is_one_the_hatch_reaches() {
-        let plugin = |impl_ref: String| PluginRequest {
-            package: "vendor:plugin@0.1.0".into(),
-            impl_ref,
-            key: None,
-        };
-        let kept = |policy: String, plugins| pins(policy, plugins, BTreeMap::new(), None).is_ok();
+        let kept =
+            |policy: String, plugins| pins(composed(policy, plugins), BTreeMap::new()).is_ok();
         for private in ["127.0.0.1:5000", "http://10.0.0.5:5000", "localhost:5000"] {
             assert_eq!(
                 kept(pinned(private), vec![]),
@@ -781,30 +757,73 @@ mod tests {
         }
     }
 
-    /// A broker's key names a broker reached over http(s); the measured build
-    /// takes none.
+    /// A key is the base64 of a 64-byte seed, given once, and kept for the
+    /// whole composition.
     #[test]
-    fn a_brokers_key_names_a_broker_it_can_reach() {
-        let kbs = |endpoint: &str| {
-            KeyRequest::into_domain(Some(KeyRequest::Kbs {
-                kbs: KbsKeyRequest {
-                    endpoint: endpoint.into(),
-                },
-            }))
+    fn a_key_is_a_seed_given_once() {
+        let seed_of = |byte: u8| Base64::encode_string(&[byte; 64]);
+        let sealed = |keys: &[String]| PolicyRequest {
+            reference: pinned("r.example"),
+            keys: keys.to_vec(),
+            plugins: vec![plugin(pinned("s.example"))],
         };
-        for unreachable in ["", "kbs.example:8080", "ftp://kbs.example", "https://"] {
-            assert!(
-                matches!(kbs(unreachable), Err(StatusCode::BAD_REQUEST)),
-                "{unreachable}"
-            );
-        }
-        for reachable in ["https://kbs.example:8080", "http://kbs.example"] {
+        let kept = pins(sealed(&[seed_of(1), seed_of(2)]), BTreeMap::new()).unwrap();
+        assert_eq!(kept.keys, vec![Key::Seed([1; 64]), Key::Seed([2; 64])]);
+
+        let too_many: Vec<String> = (0..=MAX_KEYS as u8).map(seed_of).collect();
+        for refused in [
+            vec![Base64::encode_string(&[1; 63])],
+            vec![Base64::encode_string(&[1; 65])],
+            vec!["not base64!".to_string()],
+            vec![seed_of(1), seed_of(1)],
+            too_many,
+        ] {
             assert_eq!(
-                kbs(reachable).is_ok(),
-                !cfg!(feature = "sev-snp"),
-                "{reachable}"
+                pins(sealed(&refused), BTreeMap::new()).err(),
+                Some(StatusCode::BAD_REQUEST),
+                "{refused:?}"
             );
         }
+    }
+
+    /// A pin names one artifact by its digest, in the alphabet a refusal names
+    /// a plugin in, and no artifact is pinned twice.
+    #[test]
+    fn an_artifact_is_pinned_once_by_its_digest() {
+        let ask = |policy: String, plugins: Vec<String>| {
+            let plugins = plugins
+                .into_iter()
+                .map(|reference| PluginRequest { reference })
+                .collect();
+            pins(composed(policy, plugins), BTreeMap::new()).err()
+        };
+        let other = format!("r.example/other@sha256:{}", "cd".repeat(32));
+        assert_eq!(ask(pinned("r.example"), vec![other.clone()]), None);
+        for refused in [
+            "r.example/p:latest".to_string(),
+            "r.example/p@md5:00".to_string(),
+            format!("r.example/p q@sha256:{}", "ab".repeat(32)),
+            format!("r.example/{}@sha256:00", "p".repeat(512)),
+        ] {
+            assert_eq!(
+                ask(refused.clone(), vec![]),
+                Some(StatusCode::BAD_REQUEST),
+                "{refused}"
+            );
+            assert_eq!(
+                ask(pinned("r.example"), vec![refused.clone()]),
+                Some(StatusCode::BAD_REQUEST),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            ask(pinned("r.example"), vec![other.clone(), other]),
+            Some(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            ask(pinned("r.example"), vec![pinned("r.example")]),
+            Some(StatusCode::BAD_REQUEST)
+        );
     }
 
     /// A webhook is kept only whole: an https endpoint, a Standard Webhooks

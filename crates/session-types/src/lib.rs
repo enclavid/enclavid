@@ -21,7 +21,9 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub use engine_types::compile::{Artifact, CompileFault, InterfaceName, is_wit_name};
+pub use engine_types::compile::{
+    Artifact, CompileFault, InterfaceName, MAX_REFERENCE_BYTES, is_reference,
+};
 pub use engine_types::props::PropsProblem;
 pub use form::{
     ActionStyle, Answer, AnswersFull, Autocomplete, CalendarDate, Field, FieldKind, FieldValue,
@@ -124,9 +126,10 @@ pub struct SessionMetadata {
     /// diverge. Order of this list is irrelevant (the commitment sorts).
     #[serde(with = "hashes")]
     pub disclosure_entry_hashes: Vec<[u8; 32]>,
-    /// The policy artifact's decryption key. `None` (incl. older blobs) ⇒
-    /// the artifact is not encrypted.
-    pub policy_key: Option<Key>,
+    /// The keys the composition's encrypted layers open with, the policy's and
+    /// its plugins' alike: each layer with the key it names. None for a
+    /// composition with nothing encrypted.
+    pub keys: Vec<Key>,
     /// Content hashes (BLAKE3, 32 bytes each) of every applicant media blob
     /// captured so far this session. The TEE-side authoritative set for the
     /// `blob::from-blob-ref` gate: a rehydrate for a hash NOT in here is a
@@ -302,12 +305,14 @@ pub enum PullProblem {
     Malformed,
     /// Its manifest has no `application/wasm` layer, plain or encrypted.
     NoWasmLayer,
-    /// Its layer is encrypted, and the session gave no key for it.
+    /// A layer of it is encrypted, and none of the keys the session gave for
+    /// it is one the layer is sealed to.
     KeyMissing,
-    /// The session gave a key for it, and its layer is not encrypted.
-    NotEncrypted,
-    /// The key the session gave, or the one its KBS released, does not decrypt
-    /// the layer.
+    /// A key the session gave for it opens none of its layers: the artifact is
+    /// not encrypted, or not sealed to that key.
+    KeyUnused,
+    /// A key the session gave, or the one its KBS released, does not decrypt
+    /// the layer sealed to it.
     KeyDoesNotOpen,
     /// The KBS refused to release the key, or answered with none it could.
     KeyNotReleased,
@@ -373,8 +378,9 @@ mod prepared_frame {
     }
 }
 
-/// The bytes an [`InitError`] is kept in, whatever it says.
-pub const INIT_ERROR_FRAME: usize = 512;
+/// The bytes an [`InitError`] is kept in, whatever it says: room for a plugin's
+/// reference at its longest.
+pub const INIT_ERROR_FRAME: usize = 640;
 
 /// [`SessionMetadata::init_error`] on the wire: `null`, or the error's CBOR in a
 /// byte string of [`INIT_ERROR_FRAME`] bytes, zeros after it.
@@ -699,35 +705,32 @@ impl std::fmt::Debug for Webhook {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginPin {
-    pub package: String,
-    pub impl_ref: String,
-    /// This plugin artifact's decryption key. `None` ⇒ not encrypted.
-    pub key: Option<Key>,
+    /// The plugin artifact's digest-pinned reference,
+    /// `<registry>/<repository>@sha256:<hex>`: what the session names it by.
+    /// Its encrypted layers open with the session's [`SessionMetadata::keys`].
+    pub reference: String,
 }
 
-/// The decryption key for an encrypted artifact (policy or plugin) —
-/// either the key itself, supplied inline, or a reference to a KBS that
-/// releases it. Carries secrets (the inline key, the KBS token), so it
-/// only ever lives inside AEAD-sealed metadata — never plaintext to the
-/// host. Absence (`Option::None`) means the artifact is not encrypted.
+/// A key an encrypted artifact's layers open with. Carries a secret, the seed,
+/// so it only ever lives inside AEAD-sealed metadata, never plaintext to the
+/// host.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub enum Key {
-    /// The symmetric layer key (ocicrypt private opts), supplied inline at
-    /// POST /sessions. Valid only when the session creator is the artifact
-    /// owner (it already holds the plaintext, so handing itself the key
-    /// leaks nothing). MUST NOT be used for a third-party artifact — that
-    /// would let the consumer decrypt the IP.
-    Inline(Vec<u8>),
+    /// The FIPS 203 seed of an ML-KEM-768 key pair, which opens every layer
+    /// whose key is sealed to it (`enclavid_crypto::jwe`). Whoever holds it
+    /// reads those layers, so it is given by the artifact's owner and never for
+    /// a third party's artifact.
+    Seed(#[serde(with = "serde_bytes")] [u8; 64]),
     /// The key is released by an attestation-gated KBS.
     Kbs(KbsKey),
 }
 
 impl std::fmt::Debug for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never print the inline layer key. The KBS variant carries only a routing
-        // endpoint (non-secret), so it prints normally.
+        // Never print a seed. The KBS variant carries only a routing endpoint
+        // (non-secret), so it prints normally.
         match self {
-            Key::Inline(_) => f.debug_tuple("Inline").field(&"[REDACTED]").finish(),
+            Key::Seed(_) => f.debug_tuple("Seed").field(&"[REDACTED]").finish(),
             Key::Kbs(k) => f.debug_tuple("Kbs").field(k).finish(),
         }
     }
@@ -1576,7 +1579,7 @@ mod decision_tests {
             PullProblem::Malformed,
             PullProblem::NoWasmLayer,
             PullProblem::KeyMissing,
-            PullProblem::NotEncrypted,
+            PullProblem::KeyUnused,
             PullProblem::KeyDoesNotOpen,
             PullProblem::KeyNotReleased,
             PullProblem::ModelUnnamed,
@@ -1586,7 +1589,7 @@ mod decision_tests {
         let artifacts = [
             Artifact::Policy,
             Artifact::Plugin("a".into()),
-            Artifact::Plugin(longest_name.clone()),
+            Artifact::Plugin("a".repeat(MAX_REFERENCE_BYTES)),
         ];
         let longest = InterfaceName::new(&longest_name).unwrap();
         let shortest = InterfaceName::new("a").unwrap();
@@ -1609,6 +1612,8 @@ mod decision_tests {
                 CompileFault::CatalogsPastCap,
                 CompileFault::Unsatisfied(longest.clone()),
                 CompileFault::Unsatisfied(shortest.clone()),
+                CompileFault::ExportedTwice(longest.clone()),
+                CompileFault::ExportedTwice(shortest.clone()),
                 CompileFault::Mismatched(longest),
                 CompileFault::Mismatched(shortest),
                 CompileFault::Invalid,

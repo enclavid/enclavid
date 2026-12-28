@@ -78,7 +78,7 @@ fn a_compile_holds_its_data_about_three_times_at_its_peak() {
     let before = status("VmRSS:");
     let policy = policy();
     let plugins = vec![PluginInstance {
-        package: "test:weights".into(),
+        reference: "test:weights".into(),
         wasm: weights(DATA),
         model_layers: Vec::new(),
     }];

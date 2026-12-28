@@ -118,7 +118,7 @@ fn compile(
     let plugins = plugin
         .into_iter()
         .map(|(wasm, model_layers)| PluginInstance {
-            package: "test:plugin0".into(),
+            reference: "test:plugin0".into(),
             wasm,
             model_layers,
         })

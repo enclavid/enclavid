@@ -41,7 +41,8 @@ use crate::turns::{ConsumerTurns, Turns};
 /// the decrypt keys and the bearers, so it has no `Debug`.
 pub struct Composition {
     pub policy_ref: String,
-    pub policy_key: Option<Key>,
+    /// The keys its encrypted layers open with, the policy's and the plugins'.
+    pub keys: Vec<Key>,
     /// In composition order, which fusion fixes.
     pub plugins: Vec<PluginPin>,
     /// The `Authorization` value for each registry host an artifact is pulled
@@ -61,7 +62,7 @@ impl Composition {
         let consumer = metadata.consumer.as_ref()?;
         Some(Self {
             policy_ref: metadata.policy_ref.clone(),
-            policy_key: metadata.policy_key.clone(),
+            keys: metadata.keys.clone(),
             plugins: consumer.plugins.clone(),
             registry_auth: consumer.registry_auth.clone(),
             consumer: principal(consumer).to_owned(),
@@ -82,18 +83,19 @@ impl Composition {
 
     /// Its content address — see [`composition_key`].
     pub fn key(&self) -> CompositionKey {
-        composition_key(&self.policy_ref, self.policy_key.as_ref(), &self.plugins)
+        composition_key(&self.policy_ref, &self.keys, &self.plugins)
     }
 
     /// Every artifact it pins — the policy, then each plugin in composition
     /// order — with its ref and the bearer its registry is asked with.
     pub fn artifacts(&self) -> Vec<(Artifact, &str, &[u8])> {
         std::iter::once((Artifact::Policy, self.policy_ref.as_str()))
-            .chain(
-                self.plugins
-                    .iter()
-                    .map(|pin| (Artifact::Plugin(pin.package.clone()), pin.impl_ref.as_str())),
-            )
+            .chain(self.plugins.iter().map(|pin| {
+                (
+                    Artifact::Plugin(pin.reference.clone()),
+                    pin.reference.as_str(),
+                )
+            }))
             .map(|(artifact, artifact_ref)| {
                 let bearer = policy_pull::bearer_for_ref(&self.registry_auth, artifact_ref);
                 (artifact, artifact_ref, bearer)
@@ -333,45 +335,48 @@ impl Compositions {
             turns,
             &composition.policy_ref,
             policy_bearer,
-            composition.policy_key.as_ref(),
+            &composition.keys,
             Some(&kbs_ctx),
             within,
         );
         let plugin_futs = composition.plugins.iter().map(|pin| {
-            let bearer = policy_pull::bearer_for_ref(&composition.registry_auth, &pin.impl_ref);
+            let bearer = policy_pull::bearer_for_ref(&composition.registry_auth, &pin.reference);
             let registry = &self.registry;
             let kbs_ctx = &kbs_ctx;
             async move {
                 policy_pull::wasm_layer(
                     registry,
                     turns,
-                    &pin.impl_ref,
+                    &pin.reference,
                     bearer,
-                    pin.key.as_ref(),
+                    &composition.keys,
                     Some(kbs_ctx),
                     within,
                 )
                 .await
-                .map(|(layer, model_layers)| (pin.package.clone(), layer, model_layers))
             }
         });
         let (policy_res, plugin_results) =
             futures::future::join(policy_fut, futures::future::join_all(plugin_futs)).await;
 
-        let (policy, policy_model_layers) = policy_res.map_err(|e| {
+        let (policy, policy_model_layers, policy_opened) = policy_res.map_err(|e| {
             safe_logger::debug!(
                 "compile: the policy's manifest failed for {for_whom} (policy_ref={}): {e}",
                 composition.policy_ref,
             );
             pull_failure(Artifact::Policy, &e)
         })?;
+        let mut opened: Vec<usize> = policy_opened.into_iter().collect();
         let mut plugins = Vec::with_capacity(plugin_results.len());
         for (pin, res) in composition.plugins.iter().zip(plugin_results) {
-            plugins.push(res.map_err(|e| {
+            let (layer, model_layers, plugin_opened) = res.map_err(|e| {
                 safe_logger::debug!("compile: a plugin's manifest failed for {for_whom}: {e}");
-                pull_failure(Artifact::Plugin(pin.package.clone()), &e)
-            })?);
+                pull_failure(Artifact::Plugin(pin.reference.clone()), &e)
+            })?;
+            opened.extend(plugin_opened);
+            plugins.push((pin.reference.clone(), layer, model_layers));
         }
+        every_key_opens(composition.keys.len(), &opened)?;
 
         // Then the layers themselves, one after another in composition order —
         // policy first — as one stream into the COMPILE boundary: each fetched
@@ -392,9 +397,9 @@ impl Compositions {
         // their bytes reach only the execution-worker (`crate::model_files`).
         let mut lengths = Vec::with_capacity(plugins.len());
         let mut plugin_layers = Vec::with_capacity(plugins.len());
-        for (package, layer, model_layers) in plugins {
-            lengths.push((package.clone(), layer.length(), model_layers));
-            plugin_layers.push((Artifact::Plugin(package), layer));
+        for (reference, layer, model_layers) in plugins {
+            lengths.push((reference.clone(), layer.length(), model_layers));
+            plugin_layers.push((Artifact::Plugin(reference), layer));
         }
         // Before a byte of wasm moves: a composition past the session's terms is
         // refused as too large, as one past what the compile carries is.
@@ -451,6 +456,17 @@ pub(crate) fn unavailable(artifact: Artifact, problem: Option<PullProblem>) -> U
     }
 }
 
+/// Whether each of a session's `keys` keys opened a layer of its composition,
+/// `opened` naming the places of those that did: one that opened none is the
+/// session's init error, on the policy, whose pin gives the keys.
+fn every_key_opens(keys: usize, opened: &[usize]) -> Result<(), Unavailable> {
+    if (0..keys).all(|at| opened.contains(&at)) {
+        Ok(())
+    } else {
+        Err(unavailable(Artifact::Policy, Some(PullProblem::KeyUnused)))
+    }
+}
+
 /// What a compile that produced no bundle makes of the request: a refusal is
 /// the composition's and permanent — the compiler decided it from the pinned
 /// bytes alone — so it is the session's [`InitError`], kept as the compiler
@@ -465,10 +481,10 @@ fn classify_compile_error(for_whom: &str, policy_ref: &str, e: CompileError) -> 
 }
 
 /// Content-address of a fused composition: each artifact (policy + ORDERED
-/// plugins) as `(ref, decrypt key)`. The compiled bundle is a pure function of
-/// the pulled-and-decrypted artifact bytes and nothing session-specific, so it
-/// is the right cache key — sessions pinning the same artifacts share one
-/// pull + fuse + Cranelift compile.
+/// plugins) by its ref, and the keys that decrypt them. The compiled bundle is
+/// a pure function of the pulled-and-decrypted artifact bytes and nothing
+/// session-specific, so it is the right cache key — sessions pinning the same
+/// artifacts share one pull + fuse + Cranelift compile.
 ///
 /// **A cache HIT skips the two gates a MISS goes through** (download, then
 /// decrypt) — it hands back the already pulled-and-decrypted component. The two
@@ -480,33 +496,33 @@ fn classify_compile_error(for_whom: &str, policy_ref: &str, e: CompileError) -> 
 ///     is the license check. A ref names registry, repository and digest, and a
 ///     registry grants pull per repository, so a session allowed the ref is
 ///     allowed exactly the bytes that were compiled.
-///   * **Decrypt authority** — the [`Key`] — is in the key ([`Decrypt`]):
-///     plaintext shares; an inline key (the owner's secret) only with holders of
-///     the same key; a KBS with anyone. Encryption's job is secrecy from the
-///     PLATFORM (KBS releases only to the attested TEE), NOT per-consumer
-///     licensing — that is the download gate — so a KBS needs no per-consumer
-///     credential here. (A metered/licensed KBS would be consulted every session
-///     as the registry is, never folded into this key: the cache only ever skips
-///     the decrypt+compile, never a per-session check.)
+///   * **Decrypt authority** — the [`Key`]s — is in the key ([`KeyInput`]):
+///     plaintext shares; a seed (the owner's secret) only with holders of the
+///     same seed — never by the `kid` the layer names, which is public; a KBS
+///     with anyone. Encryption's job is secrecy from the PLATFORM (KBS releases
+///     only to the attested TEE), NOT per-consumer licensing — that is the
+///     download gate — so a KBS needs no per-consumer credential here. (A
+///     metered/licensed KBS would be consulted every session as the registry
+///     is, never folded into this key: the cache only ever skips the
+///     decrypt+compile, never a per-session check.)
 ///
 /// The pins are written as CBOR — every string and list carrying its length,
-/// the plugins in fusion order, which fixes merged first-match — and that is
-/// hashed. Refs are digest-pinned (session create refuses a tag), so one key
-/// never names two different contents.
-pub fn composition_key(
-    policy_ref: &str,
-    policy_key: Option<&Key>,
-    plugins: &[PluginPin],
-) -> CompositionKey {
+/// the plugins in fusion order — and that is hashed. Refs are digest-pinned
+/// (session create refuses a tag), so one key never names two different
+/// contents.
+pub fn composition_key(policy_ref: &str, keys: &[Key], plugins: &[PluginPin]) -> CompositionKey {
+    let mut keys: Vec<KeyInput> = keys
+        .iter()
+        .map(|key| match key {
+            Key::Seed(seed) => KeyInput::Seed(Sha256::digest(seed).into()),
+            Key::Kbs(_) => KeyInput::Kbs,
+        })
+        .collect();
+    keys.sort();
     let inputs = Inputs {
-        policy: ArtifactInput::new(policy_ref, policy_key),
-        plugins: plugins
-            .iter()
-            .map(|pin| Plugin {
-                package: &pin.package,
-                artifact: ArtifactInput::new(&pin.impl_ref, pin.key.as_ref()),
-            })
-            .collect(),
+        policy: policy_ref,
+        plugins: plugins.iter().map(|pin| pin.reference.as_str()).collect(),
+        keys,
     };
     let mut cbor = Vec::new();
     ciborium::into_writer(&inputs, &mut cbor)
@@ -521,43 +537,23 @@ pub fn composition_key(
 /// [`composition_key`] hashes.
 #[derive(Serialize)]
 struct Inputs<'a> {
-    policy: ArtifactInput<'a>,
-    /// In fusion order.
-    plugins: Vec<Plugin<'a>>,
+    /// The policy's digest-pinned ref.
+    policy: &'a str,
+    /// The plugins' digest-pinned refs, in fusion order.
+    plugins: Vec<&'a str>,
+    /// What decrypts them — none for a composition with nothing encrypted,
+    /// which is then shared with anyone. In order, so the same keys given in
+    /// another order are the same.
+    keys: Vec<KeyInput>,
 }
 
-#[derive(Serialize)]
-struct Plugin<'a> {
-    package: &'a str,
-    artifact: ArtifactInput<'a>,
-}
-
-/// One artifact: its digest-pinned ref, and what decrypts it.
-#[derive(Serialize)]
-struct ArtifactInput<'a> {
-    reference: &'a str,
-    decrypt: Decrypt,
-}
-
-impl<'a> ArtifactInput<'a> {
-    fn new(reference: &'a str, key: Option<&Key>) -> Self {
-        let decrypt = match key {
-            None => Decrypt::Nothing,
-            Some(Key::Inline(bytes)) => Decrypt::InlineKey(Sha256::digest(bytes).into()),
-            Some(Key::Kbs(_)) => Decrypt::Kbs,
-        };
-        Self { reference, decrypt }
-    }
-}
-
-/// What decrypts an artifact, as far as sharing its compile goes.
-#[derive(Serialize)]
-enum Decrypt {
-    /// Not encrypted: shared with anyone.
-    Nothing,
-    /// A key given inline, by its digest — never the key itself, so nothing
-    /// hashed holds the secret: shared with its holders alone.
-    InlineKey([u8; 32]),
+/// A key that decrypts the composition's layers, as far as sharing its compile
+/// goes.
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+enum KeyInput {
+    /// A seed, by its digest — never the seed itself, so nothing hashed holds
+    /// the secret: shared with its holders alone.
+    Seed([u8; 32]),
     /// A KBS, which releases to any attested enclave: shared with anyone.
     Kbs,
 }

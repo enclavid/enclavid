@@ -201,8 +201,8 @@ impl MediaStore for CountingMediaStore {
 fn all_plugins() -> Vec<PluginInstance> {
     fixtures::all_plugins()
         .into_iter()
-        .map(|(package, wasm)| PluginInstance {
-            package: package.to_string(),
+        .map(|(reference, wasm)| PluginInstance {
+            reference: reference.to_string(),
             wasm: wasm.to_vec(),
             model_layers: Vec::new(),
         })
@@ -611,10 +611,10 @@ async fn the_selfie_age_is_read_by_vendor_models() {
     };
     let mut plugins = all_plugins();
     for plugin in &mut plugins {
-        if plugin.package == fixtures::FACE_DETECT_PACKAGE {
+        if plugin.reference == fixtures::FACE_DETECT_PACKAGE {
             plugin.wasm = fixtures::face_detect().to_vec();
             plugin.model_layers = vec![layer("detector.onnx", &detector, 1)];
-        } else if plugin.package == fixtures::FACE_AGE_PACKAGE {
+        } else if plugin.reference == fixtures::FACE_AGE_PACKAGE {
             plugin.wasm = fixtures::face_age().to_vec();
             plugin.model_layers = vec![
                 layer("age.onnx", &graph, 2),
@@ -950,10 +950,10 @@ async fn the_selfies_liveness_is_read_by_vendor_models() {
     };
     let mut plugins = all_plugins();
     for plugin in &mut plugins {
-        if plugin.package == fixtures::FACE_DETECT_PACKAGE {
+        if plugin.reference == fixtures::FACE_DETECT_PACKAGE {
             plugin.wasm = fixtures::face_detect().to_vec();
             plugin.model_layers = vec![layer("detector.onnx", &detector, 1)];
-        } else if plugin.package == fixtures::FACE_LIVENESS_PACKAGE {
+        } else if plugin.reference == fixtures::FACE_LIVENESS_PACKAGE {
             plugin.wasm = fixtures::face_liveness().to_vec();
             plugin.model_layers = vec![
                 layer("minifasnet-v2.onnx", &v2, 2),
@@ -1769,22 +1769,22 @@ async fn hybrid_core_plus_runtime_plugin_resolves_strictly() {
     // imports extra/tag (unsatisfied — a runtime import of the core).
     let baked = vec![
         PluginInstance {
-            package: fixtures::WELL_KNOWN_PACKAGE.to_string(),
+            reference: fixtures::WELL_KNOWN_PACKAGE.to_string(),
             wasm: fixtures::well_known().to_vec(),
             model_layers: Vec::new(),
         },
         PluginInstance {
-            package: fixtures::FACE_DETECT_PACKAGE.to_string(),
+            reference: fixtures::FACE_DETECT_PACKAGE.to_string(),
             wasm: fixtures::test_face_detect().to_vec(),
             model_layers: Vec::new(),
         },
         PluginInstance {
-            package: fixtures::FACE_AGE_PACKAGE.to_string(),
+            reference: fixtures::FACE_AGE_PACKAGE.to_string(),
             wasm: fixtures::test_face_age().to_vec(),
             model_layers: Vec::new(),
         },
         PluginInstance {
-            package: fixtures::FACE_LIVENESS_PACKAGE.to_string(),
+            reference: fixtures::FACE_LIVENESS_PACKAGE.to_string(),
             wasm: fixtures::test_face_liveness().to_vec(),
             model_layers: Vec::new(),
         },
@@ -1793,7 +1793,7 @@ async fn hybrid_core_plus_runtime_plugin_resolves_strictly() {
 
     // HYBRID: link extra at runtime over the pre-fused core.
     let runtime = vec![PluginInstance {
-        package: fixtures::EXTRA_PACKAGE.to_string(),
+        reference: fixtures::EXTRA_PACKAGE.to_string(),
         wasm: fixtures::extra().to_vec(),
         model_layers: Vec::new(),
     }];

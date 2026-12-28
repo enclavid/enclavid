@@ -49,7 +49,7 @@ const POLICY_PACKAGE: &str = "enclavid:composed-policy";
 /// is held twice at most here — its components and the component they become.
 ///
 /// Fails loud if a component's bytes aren't a component, if two plugins
-/// register under the same `package` id, or if a wac graph operation
+/// export an interface a component imports, or if a wac graph operation
 /// fails (e.g. a type mismatch on a functional wiring). Where the failure is
 /// the composition's, the error carries the [`CompileFault`] saying which.
 pub(crate) fn fuse(
@@ -60,10 +60,18 @@ pub(crate) fn fuse(
 
     let policy_id = register(&mut graph, POLICY_PACKAGE, policy_wasm, Artifact::Policy)?;
     let mut plugin_ids: Vec<PackageId> = Vec::with_capacity(plugins.len());
-    for plugin in plugins {
-        let artifact = Artifact::Plugin(plugin.package.clone());
-        let id = register(&mut graph, &plugin.package, plugin.wasm, artifact)?;
-        reject_reserved_exports(&graph, id, &plugin.package)?;
+    for (i, plugin) in plugins.into_iter().enumerate() {
+        // Registered under its place in the composition, as a package's label
+        // is spelled: the reference is the session's name for it, not a
+        // package's.
+        let artifact = Artifact::Plugin(plugin.reference);
+        let id = register(
+            &mut graph,
+            &format!("enclavid:plugin-{i}"),
+            plugin.wasm,
+            artifact.clone(),
+        )?;
+        reject_reserved_exports(&graph, id, artifact)?;
         plugin_ids.push(id);
     }
 
@@ -91,14 +99,25 @@ pub(crate) fn fuse(
             .map(|(name, _)| name.clone())
             .collect();
         for import_name in fn_imports {
-            // Find the exporting plugin (never the consumer itself).
-            let source = plugin_insts.iter().find_map(|(inst, id)| {
+            // The exporting plugin (never the consumer itself): one, since a
+            // second would be a choice the pins do not make.
+            let mut sources = plugin_insts.iter().filter_map(|(inst, id)| {
                 (*id != consumer_id
                     && graph.types()[graph[*id].ty()]
                         .exports
                         .contains_key(&import_name))
                 .then_some(*inst)
             });
+            let source = sources.next();
+            if sources.next().is_some() {
+                return Err(wasmtime::Error::msg(format!(
+                    "more than one plugin exports `{import_name}`"
+                ))
+                .context(CompileFault::about(
+                    &import_name,
+                    CompileFault::ExportedTwice,
+                )));
+            }
             if let Some(inst) = source {
                 let export = graph
                     .alias_instance_export(inst, &import_name)
@@ -486,18 +505,16 @@ fn is_host_reserved(name: &str) -> bool {
 fn reject_reserved_exports(
     graph: &CompositionGraph,
     pkg_id: PackageId,
-    package: &str,
+    plugin: Artifact,
 ) -> wasmtime::Result<()> {
     for name in graph.types()[graph[pkg_id].ty()].exports.keys() {
         if is_host_reserved(name) {
             return Err(wasmtime::Error::msg(format!(
-                "plugin `{package}` exports host-reserved interface `{name}`: a \
+                "the {plugin:?} exports host-reserved interface `{name}`: a \
                  plugin may import host capabilities but must never export one \
                  (host interfaces are served exclusively by the TEE)",
             ))
-            .context(CompileFault::ReservedExport(Artifact::Plugin(
-                package.into(),
-            ))));
+            .context(CompileFault::ReservedExport(plugin)));
         }
     }
     Ok(())

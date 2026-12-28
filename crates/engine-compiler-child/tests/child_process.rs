@@ -166,7 +166,7 @@ async fn components_that_stop_part_way_are_not_compiled() {
         policy: StreamLen::new(1000).unwrap(),
         policy_model_layers: Vec::new(),
         plugins: vec![PluginLength {
-            package: "p".into(),
+            reference: "p".into(),
             length: StreamLen::new(1000).unwrap(),
             model_layers: Vec::new(),
         }],
@@ -240,8 +240,8 @@ async fn dead_child_surfaces_error_not_hang() {
 async fn a_real_policy_compiles_through_the_spawned_child() {
     let plugins: Vec<PluginInstance> = xtask::fixtures::all_plugins()
         .into_iter()
-        .map(|(package, wasm)| PluginInstance {
-            package: package.to_string(),
+        .map(|(reference, wasm)| PluginInstance {
+            reference: reference.to_string(),
             wasm: wasm.to_vec(),
             model_layers: Vec::new(),
         })

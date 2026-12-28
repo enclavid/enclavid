@@ -126,12 +126,12 @@ pub const MODEL_DATA_SUFFIX: &str = ".onnx.data";
 #[serde(try_from = "UncheckedArtifact")]
 pub enum Artifact {
     Policy,
-    /// The plugin pinned under this package — the name a session pins it by
-    /// and fusion registers it under. Held to [`is_wit_name`] where decoded.
+    /// The plugin pinned by this reference, the name a session pins it by.
+    /// Held to [`is_reference`] where decoded.
     Plugin(String),
 }
 
-/// An [`Artifact`] as it arrives, before its package is held to the rule.
+/// An [`Artifact`] as it arrives, before its reference is held to the rule.
 #[derive(Deserialize)]
 enum UncheckedArtifact {
     Policy,
@@ -144,12 +144,28 @@ impl TryFrom<UncheckedArtifact> for Artifact {
     fn try_from(artifact: UncheckedArtifact) -> Result<Self, Self::Error> {
         match artifact {
             UncheckedArtifact::Policy => Ok(Artifact::Policy),
-            UncheckedArtifact::Plugin(package) if is_wit_name(&package) => {
-                Ok(Artifact::Plugin(package))
+            UncheckedArtifact::Plugin(reference) if is_reference(&reference) => {
+                Ok(Artifact::Plugin(reference))
             }
-            UncheckedArtifact::Plugin(_) => Err("not a package name"),
+            UncheckedArtifact::Plugin(_) => Err("not an artifact reference"),
         }
     }
+}
+
+/// The longest artifact reference a session pins: a registry and repository
+/// of the 255 bytes registries take, a scheme, a tag and a digest.
+pub const MAX_REFERENCE_BYTES: usize = 512;
+
+/// Whether `reference` is spelled as an artifact reference is —
+/// `<registry>/<repository>@sha256:<hex>`, perhaps after `http://` or
+/// `https://` — within [`MAX_REFERENCE_BYTES`]. What a refusal may carry as a
+/// plugin's name, and nothing more.
+pub fn is_reference(reference: &str) -> bool {
+    !reference.is_empty()
+        && reference.len() <= MAX_REFERENCE_BYTES
+        && reference
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._:/@[]".contains(&b))
 }
 
 /// Whether `name` is spelled as a WIT package or interface name is —
@@ -177,6 +193,9 @@ pub enum CompileFault {
     /// Fused, the composition imports this interface, and neither a pinned
     /// plugin nor the host serves it.
     Unsatisfied(InterfaceName),
+    /// More than one plugin exports this interface, which a component imports
+    /// from one.
+    ExportedTwice(InterfaceName),
     /// What serves this import is not of the type it is imported as.
     Mismatched(InterfaceName),
     /// Fused, the composition does not export this interface, which the host
@@ -214,6 +233,9 @@ impl std::fmt::Display for CompileFault {
             Self::CatalogInvalid(a) => write!(f, "the {a:?}'s embedded catalog is invalid"),
             Self::CatalogsPastCap => f.write_str("the embedded catalogs are past their cap"),
             Self::Unsatisfied(i) => write!(f, "nothing serves the import `{}`", i.as_str()),
+            Self::ExportedTwice(i) => {
+                write!(f, "more than one plugin exports `{}`", i.as_str())
+            }
             Self::Mismatched(i) => write!(f, "the import `{}` is served another type", i.as_str()),
             Self::MissingExport(i) => write!(f, "nothing exports `{}`", i.as_str()),
             Self::ModelsMismatched(a) => {
@@ -285,17 +307,32 @@ mod tests {
         assert!(ciborium::from_reader::<InterfaceName, _>(&bytes[..]).is_err());
     }
 
-    /// A plugin's package is held to the same rule where it is decoded.
+    /// A plugin's reference is held to its rule where it is decoded.
     #[test]
-    fn a_package_past_the_rule_does_not_decode() {
+    fn a_reference_past_the_rule_does_not_decode() {
         let decode = |artifact: &Artifact| {
             let mut bytes = Vec::new();
             ciborium::into_writer(artifact, &mut bytes).unwrap();
             ciborium::from_reader::<Artifact, _>(&bytes[..])
         };
-        let pinned = Artifact::Plugin("enclavid:well-known@0.1.0".into());
-        assert_eq!(decode(&pinned).unwrap(), pinned);
+        for pinned in [
+            format!("ghcr.io/enclavid/well-known@sha256:{}", "ab".repeat(32)),
+            format!("https://[::1]:5000/team/p_1:v2@sha256:{}", "cd".repeat(32)),
+        ] {
+            let pinned = Artifact::Plugin(pinned);
+            assert_eq!(decode(&pinned).unwrap(), pinned);
+        }
         assert_eq!(decode(&Artifact::Policy).unwrap(), Artifact::Policy);
-        assert!(decode(&Artifact::Plugin("free text, not a name".into())).is_err());
+        for refused in [
+            String::new(),
+            "free text, not a reference".into(),
+            "r.example/p@sha256:00\n".into(),
+            "a".repeat(MAX_REFERENCE_BYTES + 1),
+        ] {
+            assert!(
+                decode(&Artifact::Plugin(refused.clone())).is_err(),
+                "{refused:?}"
+            );
+        }
     }
 }

@@ -60,7 +60,7 @@ fn compile(policy: Vec<u8>, plugins: Vec<Vec<u8>>) -> Result<BundleParts, Compil
         .into_iter()
         .enumerate()
         .map(|(i, wasm)| PluginInstance {
-            package: format!("test:plugin{i}"),
+            reference: format!("test:plugin{i}"),
             wasm,
             model_layers: Vec::new(),
         })
@@ -102,6 +102,31 @@ fn an_import_a_plugin_serves_compiles() {
     let policy = importing("test:api/api@0.1.0", API);
     let plugin = exporting("test:api/api@0.1.0", API);
     assert_eq!(refusal(policy, vec![plugin]), None);
+}
+
+/// Two plugins exporting the interface an import names leave which serves it a
+/// choice the pins do not make: refused, naming the interface. Two exporting
+/// one nothing imports are no choice at all.
+#[test]
+fn an_import_two_plugins_serve_is_refused() {
+    let policy = importing("test:api/api@0.1.0", API);
+    let plugin = || exporting("test:api/api@0.1.0", API);
+    assert_eq!(
+        refusal(policy, vec![plugin(), plugin()]),
+        Some(CompileFault::ExportedTwice(name("test:api/api@0.1.0")))
+    );
+    let other = importing(
+        "test:other/other@0.1.0",
+        "package test:other@0.1.0 { interface other { pong: func(); } }",
+    );
+    let serving_other = exporting(
+        "test:other/other@0.1.0",
+        "package test:other@0.1.0 { interface other { pong: func(); } }",
+    );
+    assert_eq!(
+        refusal(other, vec![serving_other, plugin(), plugin()]),
+        None
+    );
 }
 
 /// An interface of types alone needs nothing served, as the executor's linker
@@ -241,7 +266,7 @@ fn a_plugin_of_another_type_is_refused() {
     );
 }
 
-/// Bytes that are not a component, named by the package they are pinned as.
+/// Bytes that are not a component, named by the reference they are pinned by.
 #[test]
 fn bytes_that_are_not_a_component_are_refused() {
     let policy = importing("test:api/api@0.1.0", API);

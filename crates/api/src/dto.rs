@@ -73,8 +73,8 @@ impl From<Decision> for DecisionView {
 /// Why a session could not be prepared to run, as the consumer reads it in the
 /// session's view: `{"kind": "pull", "artifact": …, "problem": …}`;
 /// `{"kind": "compile", "problem": …}` with what the problem names beside it —
-/// an artifact, a plugin by the package it is pinned under, or an import by the
-/// interface name it is imported under; or `{"kind": "props", "at": …,
+/// an artifact, a plugin by the reference it is pinned by, or an interface by
+/// its name; or `{"kind": "props", "at": …,
 /// "problem": …}`, `at` the place in the props as they spell it
 /// (`props.people[1].name`) — for `missing`, the object a required field is
 /// missing from. Each problem is one of a fixed set.
@@ -113,15 +113,15 @@ impl From<&InitError> for InitErrorView {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactView {
     Policy,
-    Plugin { package: String },
+    Plugin { reference: String },
 }
 
 impl From<&Artifact> for ArtifactView {
     fn from(artifact: &Artifact) -> Self {
         match artifact {
             Artifact::Policy => ArtifactView::Policy,
-            Artifact::Plugin(package) => ArtifactView::Plugin {
-                package: package.clone(),
+            Artifact::Plugin(reference) => ArtifactView::Plugin {
+                reference: reference.clone(),
             },
         }
     }
@@ -136,6 +136,7 @@ pub enum CompileProblemView {
     CatalogInvalid { artifact: ArtifactView },
     CatalogsPastCap,
     UnsatisfiedImport { interface: String },
+    ExportedTwice { interface: String },
     MismatchedImport { interface: String },
     MissingExport { interface: String },
     ModelsMismatched { artifact: ArtifactView },
@@ -153,6 +154,9 @@ impl From<&CompileFault> for CompileProblemView {
             CompileFault::CatalogInvalid(a) => Self::CatalogInvalid { artifact: a.into() },
             CompileFault::CatalogsPastCap => Self::CatalogsPastCap,
             CompileFault::Unsatisfied(i) => Self::UnsatisfiedImport {
+                interface: i.as_str().into(),
+            },
+            CompileFault::ExportedTwice(i) => Self::ExportedTwice {
                 interface: i.as_str().into(),
             },
             CompileFault::Mismatched(i) => Self::MismatchedImport {
@@ -182,7 +186,7 @@ pub enum PullProblemView {
     Malformed,
     NoWasmLayer,
     KeyMissing,
-    NotEncrypted,
+    KeyUnused,
     KeyDoesNotOpen,
     KeyNotReleased,
     ModelUnnamed,
@@ -198,7 +202,7 @@ impl From<PullProblem> for PullProblemView {
             PullProblem::Malformed => PullProblemView::Malformed,
             PullProblem::NoWasmLayer => PullProblemView::NoWasmLayer,
             PullProblem::KeyMissing => PullProblemView::KeyMissing,
-            PullProblem::NotEncrypted => PullProblemView::NotEncrypted,
+            PullProblem::KeyUnused => PullProblemView::KeyUnused,
             PullProblem::KeyDoesNotOpen => PullProblemView::KeyDoesNotOpen,
             PullProblem::KeyNotReleased => PullProblemView::KeyNotReleased,
             PullProblem::ModelUnnamed => PullProblemView::ModelUnnamed,
@@ -319,8 +323,6 @@ pub struct ResolvedPolicyView {
 /// One plugin pinned into a session's composition, echoed to the consumer.
 #[derive(Serialize)]
 pub struct PluginView {
-    /// The WIT package the plugin satisfies (e.g. `enclavid:well-known`).
-    pub package: String,
     /// Full pinned OCI reference of the plugin artifact.
     pub reference: String,
     /// `sha256:<hex>` digest substring extracted from `reference`.
@@ -332,9 +334,8 @@ impl PluginView {
     /// pinned ref.
     pub fn from_pin(pin: &session_types::PluginPin) -> Self {
         Self {
-            package: pin.package.clone(),
-            reference: pin.impl_ref.clone(),
-            digest: crate::policy_pull::split_pinned_ref(&pin.impl_ref)
+            reference: pin.reference.clone(),
+            digest: crate::policy_pull::split_pinned_ref(&pin.reference)
                 .map(|(_, d)| d.to_string())
                 .unwrap_or_default(),
         }
@@ -771,20 +772,30 @@ mod tests {
 
     use session_types::InterfaceName;
 
-    /// An init error reads as it was kept: a plugin by its package, an import
+    /// An init error reads as it was kept: a plugin by its reference, an import
     /// or a missing export by its interface name, the problem by its name.
     #[test]
     fn an_init_error_reads_as_it_was_kept() {
         let view = |e: InitError| serde_json::to_value(InitErrorView::from(&e)).unwrap();
+        let face_detect = format!("ghcr.io/enclavid/face-detect@sha256:{}", "ab".repeat(32));
         assert_eq!(
             view(InitError::Pull {
-                artifact: Artifact::Plugin("enclavid:face-detect@0.1.0".into()),
-                problem: PullProblem::NotFound,
+                artifact: Artifact::Plugin(face_detect.clone()),
+                problem: PullProblem::KeyUnused,
             }),
             serde_json::json!({
                 "kind": "pull",
-                "artifact": { "kind": "plugin", "package": "enclavid:face-detect@0.1.0" },
-                "problem": "not_found",
+                "artifact": { "kind": "plugin", "reference": face_detect },
+                "problem": "key_unused",
+            })
+        );
+        let twice = InterfaceName::new("acme:kyc/ocr@0.1.0").unwrap();
+        assert_eq!(
+            view(InitError::Compile(CompileFault::ExportedTwice(twice))),
+            serde_json::json!({
+                "kind": "compile",
+                "problem": "exported_twice",
+                "interface": "acme:kyc/ocr@0.1.0",
             })
         );
         assert_eq!(

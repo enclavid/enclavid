@@ -61,7 +61,7 @@ fn mappings_of(needle: &str) -> usize {
 #[test]
 fn loading_a_cwasm_maps_its_data_rather_than_copying_it() {
     let plugins = vec![PluginInstance {
-        package: "test:weights".into(),
+        reference: "test:weights".into(),
         wasm: weights(DATA),
         model_layers: Vec::new(),
     }];

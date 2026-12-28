@@ -51,7 +51,7 @@ repository's `plugins/README.md` says how the platform's are built and pushed.
 ## Props
 
 ```json
-{ "policy": "…", "props": { "min-age": 18 } }
+{ "policy": { "reference": "…" }, "props": { "min-age": 18 } }
 ```
 
 `min-age` is the age the face must be read as, at least, for the session to be
