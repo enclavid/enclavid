@@ -30,7 +30,7 @@ fn refusal(policy: &[u8], plugins: &[PluginInstance]) -> CompileFault {
     let plugins = plugins
         .iter()
         .map(|p| PluginInstance {
-            package: p.package.clone(),
+            reference: p.reference.clone(),
             wasm: p.wasm.clone(),
             model_layers: Vec::new(),
         })
@@ -59,7 +59,7 @@ fn one_byte_past_the_cap_is_refused_before_any_section_is_parsed() {
 #[test]
 fn the_cap_is_on_the_composition_not_on_each_component() {
     let plugin = PluginInstance {
-        package: "enclavid:p".into(),
+        reference: "enclavid:p".into(),
         wasm: carrying(SECTION_DISCLOSURE_FIELDS, CAP / 2 + 1).finish(),
         model_layers: Vec::new(),
     };

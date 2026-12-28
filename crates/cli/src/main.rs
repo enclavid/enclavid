@@ -213,60 +213,45 @@ enum OciCommand {
         #[arg(long)]
         auth: Option<String>,
 
-        /// Encrypt the artifact (ocicrypt `AES_256_CTR_HMAC_SHA256`) under a
-        /// new layer key, written to `--key-out`. Omit for a plaintext push
-        /// (today's default).
-        ///   `inline` — the consumer passes the key, base64, as
-        ///     `"key": "<base64>"` in POST /sessions (owner == the
-        ///     session creator).
-        ///   `kbs` — writes the `--kbs-resource` URI into the artifact's
-        ///     `enc.keys.*` annotation; the key is registered as that KBS
-        ///     resource, the consumer passes `"key": { "kbs": { endpoint } }`
-        ///     and the TEE fetches it under attestation.
-        #[arg(long, value_enum, requires = "key_out")]
-        encrypt: Option<EncryptMode>,
-
-        /// Where the layer key of `--encrypt` goes: a new file, which only
-        /// its owner may read, or `-` for stdout — then everything else the
-        /// push says goes to stderr. Never printed otherwise: a key in a CI
-        /// log is anyone's who reads it. The key is in the form its mode
-        /// takes: base64 for `inline`, the JSON the resource holds for `kbs`.
-        #[arg(long, requires = "encrypt")]
-        key_out: Option<PathBuf>,
-
-        /// KBS resource URI the layer key will be registered under, e.g.
-        /// `kbs:///myrepo/key/1`. Required with `--encrypt kbs`; written
-        /// into the artifact's digest-pinned `enc.keys.*` annotation.
-        #[arg(long)]
-        kbs_resource: Option<String>,
+        /// Encrypt the component (ocicrypt `AES_256_CTR_HMAC_SHA256`) under a
+        /// new key, and seal that key to this public key, a file `enclavid
+        /// oci keygen` wrote: once per recipient, each able to open it. The
+        /// key goes nowhere else — a session pinning the artifact gives the
+        /// seed of a recipient's key. Omit for a plaintext push.
+        #[arg(long = "recipient")]
+        recipients: Vec<PathBuf>,
 
         /// The models' files to push beside the component: every
         /// `<function>.onnx` and `<function>.onnx.data` in this directory,
         /// each a layer of its own named for its file — as `validate
         /// --models` checks them. Pushed in the clear, so not with
-        /// `--encrypt`. Omit for an artifact with no models.
+        /// `--recipient`. Omit for an artifact with no models.
         #[arg(long)]
         models: Option<PathBuf>,
 
         /// Print the pinned reference alone, for another command to read:
         /// `enclavid oci push ... --quiet | enclavid session create
-        /// --policy -`. Not with `--key-out -`, which writes the key there.
+        /// --policy -`.
         #[arg(long)]
         quiet: bool,
 
         /// Push nothing, and say the digest a push would pin the artifact by,
         /// to compare with one pushed: the same files give the same digest.
-        /// Asks no registry. Not with `--encrypt`, whose key is new on every
+        /// Asks no registry. Not with `--recipient`, whose key is new on every
         /// push.
         #[arg(long)]
         dry_run: bool,
     },
-}
 
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum EncryptMode {
-    Inline,
-    Kbs,
+    /// Make a key pair an artifact's component is sealed to: an ML-KEM-768
+    /// key. Its seed goes to `out`, a new file only its owner may read, in
+    /// base64 as a session gives it in a pin's `keys`; its public key goes to
+    /// `out` with `.pub` after it, a JWK for `enclavid oci push --recipient`,
+    /// which anyone who pushes the artifact may hold.
+    Keygen {
+        /// Where the seed goes: a file that must not exist yet.
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -275,8 +260,8 @@ enum SessionCommand {
     ///
     /// Two ways to specify the request body: `--policy <ref>`, with its
     /// `--props`, for the plaintext case, or `--from-file <spec.json>` for
-    /// the full `POST /sessions` payload (plugin pins, per-artifact keys,
-    /// registry_auth). Either way the CLI generates an ephemeral
+    /// the full `POST /sessions` payload (plugin pins, keys, registry
+    /// credentials). Either way the CLI generates an ephemeral
     /// disclosure keypair (unless one is supplied), caches the secret
     /// locally so subsequent `session disclosures` can decrypt, and caches
     /// the API and the returned `session_token` for `session get` /
@@ -300,9 +285,9 @@ enum SessionCommand {
         props: Option<String>,
 
         /// Path to a JSON file holding the **entire** `POST /sessions`
-        /// body — `policy`, `plugins: [{package, impl_ref, key?}]`,
-        /// `policy_key`, `registry_auth`, `props`, etc. (the same shape a
-        /// consumer backend would send). If it omits `disclosure_pubkey`,
+        /// body — `policy: {reference, keys?, plugins?: [{reference}]}`,
+        /// `auth: {registry}`, `props`, etc. (the same shape a consumer
+        /// backend would send). If it omits `disclosure_pubkey`,
         /// the CLI injects an auto-generated one and caches its secret.
         /// Mutually exclusive with `--policy`.
         #[arg(short = 'f', long = "from-file", conflicts_with = "policy")]
@@ -416,9 +401,7 @@ async fn main() -> Result<()> {
                 artifact,
                 reference,
                 auth,
-                encrypt,
-                key_out,
-                kbs_resource,
+                recipients,
                 models,
                 quiet,
                 dry_run,
@@ -427,15 +410,14 @@ async fn main() -> Result<()> {
                     artifact,
                     reference,
                     auth,
-                    encrypt,
-                    key_out,
-                    kbs_resource,
+                    recipients,
                     models,
                     quiet,
                     dry_run,
                 })
                 .await
             }
+            OciCommand::Keygen { out } => commands::oci::keygen::run(out),
         },
         Commands::Session { command } => match command {
             SessionCommand::Create {

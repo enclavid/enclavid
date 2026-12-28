@@ -153,7 +153,7 @@ fn compile(policy: Vec<u8>, plugins: Vec<Vec<u8>>) -> Result<BundleParts, Compil
         .into_iter()
         .enumerate()
         .map(|(i, wasm)| PluginInstance {
-            package: format!("test:plugin{i}"),
+            reference: format!("test:plugin{i}"),
             wasm,
             model_layers: Vec::new(),
         })
@@ -363,16 +363,20 @@ fn a_slot_no_catalog_names_is_refused() {
     );
 }
 
-/// Two catalogs of one slot are refused, unless they are the same bytes —
-/// one artifact pinned twice.
+/// Two catalogs of one slot are refused, unless they are the same bytes — the
+/// one catalog, carried twice. (Two plugins of the same bytes serving an
+/// import are refused for that: here nothing imports what they export.)
 #[test]
 fn a_second_catalog_of_a_slot_is_refused() {
     let policy = embedded(&policy("import test:api/api@0.1.0;", &[("api", API)]));
     let plugin = embedded(&plugin());
     let another = embedded(&plugin_with(r#"{ "title": "Another title" }"#));
 
-    compile(policy.clone(), vec![plugin.clone(), plugin.clone()])
-        .expect("one catalog, twice, is one");
+    compile(
+        embedded(&self::policy("", &[])),
+        vec![plugin.clone(), plugin.clone()],
+    )
+    .expect("one catalog, twice, is one");
     assert_eq!(
         compile(policy, vec![plugin, another]).err(),
         Some(CompileFault::CatalogInvalid(Artifact::Plugin(

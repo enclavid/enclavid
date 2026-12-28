@@ -227,7 +227,7 @@ fn prepare(
         std::iter::once((Artifact::Policy, &policy_wasm)).chain(
             plugins
                 .iter()
-                .map(|p| (Artifact::Plugin(p.package.clone()), &p.wasm)),
+                .map(|p| (Artifact::Plugin(p.reference.clone()), &p.wasm)),
         )
     };
     // The cap first, on lengths alone: everything below parses, and what it
@@ -309,7 +309,7 @@ fn lent(plugins: &[PluginInstance]) -> Vec<PluginInstance> {
     plugins
         .iter()
         .map(|p| PluginInstance {
-            package: p.package.clone(),
+            reference: p.reference.clone(),
             wasm: p.wasm.clone(),
             model_layers: p.model_layers.clone(),
         })

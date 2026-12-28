@@ -84,12 +84,12 @@ impl From<remoc::rtc::CallError> for CompileError {
     }
 }
 
-/// One plugin as a compile request names it: its package, its length in the
+/// One plugin as a compile request names it: its reference, its length in the
 /// components stream, and the model files its artifact carries.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginLength {
-    pub package: String,
+    pub reference: String,
     pub length: StreamLen<MAX_COMPONENTS_BYTES>,
     pub model_layers: Vec<ModelLayer>,
 }
@@ -164,7 +164,7 @@ impl CompileRequest {
     }
 
     /// Receive the components whole: the policy with its model files, and each
-    /// plugin with its package and model files. Past [`MAX_COMPONENTS_BYTES`]
+    /// plugin with its reference and model files. Past [`MAX_COMPONENTS_BYTES`]
     /// together they are refused before a byte is read, as
     /// [`StreamError::Long`].
     ///
@@ -182,7 +182,7 @@ impl CompileRequest {
             .chain(
                 self.plugins
                     .into_iter()
-                    .map(|p| (Some((p.package, p.model_layers)), p.length.get())),
+                    .map(|p| (Some((p.reference, p.model_layers)), p.length.get())),
             )
             .map(|(plugin, len)| (plugin, Vec::with_capacity(len as usize), len as usize))
             .collect();
@@ -203,10 +203,10 @@ impl CompileRequest {
         let (_, policy, _) = parts.next().expect("the policy is always first");
         let plugins = parts
             .map(|(plugin, wasm, _)| {
-                let (package, model_layers) =
+                let (reference, model_layers) =
                     plugin.expect("every part after the policy is a plugin");
                 PluginInstance {
-                    package,
+                    reference,
                     wasm,
                     model_layers,
                 }
@@ -243,7 +243,7 @@ impl CompileSource {
             .iter()
             .map(|p| {
                 Some(PluginLength {
-                    package: p.package.clone(),
+                    reference: p.reference.clone(),
                     length: StreamLen::new(p.wasm.len() as u64)?,
                     model_layers: p.model_layers.clone(),
                 })
@@ -262,7 +262,7 @@ impl CompileSource {
     }
 
     /// Components streamed through: the policy's length and model files, each
-    /// plugin's package, length and model files, and `components` yielding
+    /// plugin's reference, length and model files, and `components` yielding
     /// their bytes in that order, as they come. `None` past
     /// [`MAX_COMPONENTS_BYTES`] together.
     ///
@@ -286,9 +286,9 @@ impl CompileSource {
         }
         let plugins = plugins
             .into_iter()
-            .map(|(package, len, model_layers)| {
+            .map(|(reference, len, model_layers)| {
                 Some(PluginLength {
-                    package,
+                    reference,
                     length: StreamLen::new(len)?,
                     model_layers,
                 })
@@ -391,7 +391,7 @@ mod tests {
             let (tx, body) = bin::channel();
             tokio::spawn(fleet_stream::send(tx, cwasm));
             Ok(CompileReply {
-                meta: plugins.iter().flat_map(|p| p.package.bytes()).collect(),
+                meta: plugins.iter().flat_map(|p| p.reference.bytes()).collect(),
                 cwasm: header,
                 body,
             })
@@ -452,17 +452,17 @@ mod tests {
 
         let plugins = vec![
             PluginInstance {
-                package: "p1".into(),
+                reference: "p1".into(),
                 wasm: vec![0; 3],
                 model_layers: Vec::new(),
             },
             PluginInstance {
-                package: "p2".into(),
+                reference: "p2".into(),
                 wasm: vec![],
                 model_layers: Vec::new(),
             },
             PluginInstance {
-                package: "p3".into(),
+                reference: "p3".into(),
                 wasm: vec![1; 70_000],
                 model_layers: Vec::new(),
             },

@@ -1,27 +1,35 @@
 //! Artifact-key acquisition ("our keyprovider").
 //!
-//! Given an encrypted OCI layer's per-artifact [`Key`], produce the
-//! ocicrypt [`PrivateLayerBlockCipherOptions`] the TEE decrypts the layer
-//! with. We run this dispatch ourselves rather than using ocicrypt's
+//! Given an encrypted OCI layer and the [`Key`]s its artifact is pinned with,
+//! produce the ocicrypt [`PrivateLayerBlockCipherOptions`] the TEE decrypts
+//! the layer with. We run this dispatch ourselves rather than using ocicrypt's
 //! grpc/cmd/native keyprovider transports, because the TEE has no outbound
 //! network — the KBS handshake is relayed leg-by-leg through the hatch.
 //!
-//! - [`Key::Inline`] → the consumer-supplied bytes ARE the private-opts JSON
-//!   (valid only when the session creator owns the artifact).
-//! - [`Key::Kbs`]    → run the standard Trustee **RCAR** handshake against
-//!   the author's KBS and fetch the layer key as a KBS *resource*. The
-//!   resource bytes are the private-opts JSON, JWE-sealed to a per-pull
-//!   ephemeral key. See `[[project-trustee-rcar-protocol]]`.
+//! - [`Key::Seed`] → the layer's [`ocicrypt::ANNOTATION_JWE`] holds its
+//!   private opts sealed to each ML-KEM-768 key that may open it, each JWE
+//!   naming its key by `kid`; the seed's key opens the one naming it.
+//! - [`Key::Kbs`]  → run the standard Trustee **RCAR** handshake against
+//!   the author's KBS and fetch the layer key as the KBS *resource* the
+//!   layer's [`KBS_ANNOTATION`] names. The resource bytes are the
+//!   private-opts JSON, JWE-sealed to a per-pull ephemeral key. See
+//!   `[[project-trustee-rcar-protocol]]`.
 
 use std::collections::HashMap;
 
 use enclavid_boundary::{AuthN, Untrusted, reason};
+use enclavid_crypto::CryptoError;
+use enclavid_crypto::jwe::Recipient;
 use enclavid_crypto::ocicrypt::{self, PrivateLayerBlockCipherOptions};
 use enclavid_kbs_client::{RcarSession, SampleEvidence, TeeKeyPair};
 use hatch_client::{KbsClient, KbsRequest, KbsResponse};
 use session_types::Key;
 
 use crate::boundary::Hatch;
+
+/// The layer annotation naming the KBS resource its key is released as,
+/// `kbs:///<repo>/<type>/<tag>`.
+pub const KBS_ANNOTATION: &str = "org.opencontainers.image.enc.keys.provider.enclavid-kbs";
 
 /// Context the [`Key::Kbs`] path needs: the hatch relay client that
 /// couriers each RCAR leg to the author's KBS.
@@ -46,9 +54,11 @@ pub enum KeyFailure {
     /// The KBS answered and released no key: it refused, or what it sent holds
     /// none.
     NotReleased,
-    /// The key the session gave inline is not one.
-    Invalid,
-    /// The artifact does not say which KBS resource holds its key.
+    /// The layer names a key the session gave, and what it seals to that key
+    /// does not open with it.
+    DoesNotOpen,
+    /// What the layer says of its key is not as it must be: a sealed key that
+    /// does not parse, or a KBS resource not named as one.
     Malformed,
 }
 
@@ -67,23 +77,68 @@ impl std::fmt::Display for KeyError {
     }
 }
 
-/// Resolve the private block-cipher options for an encrypted layer.
+/// The private block-cipher options of an encrypted layer, and the place in
+/// `keys` of the key that gave them: a seed whose key a JWE of the layer names,
+/// or else the session's KBS, where the layer names a resource of one. `None`
+/// where the layer is sealed to none of `keys`.
 pub async fn obtain_priv_opts(
     annotations: &HashMap<String, String>,
-    key: &Key,
+    keys: &[Key],
     ctx: Option<&KbsContext<'_>>,
-) -> Result<PrivateLayerBlockCipherOptions, KeyError> {
-    match key {
-        Key::Inline(bytes) => ocicrypt::privopts_from_json(bytes)
-            .map_err(|e| KeyError::new(KeyFailure::Invalid, e.to_string())),
-        Key::Kbs(params) => {
-            let ctx = ctx.ok_or_else(|| {
-                KeyError::new(KeyFailure::Unanswered, "kbs key requires a KBS context")
-            })?;
-            let resource = resource_uri(annotations)?;
-            kbs_release(&params.endpoint, &resource, ctx).await
-        }
+) -> Result<Option<(usize, PrivateLayerBlockCipherOptions)>, KeyError> {
+    if let Some(sealed) = annotations.get(ocicrypt::ANNOTATION_JWE)
+        && let Some(opened) = open_sealed(sealed, keys)?
+    {
+        return Ok(Some(opened));
     }
+    let kbs = keys.iter().enumerate().find_map(|(at, key)| match key {
+        Key::Kbs(params) => Some((at, params)),
+        Key::Seed(_) => None,
+    });
+    let (Some((at, params)), Some(resource)) = (kbs, annotations.get(KBS_ANNOTATION)) else {
+        return Ok(None);
+    };
+    let ctx =
+        ctx.ok_or_else(|| KeyError::new(KeyFailure::Unanswered, "kbs key requires a KBS context"))?;
+    let private = kbs_release(&params.endpoint, resource.trim(), ctx).await?;
+    Ok(Some((at, private)))
+}
+
+/// What the seeds among `keys` open of `sealed`, an
+/// [`ocicrypt::ANNOTATION_JWE`] value: the first JWE in it naming one of their
+/// keys, opened with that key, and the key's place in `keys`.
+fn open_sealed(
+    sealed: &str,
+    keys: &[Key],
+) -> Result<Option<(usize, PrivateLayerBlockCipherOptions)>, KeyError> {
+    let malformed = |e: CryptoError| KeyError::new(KeyFailure::Malformed, e.to_string());
+    let seeds: Vec<(usize, Recipient, String)> = keys
+        .iter()
+        .enumerate()
+        .filter_map(|(at, key)| match key {
+            Key::Seed(seed) => {
+                let recipient = Recipient::from_seed(seed);
+                let kid = recipient.kid();
+                Some((at, recipient, kid))
+            }
+            Key::Kbs(_) => None,
+        })
+        .collect();
+    if seeds.is_empty() {
+        return Ok(None);
+    }
+    for jwe in ocicrypt::jwes_in(sealed).map_err(malformed)? {
+        let kid = enclavid_crypto::jwe::kid_in(&jwe).map_err(malformed)?;
+        let Some((at, recipient, _)) = seeds.iter().find(|(_, _, k)| *k == kid) else {
+            continue;
+        };
+        let json = recipient
+            .open(&jwe)
+            .map_err(|e| KeyError::new(KeyFailure::DoesNotOpen, e.to_string()))?;
+        let private = ocicrypt::privopts_from_json(&json).map_err(malformed)?;
+        return Ok(Some((*at, private)));
+    }
+    Ok(None)
 }
 
 /// Drive the 3-leg Trustee RCAR handshake to release the layer key.
@@ -270,26 +325,12 @@ fn session_cookie(headers: &[(String, String)]) -> Result<String, KeyError> {
     ))
 }
 
-/// Read the KBS resource URI (`kbs:///<repo>/<type>/<tag>`) from the
-/// artifact's `org.opencontainers.image.enc.keys.*` annotation. Author-
-/// written and covered by the manifest digest, so the pinned reference
-/// integrity-protects which resource the layer key comes from — the hatch
-/// / consumer cannot redirect the TEE to a different key.
-fn resource_uri(annotations: &HashMap<String, String>) -> Result<String, KeyError> {
-    annotations
-        .iter()
-        .find(|(k, _)| k.starts_with(ocicrypt::ANNOTATION_KEYS_PREFIX))
-        .map(|(_, v)| v.trim().to_string())
-        .ok_or_else(|| {
-            KeyError::new(
-                KeyFailure::Malformed,
-                "kbs key: encrypted layer missing enc.keys.* annotation",
-            )
-        })
-}
-
-/// Map a `kbs:///<repo>/<type>/<tag>` resource URI to its KBS request path
-/// `/kbs/v0/resource/<repo>/<type>/<tag>`.
+/// Map a `kbs:///<repo>/<type>/<tag>` resource URI, as the layer's
+/// [`KBS_ANNOTATION`] names it, to its KBS request path
+/// `/kbs/v0/resource/<repo>/<type>/<tag>`. The annotation is the author's and
+/// covered by the manifest digest, so the pinned reference fixes which resource
+/// the layer key comes from: the hatch or the consumer cannot redirect the TEE
+/// to another key.
 fn resource_path(resource: &str) -> Result<String, KeyError> {
     let malformed = || {
         KeyError::new(
@@ -307,22 +348,104 @@ fn resource_path(resource: &str) -> Result<String, KeyError> {
 
 #[cfg(test)]
 mod tests {
+    use base64ct::Encoding;
+
     use super::*;
 
-    #[test]
-    fn resource_uri_read_from_enc_keys_annotation() {
-        let mut ann = HashMap::new();
-        ann.insert(
-            format!("{}provider.enclavid-kbs", ocicrypt::ANNOTATION_KEYS_PREFIX),
-            "kbs:///myrepo/key/1".to_string(),
-        );
-        assert_eq!(resource_uri(&ann).unwrap(), "kbs:///myrepo/key/1");
+    fn seed(first: u8) -> [u8; 64] {
+        core::array::from_fn(|i| first.wrapping_add(i as u8))
     }
 
-    #[test]
-    fn resource_uri_missing_annotation_errors() {
-        let ann = HashMap::new();
-        assert!(resource_uri(&ann).is_err());
+    /// The annotations of a layer whose private opts are sealed to the keys of
+    /// `seeds`.
+    fn sealed_to(
+        private: &PrivateLayerBlockCipherOptions,
+        seeds: &[[u8; 64]],
+    ) -> HashMap<String, String> {
+        let publics: Vec<Vec<u8>> = seeds
+            .iter()
+            .map(|s| Recipient::from_seed(s).public())
+            .collect();
+        HashMap::from([(
+            ocicrypt::ANNOTATION_JWE.to_string(),
+            ocicrypt::jwe_annotation(private, &publics).unwrap(),
+        )])
+    }
+
+    /// A seed opens the JWE that names its key, wherever the key is among the
+    /// session's and the JWE among the layer's; a layer sealed to none of them
+    /// gives nothing.
+    #[tokio::test]
+    async fn a_seed_opens_what_is_sealed_to_its_key() {
+        let (_, _, private) = ocicrypt::encrypt(b"component");
+        let annotations = sealed_to(&private, &[seed(1), seed(2)]);
+        let keys = [Key::Seed(seed(9)), Key::Seed(seed(2))];
+        let (at, opened) = obtain_priv_opts(&annotations, &keys, None)
+            .await
+            .unwrap()
+            .expect("the second key opens it");
+        assert_eq!(at, 1);
+        assert_eq!(
+            ocicrypt::privopts_to_json(&opened).unwrap(),
+            ocicrypt::privopts_to_json(&private).unwrap()
+        );
+        let none = obtain_priv_opts(&annotations, &[Key::Seed(seed(9))], None).await;
+        assert!(none.unwrap().is_none());
+        assert!(
+            obtain_priv_opts(&HashMap::new(), &keys, None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A JWE naming a key whose seed does not open it, and an annotation that
+    /// does not parse, are told apart: the one a key that does not open, the
+    /// other the artifact not as it must be.
+    #[tokio::test]
+    async fn what_does_not_open_is_told_from_what_does_not_parse() {
+        let (_, _, private) = ocicrypt::encrypt(b"component");
+        let mut annotations = sealed_to(&private, &[seed(1)]);
+        let jwe = &ocicrypt::jwes_in(&annotations[ocicrypt::ANNOTATION_JWE]).unwrap()[0];
+        let mut tampered: serde_json::Value = serde_json::from_str(jwe).unwrap();
+        tampered["ciphertext"] = "AAAA".into();
+        annotations.insert(
+            ocicrypt::ANNOTATION_JWE.to_string(),
+            base64ct::Base64::encode_string(tampered.to_string().as_bytes()),
+        );
+        let e = obtain_priv_opts(&annotations, &[Key::Seed(seed(1))], None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, KeyFailure::DoesNotOpen);
+
+        annotations.insert(ocicrypt::ANNOTATION_JWE.to_string(), "not base64!".into());
+        let e = obtain_priv_opts(&annotations, &[Key::Seed(seed(1))], None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, KeyFailure::Malformed);
+    }
+
+    /// A KBS key goes to the resource the layer names under its one
+    /// annotation, and to none where the layer names none: another provider's
+    /// annotation is not it.
+    #[tokio::test]
+    async fn a_kbs_key_is_for_the_layer_naming_a_resource() {
+        let keys = [Key::Kbs(session_types::KbsKey {
+            endpoint: "https://kbs.example".into(),
+        })];
+        let other = HashMap::from([(
+            format!("{}provider.other", ocicrypt::ANNOTATION_KEYS_PREFIX),
+            "kbs:///myrepo/key/1".to_string(),
+        )]);
+        assert!(
+            obtain_priv_opts(&other, &keys, None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let named = HashMap::from([(KBS_ANNOTATION.to_string(), "kbs:///myrepo/key/1".into())]);
+        let e = obtain_priv_opts(&named, &keys, None).await.unwrap_err();
+        assert_eq!(e.kind, KeyFailure::Unanswered);
     }
 
     #[test]

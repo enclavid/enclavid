@@ -44,8 +44,8 @@ const LIMITS: RoundLimits = RoundLimits {
 fn all_plugins() -> Vec<engine_executor::PluginInstance> {
     xtask::fixtures::all_plugins()
         .into_iter()
-        .map(|(package, wasm)| engine_executor::PluginInstance {
-            package: package.to_string(),
+        .map(|(reference, wasm)| engine_executor::PluginInstance {
+            reference: reference.to_string(),
             wasm: wasm.to_vec(),
             model_layers: Vec::new(),
         })

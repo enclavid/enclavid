@@ -299,7 +299,7 @@ fn session_composition_key(
     })?;
     Ok(composition_key(
         &metadata.policy_ref,
-        metadata.policy_key.as_ref(),
+        &metadata.keys,
         &consumer.plugins,
     ))
 }

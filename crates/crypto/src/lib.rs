@@ -13,9 +13,10 @@
 //!   sender's keypair is ephemeral, so the TEE cannot reopen what it sealed.
 //! - [`ocicrypt`] — faithful ocicrypt layer encryption
 //!   (`AES_256_CTR_HMAC_SHA256`) for encrypted-OCI policy/plugin
-//!   artifacts; encrypt (CLI) + decrypt (TEE) as a tested pair. The layer
-//!   key reaches the TEE inline or via a standard Trustee KBS resource
-//!   (see `enclavid-kbs-client`) — no bespoke key-wrap lives here.
+//!   artifacts; encrypt (CLI) + decrypt (TEE) as a tested pair.
+//! - [`jwe`] — a layer's key sealed to an ML-KEM-768 key
+//!   (`ML-KEM-768+A192KW`), as an encrypted layer carries it for each key
+//!   that may open it, and as a KBS resource response is sealed.
 //!
 //! Leaf crate: no enclavid dependencies. Every function takes raw key /
 //! recipient material + bytes (+ AAD); callers own key management and
@@ -24,6 +25,7 @@
 mod error;
 
 pub mod aead;
+pub mod jwe;
 pub mod kdf;
 pub mod ocicrypt;
 pub mod sealed_box;

@@ -9,8 +9,6 @@
 //! is enforced TEE-side by re-verifying the layer digest on pull.
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use engine_types::limits::MAX_MODEL_FILE_BYTES;
 use oci_client::Reference;
 use oci_client::annotations::ORG_OPENCONTAINERS_IMAGE_TITLE;
@@ -21,14 +19,13 @@ use oci_client::secrets::RegistryAuth;
 use reqwest::header::HeaderValue;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use enclavid_crypto::ocicrypt;
+use enclavid_crypto::{jwe, ocicrypt};
 
-use crate::EncryptMode;
+use super::keygen;
 use crate::plain_http;
 use crate::registry_auth;
 
@@ -44,9 +41,6 @@ const WASM_LAYER_MEDIA_TYPE: &str = "application/wasm";
 /// its data file alike. Matches `crates/api/src/policy_pull.rs::MODEL_LAYER`.
 const MODEL_LAYER_MEDIA_TYPE: &str = "application/vnd.cncf.model.weight.v1.raw";
 const POLICY_CONFIG_MEDIA_TYPE: &str = "application/vnd.enclavid.policy.config.v1+json";
-/// Keyprovider name for the KBS resource-URI annotation
-/// (`org.opencontainers.image.enc.keys.provider.enclavid-kbs`).
-const KBS_PROVIDER: &str = "provider.enclavid-kbs";
 
 /// What `oci push` was asked.
 pub struct Asked {
@@ -54,32 +48,14 @@ pub struct Asked {
     /// `<registry>/<repository>[:tag]`.
     pub reference: String,
     pub auth: Option<String>,
-    pub encrypt: Option<EncryptMode>,
-    /// Where the layer key of `encrypt` goes: a new file, or `-` for stdout.
-    pub key_out: Option<PathBuf>,
-    pub kbs_resource: Option<String>,
+    /// The public keys the component's key is sealed to, each a file `oci
+    /// keygen` wrote; none for a component pushed in the clear.
+    pub recipients: Vec<PathBuf>,
     pub models: Option<PathBuf>,
     /// Print the pinned reference alone, for another command to read.
     pub quiet: bool,
     /// Push nothing, and say the digest a push would pin the artifact by.
     pub dry_run: bool,
-}
-
-/// Where what a push says goes: stdout, or stderr while stdout carries the
-/// layer key.
-#[derive(Clone, Copy)]
-enum Say {
-    Out,
-    Err,
-}
-
-impl Say {
-    fn line(self, text: impl std::fmt::Display) {
-        match self {
-            Say::Out => println!("{text}"),
-            Say::Err => eprintln!("{text}"),
-        }
-    }
 }
 
 /// Push what `asked` names.
@@ -88,21 +64,14 @@ pub async fn run(asked: Asked) -> Result<()> {
         artifact,
         reference,
         auth: auth_override,
-        encrypt,
-        key_out,
-        kbs_resource,
+        recipients,
         models,
         quiet,
         dry_run,
     } = asked;
-    let key_to_stdout = key_out.as_deref() == Some(Path::new("-"));
-    if quiet && key_to_stdout {
-        bail!("--quiet and --key-out - would both write to stdout: write the key to a file");
-    }
-    if dry_run && encrypt.is_some() {
+    if dry_run && !recipients.is_empty() {
         bail!("a dry run cannot say an encrypted artifact's digest: its key is new on every push");
     }
-    let say = if key_to_stdout { Say::Err } else { Say::Out };
     let parsed_ref = Reference::from_str(&reference)
         .with_context(|| format!("invalid OCI reference: {reference}"))?;
     let registry = parsed_ref.registry().to_string();
@@ -115,26 +84,23 @@ pub async fn run(asked: Asked) -> Result<()> {
 
     // The models' files go in the clear, so an encrypted artifact carries
     // none rather than one whose weights are readable beside it.
-    if encrypt.is_some() && models.is_some() {
-        bail!("model files cannot be encrypted: push them without --encrypt");
+    if !recipients.is_empty() && models.is_some() {
+        bail!("model files cannot be encrypted: push them without --recipient");
     }
     let model_layers = match &models {
         Some(dir) => model_layers(dir)?,
         None => Vec::new(),
     };
+    let recipients = recipients
+        .iter()
+        .map(|path| keygen::read_public(path))
+        .collect::<Result<Vec<_>>>()?;
 
     let bytes =
         std::fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
 
-    // Plaintext (default) or ocicrypt-encrypted layer per `--encrypt`.
-    let layer = build_layer(bytes, encrypt, kbs_resource.as_deref())?;
-    // The key is written before anything is pushed: a layer pushed under a
-    // key that was then lost could never be read.
-    let key_file = match (&layer.key, &key_out) {
-        (Some(key), Some(out)) => write_key(out, key)?,
-        (None, None) => None,
-        _ => bail!("--key-out names where the key of --encrypt goes: give both or neither"),
-    };
+    // Plaintext, or encrypted with its key sealed to each recipient.
+    let layer = build_layer(bytes, &recipients)?;
     let wasm_layer = ImageLayer::new(layer.bytes, layer.media_type, layer.annotations);
     let mut layers: Vec<ImageLayer> = vec![wasm_layer];
     layers.extend(model_layers);
@@ -157,11 +123,11 @@ pub async fn run(asked: Asked) -> Result<()> {
         if quiet {
             println!("{pinned}");
         } else {
-            say.line(format_args!(
+            println!(
                 "Not pushed (dry run): {} → {registry}/{repository}:{tag}",
                 artifact.display()
-            ));
-            say_artifact(say, &layers, &digest, &pinned);
+            );
+            say_artifact(&layers, &digest, &pinned);
         }
         return Ok(());
     }
@@ -193,28 +159,23 @@ pub async fn run(asked: Asked) -> Result<()> {
     )
     .await;
     if let Err(e) = pushed {
-        // The push failed, so its key goes too: a retry may write the same
-        // path.
-        if let Some(file) = &key_file {
-            let _ = std::fs::remove_file(file);
-        }
         return Err(failed(e, "pushing OCI artifact"));
     }
 
     if !quiet {
-        say.line(format_args!(
+        println!(
             "Pushed: {} → {}/{}:{}",
             artifact.display(),
             registry,
             repository,
             tag
-        ));
-        say_artifact(say, &layers, &digest, &pinned);
-        say.line("");
-        say.line("Use the pinned ref above as `--policy` of `enclavid session create`.");
-        if let Some(mode) = encrypt {
-            say.line("");
-            say_key(say, mode, key_file.as_deref(), kbs_resource.as_deref());
+        );
+        say_artifact(&layers, &digest, &pinned);
+        println!();
+        println!("Use the pinned ref above as `--policy` of `enclavid session create`.");
+        if !recipients.is_empty() {
+            println!();
+            say_sealed(&recipients);
         }
     }
 
@@ -232,10 +193,7 @@ pub async fn run(asked: Asked) -> Result<()> {
         .await
         .map_err(|e| failed(e, "retagging as :latest"))?;
         if !quiet {
-            say.line(format_args!(
-                "Also tagged: {}/{}:{}",
-                registry, repository, LATEST_TAG
-            ));
+            println!("Also tagged: {}/{}:{}", registry, repository, LATEST_TAG);
         }
     }
 
@@ -247,17 +205,17 @@ pub async fn run(asked: Asked) -> Result<()> {
 
 /// The model files beside the component, then the digest the artifact is
 /// pinned by.
-fn say_artifact(say: Say, layers: &[ImageLayer], digest: &str, pinned: &str) {
+fn say_artifact(layers: &[ImageLayer], digest: &str, pinned: &str) {
     for layer in &layers[1..] {
         let name = layer
             .annotations
             .as_ref()
             .and_then(|a| a.get(ORG_OPENCONTAINERS_IMAGE_TITLE))
             .map_or("", String::as_str);
-        say.line(format_args!("  with {name} ({} bytes)", layer.data.len()));
+        println!("  with {name} ({} bytes)", layer.data.len());
     }
-    say.line(format_args!("Digest:     {digest}"));
-    say.line(format_args!("Pinned ref: {pinned}"));
+    println!("Digest:     {digest}");
+    println!("Pinned ref: {pinned}");
 }
 
 /// `layers` and `config`, then `manifest`, the bytes that name them, pushed
@@ -370,79 +328,39 @@ fn registry_client_config(registry: &str) -> ClientConfig {
     }
 }
 
-/// The wasm layer as pushed, and, when it is encrypted, its key.
+/// The wasm layer as pushed.
 struct Layer {
     bytes: Vec<u8>,
     media_type: String,
     annotations: Option<BTreeMap<String, String>>,
-    /// The layer key in the form its mode takes it: for `inline`, base64, as
-    /// the `"key"` of a session; for `kbs`, the private-opts JSON, as the
-    /// resource's body.
-    key: Option<Vec<u8>>,
 }
 
-/// Build the wasm layer per the chosen encryption mode.
-///
-/// Both modes produce the SAME standard-ocicrypt ciphertext + `enc.pubopts`
-/// annotation; they differ only in how the layer key (the private-opts
-/// JSON) reaches the TEE:
-/// - `None` → plaintext `application/wasm`, no annotations (today's path).
-/// - `inline` → the consumer passes the key, base64, as `"key": "<base64>"`
-///   (owner == creator).
-/// - `kbs` → writes the `--kbs-resource` URI into the `enc.keys.*`
-///   annotation (digest-pinned, the TEE reads it to locate the key); the key
-///   is registered as that KBS resource.
-fn build_layer(
-    bytes: Vec<u8>,
-    encrypt: Option<EncryptMode>,
-    kbs_resource: Option<&str>,
-) -> Result<Layer> {
-    // A resource given without `--encrypt kbs` would otherwise push the
-    // layer in the clear, or under a key no KBS holds.
-    if kbs_resource.is_some() && !matches!(encrypt, Some(EncryptMode::Kbs)) {
-        bail!("--kbs-resource is only valid with --encrypt kbs");
-    }
-    let Some(mode) = encrypt else {
+/// The wasm layer: plaintext `application/wasm` with no annotations when there
+/// are no `recipients`; else ocicrypt-encrypted under a new key, its public
+/// cipher options in `enc.pubopts` and its key sealed to each of `recipients`,
+/// ML-KEM-768 encapsulation keys, in `enc.keys.jwe` — both covered by the
+/// manifest digest a session pins. The key itself goes nowhere else: a session
+/// opens it with the seed of a recipient's key.
+fn build_layer(bytes: Vec<u8>, recipients: &[Vec<u8>]) -> Result<Layer> {
+    if recipients.is_empty() {
         return Ok(Layer {
             bytes,
             media_type: WASM_LAYER_MEDIA_TYPE.to_string(),
             annotations: None,
-            key: None,
         });
-    };
-
+    }
     let (ciphertext, public, private) = ocicrypt::encrypt(&bytes);
-    let mut annotations = BTreeMap::new();
-    annotations.insert(
-        ocicrypt::ANNOTATION_PUBOPTS.to_string(),
-        ocicrypt::pubopts_to_annotation(&public).map_err(|e| anyhow!("pubopts: {e}"))?,
-    );
-    let key = ocicrypt::privopts_to_json(&private).map_err(|e| anyhow!("privopts: {e}"))?;
-
-    let key = match mode {
-        EncryptMode::Inline => BASE64.encode(&key).into_bytes(),
-        EncryptMode::Kbs => {
-            let resource = kbs_resource.ok_or_else(|| {
-                anyhow!("--encrypt kbs requires --kbs-resource kbs:///<repo>/<type>/<tag>")
-            })?;
-            let rel = resource
-                .strip_prefix("kbs:///")
-                .ok_or_else(|| anyhow!("--kbs-resource must be kbs:///<repo>/<type>/<tag>"))?;
-            if rel.split('/').filter(|p| !p.is_empty()).count() != 3 {
-                bail!("--kbs-resource must be kbs:///<repo>/<type>/<tag>");
-            }
-            // The resource URI (not the key) goes in the artifact; it's
-            // covered by the manifest digest the TEE pins, so it can't be
-            // redirected. The key itself is registered out-of-band as that
-            // KBS resource — the TEE fetches it under attestation.
-            annotations.insert(
-                format!("{}{}", ocicrypt::ANNOTATION_KEYS_PREFIX, KBS_PROVIDER),
-                resource.to_string(),
-            );
-            key
-        }
-    };
-
+    let annotations = BTreeMap::from([
+        (
+            ocicrypt::ANNOTATION_PUBOPTS.to_string(),
+            ocicrypt::pubopts_to_annotation(&public).map_err(|e| anyhow!("pubopts: {e}"))?,
+        ),
+        (
+            ocicrypt::ANNOTATION_JWE.to_string(),
+            ocicrypt::jwe_annotation(&private, recipients)
+                .map_err(|e| anyhow!("sealing the layer key: {e}"))?,
+        ),
+    ]);
     Ok(Layer {
         bytes: ciphertext,
         media_type: format!(
@@ -450,69 +368,19 @@ fn build_layer(
             ocicrypt::ENCRYPTED_MEDIA_SUFFIX
         ),
         annotations: Some(annotations),
-        key: Some(key),
     })
 }
 
-/// Write the layer key to `out`: a new file, which only its owner may read,
-/// or stdout for `-`. The file it wrote, when it wrote one.
-fn write_key(out: &Path, key: &[u8]) -> Result<Option<PathBuf>> {
-    if out == Path::new("-") {
-        let mut stdout = std::io::stdout().lock();
-        stdout
-            .write_all(key)
-            .and_then(|()| stdout.write_all(b"\n"))
-            .context("writing the layer key to stdout")?;
-        return Ok(None);
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(out).with_context(|| {
-        format!(
-            "creating {} for the layer key — it must not exist yet",
-            out.display()
-        )
-    })?;
-    file.write_all(key)
-        .with_context(|| format!("writing the layer key to {}", out.display()))?;
-    Ok(Some(out.to_path_buf()))
-}
-
-/// What the layer key of `mode`, in `key_file` or on stdout, is for — never
-/// the key itself.
-fn say_key(say: Say, mode: EncryptMode, key_file: Option<&Path>, kbs_resource: Option<&str>) {
-    let place = match key_file {
-        Some(file) => format!("is in {}", file.display()),
-        None => "went to stdout".to_string(),
-    };
-    say.line(format_args!(
-        "Encrypted (ocicrypt {}). The layer key {place}: keep it secret.",
+/// Which keys the component's key is sealed to, by the `kid` its layer names
+/// each by, and what a session takes to open it.
+fn say_sealed(recipients: &[Vec<u8>]) {
+    println!(
+        "Encrypted (ocicrypt {}), its key sealed to:",
         ocicrypt::CIPHER_AES256CTR_HMAC_SHA256
-    ));
-    match mode {
-        EncryptMode::Inline => {
-            say.line("Pass it, base64 already, as  \"key\": \"<the key>\"");
-            say.line("  in POST /api/v1/sessions (per policy / plugin).");
-        }
-        EncryptMode::Kbs => {
-            let Some(resource) = kbs_resource else {
-                return;
-            };
-            let rel = resource.trim_start_matches("kbs:///");
-            let data =
-                key_file.map_or_else(|| "@-".to_string(), |file| format!("@{}", file.display()));
-            say.line(format_args!("Register it as the KBS resource {resource}:"));
-            say.line(format_args!(
-                "  curl -X POST <kbs>/kbs/v0/resource/{rel} \\\n       \
-                 -H \"Authorization: Bearer <admin-token>\" --data-binary {data}"
-            ));
-            say.line("Then the consumer passes  \"key\": { \"kbs\": { \"endpoint\": \"<kbs>\" } }");
-            say.line("  in POST /api/v1/sessions (per policy / plugin).");
-        }
+    );
+    for public in recipients {
+        println!("  kid {}", jwe::kid_of(public));
     }
+    println!("A session pinning it gives the key of one of them — the file `enclavid oci keygen`");
+    println!("wrote beside the public key — in the pin's `keys`.");
 }

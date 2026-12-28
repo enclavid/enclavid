@@ -106,7 +106,9 @@ pub async fn run(asked: Asked) -> Result<()> {
             }
             value
         }
-        (None, Some(policy)) => serde_json::json!({ "policy": policy_from(policy).await? }),
+        (None, Some(policy)) => {
+            serde_json::json!({ "policy": { "reference": policy_from(policy).await? } })
+        }
         (None, None) => anyhow::bail!("pass either --policy <ref> or --from-file <spec.json>"),
     };
     if let Some(props) = asked.props.as_deref() {

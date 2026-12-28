@@ -296,7 +296,7 @@ mod tests {
         let compiler = Compiler::new(leg.clone());
 
         let plugins = vec![engine_types::composition::PluginInstance {
-            package: "p".into(),
+            reference: "p".into(),
             wasm: vec![0],
             model_layers: Vec::new(),
         }];
