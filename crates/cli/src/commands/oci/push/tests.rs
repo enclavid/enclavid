@@ -55,71 +55,42 @@ fn a_directory_of_no_model_files_is_an_error() {
     assert!(model_layers(&dir.path().join("absent")).is_err());
 }
 
-/// The key each mode gives opens the layer: base64 for `inline`, the JSON
-/// itself for `kbs`, whose layer also names its resource.
+/// A layer sealed to two keys opens with the seed of either: the JWE naming
+/// its key gives the private opts, which decrypt the layer.
 #[test]
-fn each_mode_gives_the_key_that_opens_its_layer() {
-    let resource = "kbs:///acme/key/1";
-    for (mode, kbs_resource) in [
-        (EncryptMode::Inline, None),
-        (EncryptMode::Kbs, Some(resource)),
-    ] {
-        let layer = build_layer(b"component".to_vec(), Some(mode), kbs_resource).unwrap();
-        let key = layer.key.unwrap();
-        let json = match mode {
-            EncryptMode::Inline => BASE64.decode(&key).unwrap(),
-            EncryptMode::Kbs => key,
-        };
-        let annotations = layer.annotations.unwrap();
-        let public =
-            ocicrypt::pubopts_from_annotation(&annotations[ocicrypt::ANNOTATION_PUBOPTS]).unwrap();
-        let private = ocicrypt::privopts_from_json(&json).unwrap();
+fn a_sealed_layer_opens_with_each_recipients_seed() {
+    let seeds = [[1u8; 64], [2u8; 64]];
+    let keys = seeds.map(|seed| jwe::Recipient::from_seed(&seed));
+    let layer = build_layer(b"component".to_vec(), &keys.each_ref().map(|k| k.public())).unwrap();
+    assert_eq!(
+        layer.media_type,
+        format!(
+            "{WASM_LAYER_MEDIA_TYPE}{}",
+            ocicrypt::ENCRYPTED_MEDIA_SUFFIX
+        )
+    );
+    let annotations = layer.annotations.unwrap();
+    let public =
+        ocicrypt::pubopts_from_annotation(&annotations[ocicrypt::ANNOTATION_PUBOPTS]).unwrap();
+    let sealed = ocicrypt::jwes_in(&annotations[ocicrypt::ANNOTATION_JWE]).unwrap();
+    assert_eq!(sealed.len(), 2);
+    for (key, jwe) in keys.iter().zip(&sealed) {
+        assert_eq!(jwe::kid_in(jwe).unwrap(), key.kid());
+        let private = ocicrypt::privopts_from_json(&key.open(jwe).unwrap()).unwrap();
         assert_eq!(
             ocicrypt::decrypt(&layer.bytes, &public, &private).unwrap(),
             b"component"
         );
-        let named = annotations.get(&format!(
-            "{}{KBS_PROVIDER}",
-            ocicrypt::ANNOTATION_KEYS_PREFIX
-        ));
-        assert_eq!(named.map(String::as_str), kbs_resource);
     }
 }
 
-/// A KBS resource goes with `--encrypt kbs` alone, and that one needs one of
-/// the right shape: else a layer meant for a KBS would go in the clear, or
-/// under a key no KBS holds.
+/// With no recipient, the component goes in the clear, as it is.
 #[test]
-fn a_kbs_resource_goes_with_encrypt_kbs_alone() {
-    let resource = Some("kbs:///acme/key/1");
-    assert!(build_layer(b"c".to_vec(), None, resource).is_err());
-    assert!(build_layer(b"c".to_vec(), Some(EncryptMode::Inline), resource).is_err());
-    assert!(build_layer(b"c".to_vec(), Some(EncryptMode::Kbs), None).is_err());
-    assert!(
-        build_layer(
-            b"c".to_vec(),
-            Some(EncryptMode::Kbs),
-            Some("kbs:///acme/key")
-        )
-        .is_err()
-    );
-    let plain = build_layer(b"c".to_vec(), None, None).unwrap();
+fn with_no_recipient_the_layer_goes_in_the_clear() {
+    let plain = build_layer(b"c".to_vec(), &[]).unwrap();
     assert_eq!(plain.media_type, WASM_LAYER_MEDIA_TYPE);
-    assert!(plain.key.is_none());
-}
-
-/// The key file is a new one only its owner may read; one already there is
-/// never written over.
-#[test]
-fn a_key_file_is_new_and_its_owners_alone() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("key");
-    assert_eq!(write_key(&out, b"secret").unwrap(), Some(out.clone()));
-    let mode = std::fs::metadata(&out).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
-    assert!(write_key(&out, b"another").is_err());
-    assert_eq!(std::fs::read(&out).unwrap(), b"secret");
+    assert_eq!(plain.bytes, b"c");
+    assert!(plain.annotations.is_none());
 }
 
 /// A registry on this machine takes plain http and no proxy; any other takes
@@ -153,17 +124,16 @@ fn plain_http_goes_to_a_registry_on_this_machine_alone() {
     }
 }
 
-/// What a dry run of an artifact written into `dir` asks, with `encrypt`.
-fn dry_run(dir: &Path, encrypt: Option<EncryptMode>) -> Asked {
+/// What a dry run of an artifact written into `dir` asks, sealed to
+/// `recipients`.
+fn dry_run(dir: &Path, recipients: Vec<PathBuf>) -> Asked {
     let artifact = dir.join("plugin.wasm");
     std::fs::write(&artifact, b"component").unwrap();
     Asked {
         artifact,
         reference: "registry.invalid/acme/plugin:1".to_string(),
         auth: None,
-        encrypt,
-        key_out: encrypt.map(|_| dir.join("key")),
-        kbs_resource: None,
+        recipients,
         models: None,
         quiet: true,
         dry_run: true,
@@ -175,18 +145,16 @@ fn dry_run(dir: &Path, encrypt: Option<EncryptMode>) -> Asked {
 #[tokio::test]
 async fn a_dry_run_asks_no_registry() {
     let dir = tempfile::tempdir().unwrap();
-    run(dry_run(dir.path(), None)).await.unwrap();
+    run(dry_run(dir.path(), Vec::new())).await.unwrap();
 }
 
-/// A dry run of an encrypted push is refused, its key written nowhere: the key
-/// is new on every push, and so is the digest.
+/// A dry run of an encrypted push is refused: the layer's key is new on every
+/// push, and so is the digest.
 #[tokio::test]
 async fn a_dry_run_of_an_encrypted_push_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(
-        run(dry_run(dir.path(), Some(EncryptMode::Inline)))
-            .await
-            .is_err()
-    );
-    assert!(!dir.path().join("key").exists());
+    let key = dir.path().join("key");
+    keygen::run(key.clone()).unwrap();
+    let public = dir.path().join("key.pub");
+    assert!(run(dry_run(dir.path(), vec![public])).await.is_err());
 }

@@ -14,8 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 enclavid-embedded = { path = "../embedded", features = ["embed"] }
-# ocicrypt layer encryption (encrypt side) for the
-# `enclavid oci push --encrypt` path.
+# ocicrypt layer encryption (encrypt side) and the ML-KEM-768 key its key is
+# sealed to: `enclavid oci keygen`, `enclavid oci push --recipient`.
 enclavid-crypto = { path = "../crypto" }
 # A model's graph and data file checked as the process that runs it checks
 # them — what `validate` holds a project's models to. No ONNX Runtime: nothing
