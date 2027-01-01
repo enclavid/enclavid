@@ -1,27 +1,27 @@
 //! Policy + plugin artifact resolution, in two steps. [`wasm_layer`] fetches an
 //! artifact's manifest, checks it against the pinned reference in the TEE,
-//! picks its wasm layer and, for an encrypted one, obtains its key — everything
-//! that can be refused before a byte of wasm moves. [`WasmLayer::pieces`] then
-//! fetches that one layer as a stream, held to the size and digest the verified
-//! manifest declares and decrypted on the way, for the compile to read as it
-//! comes. The policy and plugin paths share this one trust gate. [`manifest`]
-//! alone is how a session shows, before its first round runs, that it may pull
-//! what it pins — whether its compile then turns out to be cached or not.
+//! picks its wasm layer and obtains its key — everything that can be refused
+//! before a byte of wasm moves. [`WasmLayer::pieces`] then fetches that one
+//! layer as a stream, held to the size and digest the verified manifest
+//! declares and decrypted on the way, for the compile to read as it comes. The
+//! policy and plugin paths share this one trust gate. [`manifest`] alone is how
+//! a session shows, before its first round runs, that it may pull what it pins
+//! — whether its compile then turns out to be cached or not.
 //!
 //! An artifact's model files — its models' graphs and data files — are layers
 //! of their own beside its component ([`layers`]), each fetched the same way
-//! ([`model_file_pieces`]) — never by the compile, which takes only their names
-//! and digests, but into L2 for the execution-worker (`crate::model_files`).
-//! An encrypted one is known by its plaintext's digest, which only its sealed
-//! private opts hold: what names it is the key that opens it.
+//! ([`ModelFileLayer::pieces`]) — never by the compile, which takes only their
+//! names and digests, but into L2 for the execution-worker
+//! (`crate::model_files`). One is known by its plaintext's digest, which only
+//! its sealed private opts hold: what names it is the key that opens it.
 //! No other layer is fetched: the manifest's digest pins the whole artifact,
 //! every layer's digest is inside it, and the rest are not used.
 //!
-//! An artifact is encrypted whole or not at all: given a key, every layer taken
-//! from it — its component and each model file — opens with that key, and a
-//! layer in the clear is refused; given none, every layer taken is in the
-//! clear. So no one can put a layer of their own beside another's sealed ones
-//! in one artifact: the key that opens those is not theirs to seal to.
+//! Every layer taken from an artifact — its component and each model file — is
+//! encrypted, and opens with the key the session gives the artifact; a layer
+//! in the clear is refused. So no one can put a layer of their own beside
+//! another's sealed ones in one artifact: the key that opens those is not
+//! theirs to seal to.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -84,7 +84,7 @@ pub enum PullError {
     NoWasmLayer,
     #[error("a layer is encrypted, and the session gave no key it is sealed to")]
     KeyMissing,
-    #[error("a layer is in the clear, though the session gave a key for its artifact")]
+    #[error("a layer is in the clear, where every layer taken is encrypted")]
     NotEncrypted,
     #[error("a model layer is not named `<function>.onnx` or `<function>.onnx.data`")]
     ModelUnnamed,
@@ -191,16 +191,15 @@ pub struct WasmLayer {
     registry_auth: Vec<u8>,
     digest: String,
     size: u64,
-    decrypt: Option<LayerDecryptor>,
+    decrypt: LayerDecryptor,
     within: Option<Duration>,
 }
 
-/// Fetch and check an artifact's manifest, and pick its wasm layer: a
-/// plaintext `application/wasm` one where the session gives the artifact no
-/// key, an ocicrypt-encrypted one opened with `key` where it gives one
-/// ([`wasm_descriptor`]). The manifest, and later the layer, each take one of
-/// `turns` for as long as they are fetched, and each pull `within` where the
-/// session's terms name a deadline. Beside the layer, the model files the
+/// Fetch and check an artifact's manifest, and pick its wasm layer, an
+/// ocicrypt-encrypted one opened with `key`, the key the session gives the
+/// artifact ([`wasm_descriptor`]). The manifest, and later the layer, each take
+/// one of `turns` for as long as they are fetched, and each pull `within` where
+/// the session's terms name a deadline. Beside the layer, the model files the
 /// artifact carries, as the compile names them ([`model_files_of`]).
 pub async fn wasm_layer(
     registry: &RegistryClient<Hatch>,
@@ -234,13 +233,12 @@ pub async fn wasm_layer(
     Ok((layer, model_layers))
 }
 
-/// The first wasm layer of `layers`, and, where it is encrypted, its decryptor
-/// ([`opened`]).
+/// The first wasm layer of `layers`, and its decryptor ([`opened`]).
 async fn wasm_descriptor(
     layers: Vec<OciDescriptor>,
     opener: Option<&Opener<'_>>,
     kbs_ctx: Option<&KbsContext<'_>>,
-) -> Result<(OciDescriptor, Option<LayerDecryptor>), PullError> {
+) -> Result<(OciDescriptor, LayerDecryptor), PullError> {
     for descriptor in layers {
         let encrypted = if descriptor.media_type == WASM_LAYER {
             false
@@ -253,13 +251,9 @@ async fn wasm_descriptor(
         } else {
             continue;
         };
-        let decrypt = match opened(&descriptor.annotations, encrypted, opener, kbs_ctx).await? {
-            Some((public, private)) => Some(
-                LayerDecryptor::new(&public, &private)
-                    .map_err(|e| PullError::Decrypt(e.to_string()))?,
-            ),
-            None => None,
-        };
+        let (public, private) = opened(&descriptor.annotations, encrypted, opener, kbs_ctx).await?;
+        let decrypt = LayerDecryptor::new(&public, &private)
+            .map_err(|e| PullError::Decrypt(e.to_string()))?;
         return Ok((descriptor, decrypt));
     }
     Err(PullError::NoWasmLayer)
@@ -268,16 +262,14 @@ async fn wasm_descriptor(
 /// What an artifact's verified manifest says of the layers a composition takes
 /// from it, opened with the key the session gives it.
 pub struct Layers {
-    /// The length of its wasm layer: the one [`wasm_layer`] would pick,
-    /// plaintext or encrypted, whose plaintext an AES-CTR layer shares the
-    /// length of.
+    /// The length of its wasm layer: the one [`wasm_layer`] would pick, whose
+    /// plaintext an AES-CTR layer shares the length of.
     pub wasm_size: u64,
     /// The model files it carries, in the manifest's order.
     pub model_files: Vec<ModelFileLayer>,
 }
 
-/// The [`Layers`] of a verified manifest, every layer taken opened with `key`,
-/// or every one in the clear where the session gives the artifact none
+/// The [`Layers`] of a verified manifest, every layer taken opened with `key`
 /// ([`opened`]).
 pub async fn layers(
     manifest: &[u8],
@@ -295,8 +287,7 @@ pub async fn layers(
     })
 }
 
-/// The model files a verified manifest declares, each opened with `key`, or
-/// each in the clear where the session gives the artifact none
+/// The model files a verified manifest declares, each opened with `key`
 /// ([`model_files_of`]).
 pub async fn model_files(
     manifest: &[u8],
@@ -311,14 +302,13 @@ pub async fn model_files(
 /// One model file an artifact carries: as the compile and the execution-worker
 /// know it, and what pulling it takes.
 pub struct ModelFileLayer {
-    /// Its name, its digest and its length — the digest of its plaintext, for
-    /// a layer encrypted.
+    /// Its name, the digest of its plaintext and its length.
     pub layer: ModelLayer,
-    /// Where its layer is encrypted, what decrypting it takes.
-    pub sealed: Option<Sealed>,
+    /// Its layer, opened.
+    pub sealed: Sealed,
 }
 
-/// An encrypted model file's layer, opened.
+/// A model file's layer, opened.
 pub struct Sealed {
     /// The layer's own digest, its ciphertext's, which the registry serves it
     /// by.
@@ -327,11 +317,27 @@ pub struct Sealed {
     private: ocicrypt::PrivateLayerBlockCipherOptions,
 }
 
+#[cfg(test)]
+impl Sealed {
+    /// A layer encrypted with `public` and `private`, its own digest `digest`.
+    pub(crate) fn of(
+        digest: [u8; 32],
+        public: ocicrypt::PublicLayerBlockCipherOptions,
+        private: ocicrypt::PrivateLayerBlockCipherOptions,
+    ) -> Self {
+        Self {
+            digest,
+            public,
+            private,
+        }
+    }
+}
+
 impl ModelFileLayer {
-    /// The file, fetched from the artifact `reference` pins as
-    /// [`model_file_pieces`] fetches one. An encrypted one's layer is held to
-    /// its own length and digest as it arrives and decrypted on the way, and
-    /// its plaintext held where it ends to the digest the file is known by.
+    /// The file, fetched from the artifact `reference` pins as a wasm layer is
+    /// ([`WasmLayer::pieces`]): its layer held to its own length and digest as
+    /// it arrives and decrypted on the way, and its plaintext held where it
+    /// ends to the digest the file is known by.
     pub fn pieces(
         &self,
         registry: &RegistryClient<Hatch>,
@@ -340,22 +346,16 @@ impl ModelFileLayer {
         registry_auth: &[u8],
         within: Option<Duration>,
     ) -> Result<BoxStream<'static, Result<Bytes, PullError>>, PullError> {
-        let (digest, decrypt) = match &self.sealed {
-            None => (self.layer.sha256, None),
-            Some(sealed) => {
-                let decrypt = LayerDecryptor::new(&sealed.public, &sealed.private)
-                    .map_err(|e| PullError::Decrypt(e.to_string()))?;
-                (sealed.digest, Some(decrypt))
-            }
-        };
+        let decrypt = LayerDecryptor::new(&self.sealed.public, &self.sealed.private)
+            .map_err(|e| PullError::Decrypt(e.to_string()))?;
         Ok(fetched(
             registry.clone(),
             turns.clone(),
             reference.to_owned(),
             registry_auth.to_vec(),
-            format!("sha256:{}", hex::encode(digest)),
+            format!("sha256:{}", hex::encode(self.sealed.digest)),
             self.layer.length,
-            decrypt,
+            Some(decrypt),
             within,
         ))
     }
@@ -363,10 +363,9 @@ impl ModelFileLayer {
 
 /// The model files a manifest declares, in its order: each named as its title
 /// gives — a function's name, then `.onnx` or `.onnx.data` — and known by its
-/// digest and its size. An encrypted one is opened with `opener`, the key the
-/// session gives the artifact ([`opened`]), and known by the digest of its
-/// plaintext, which its private opts carry: only a session holding the key can
-/// name it.
+/// digest and its size. Each is opened with `opener`, the key the session gives
+/// the artifact ([`opened`]), and known by the digest of its plaintext, which
+/// its private opts carry: only a session holding the key can name it.
 async fn model_files_of(
     manifest: &OciManifest,
     opener: Option<&Opener<'_>>,
@@ -394,27 +393,21 @@ async fn model_files_of(
         let digest = sha256_of(&d.digest).ok_or_else(|| {
             PullError::ManifestParse(format!("a model layer's digest `{}`", d.digest))
         })?;
-        let (sha256, sealed) = match opened(&d.annotations, encrypted, opener, kbs_ctx).await? {
-            Some((public, private)) => {
-                let plaintext = sha256_of(&private.digest).ok_or_else(|| {
-                    PullError::Encryption("an encrypted model layer's key names no digest".into())
-                })?;
-                let sealed = Sealed {
-                    digest,
-                    public,
-                    private,
-                };
-                (plaintext, Some(sealed))
-            }
-            None => (digest, None),
-        };
+        let (public, private) = opened(&d.annotations, encrypted, opener, kbs_ctx).await?;
+        let sha256 = sha256_of(&private.digest).ok_or_else(|| {
+            PullError::Encryption("an encrypted model layer's key names no digest".into())
+        })?;
         files.push(ModelFileLayer {
             layer: ModelLayer {
                 name: name.clone(),
                 sha256,
                 length: d.size,
             },
-            sealed,
+            sealed: Sealed {
+                digest,
+                public,
+                private,
+            },
         });
     }
     Ok(files)
@@ -534,36 +527,10 @@ impl WasmLayer {
             registry_auth,
             digest,
             size,
-            decrypt,
+            Some(decrypt),
             within,
         )
     }
-}
-
-/// The model file of the artifact `reference` pins whose layer, in the clear,
-/// has the digest `sha256` and the length `length`, as its verified manifest
-/// declares them — fetched as [`WasmLayer::pieces`] fetches a wasm layer: when
-/// first read, on one of `turns`, `within` where the session's terms name a
-/// deadline, and held to that length and digest.
-pub fn model_file_pieces(
-    registry: &RegistryClient<Hatch>,
-    turns: &Turns,
-    reference: &str,
-    registry_auth: &[u8],
-    sha256: &[u8; 32],
-    length: u64,
-    within: Option<Duration>,
-) -> BoxStream<'static, Result<Bytes, PullError>> {
-    fetched(
-        registry.clone(),
-        turns.clone(),
-        reference.to_owned(),
-        registry_auth.to_vec(),
-        format!("sha256:{}", hex::encode(sha256)),
-        length,
-        None,
-        within,
-    )
 }
 
 /// The layer `digest` of the artifact `reference` pins, `size` bytes long,
@@ -678,29 +645,26 @@ fn held(
     .boxed()
 }
 
-/// The cipher opts of a layer taken from an artifact, as the key the session
-/// gives the artifact takes it: none for a layer in the clear of an artifact
-/// given no key, and those `opener` opens for an encrypted layer of one given a
-/// key. An encrypted layer of an artifact given no key, or one sealed to
-/// another, is [`PullError::KeyMissing`]; a layer in the clear of an artifact
-/// given a key is [`PullError::NotEncrypted`].
+/// The cipher opts of a layer taken from an artifact, as `opener`, the key the
+/// session gives the artifact, opens them. A layer in the clear is
+/// [`PullError::NotEncrypted`]; one of an artifact given no key, or sealed to
+/// another, is [`PullError::KeyMissing`].
 async fn opened(
     annotations: &HashMap<String, String>,
     encrypted: bool,
     opener: Option<&Opener<'_>>,
     kbs_ctx: Option<&KbsContext<'_>>,
 ) -> Result<
-    Option<(
+    (
         ocicrypt::PublicLayerBlockCipherOptions,
         ocicrypt::PrivateLayerBlockCipherOptions,
-    )>,
+    ),
     PullError,
 > {
     match (encrypted, opener) {
-        (false, None) => Ok(None),
-        (false, Some(_)) => Err(PullError::NotEncrypted),
+        (false, _) => Err(PullError::NotEncrypted),
         (true, None) => Err(PullError::KeyMissing),
-        (true, Some(opener)) => layer_opts(annotations, opener, kbs_ctx).await.map(Some),
+        (true, Some(opener)) => layer_opts(annotations, opener, kbs_ctx).await,
     }
 }
 
@@ -1010,11 +974,9 @@ mod tests {
         }
     }
 
-    /// The wasm layer is picked as its artifact's key takes it: a plaintext one
-    /// where the session gives none, an encrypted one with its decryptor where
-    /// the session gives the key it is sealed to. An encrypted one with no key
-    /// or another is missing its key, and a plaintext one given a key is not
-    /// encrypted.
+    /// The wasm layer is picked with its decryptor where the session gives the
+    /// key it is sealed to. One with no key or another is missing its key, and
+    /// one in the clear is not encrypted, whatever key the session gives.
     #[tokio::test]
     async fn the_wasm_layer_opens_with_its_artifacts_key() {
         let (_, public, private) = ocicrypt::encrypt(b"component");
@@ -1037,19 +999,21 @@ mod tests {
             let opener = key.as_ref().map(Opener::of);
             wasm_descriptor(layers, opener.as_ref(), None)
                 .await
-                .map(|(d, decrypt)| (d.media_type, decrypt.is_some()))
+                .map(|(d, _)| d.media_type)
         };
 
-        let (picked, decrypted) = pick(plain(), None).await.unwrap();
-        assert_eq!((picked.as_str(), decrypted), (WASM_LAYER, false));
-        let (_, decrypted) = pick(encrypted(), Some(Key::Seed(SEED))).await.unwrap();
-        assert!(decrypted);
+        let picked = pick(encrypted(), Some(Key::Seed(SEED))).await.unwrap();
+        assert_eq!(
+            picked,
+            format!("{WASM_LAYER}{}", ocicrypt::ENCRYPTED_MEDIA_SUFFIX)
+        );
 
         let other = Some(Key::Seed([8; 64]));
         for (layers, key, refusal) in [
             (encrypted(), None, PullProblem::KeyMissing),
             (encrypted(), other, PullProblem::KeyMissing),
             (plain(), Some(Key::Seed(SEED)), PullProblem::NotEncrypted),
+            (plain(), None, PullProblem::NotEncrypted),
             (vec![config()], None, PullProblem::NoWasmLayer),
         ] {
             let e = pick(layers, key).await.unwrap_err();
@@ -1071,16 +1035,11 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({ "layers": layers })).unwrap()
     }
 
-    /// The size the terms are held to is the wasm layer's, plaintext or
-    /// encrypted, whatever other layers the artifact carries.
+    /// The size the terms are held to is the wasm layer's, whatever other
+    /// layers the artifact carries.
     #[tokio::test]
     async fn the_size_is_the_wasm_layers() {
         let config = ("application/vnd.wasm.config.v0+json", 7);
-        let plain = layers(&manifest_of(&[config, (WASM_LAYER, 4096)]), None, None)
-            .await
-            .unwrap();
-        assert_eq!(plain.wasm_size, 4096);
-
         let (_, public, private) = ocicrypt::encrypt(b"component");
         let encrypted = serde_json::to_vec(&serde_json::json!({ "layers": [
             { "mediaType": config.0, "digest": "sha256:00", "size": config.1 },
@@ -1111,44 +1070,46 @@ mod tests {
         ));
     }
 
-    /// A manifest of a wasm layer and of `files`, each a layer of that media
-    /// type, title and size, its digest the size's byte repeated.
-    fn manifest_with_files(files: &[(&str, Option<&str>, u64)]) -> Vec<u8> {
-        let mut layers = vec![serde_json::json!({
-            "mediaType": WASM_LAYER,
-            "digest": format!("sha256:{}", "ab".repeat(32)),
-            "size": 100,
-        })];
-        for (media_type, title, size) in files {
-            let mut layer = serde_json::json!({
-                "mediaType": media_type,
-                "digest": format!("sha256:{}", hex::encode([*size as u8; 32])),
-                "size": size,
-            });
-            if let Some(title) = title {
-                layer["annotations"] = serde_json::json!({ TITLE: title });
-            }
-            layers.push(layer);
-        }
+    /// A manifest of `layers`.
+    fn manifest_json(layers: serde_json::Value) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({ "layers": layers })).unwrap()
     }
 
-    /// Each model layer is named as its file is, and known by its digest and
-    /// size, in the manifest's order; any other layer is not one.
+    /// The layer of a model file, `plaintext` encrypted and its key sealed to
+    /// the key of [`SEED`], under the title `title`; and the plaintext's digest.
+    fn sealed_file(title: Option<&str>, plaintext: &[u8]) -> (serde_json::Value, [u8; 32]) {
+        let (ciphertext, public, private) = ocicrypt::encrypt(plaintext);
+        let mut annotations = annotations(&public, &private);
+        if let Some(title) = title {
+            annotations.insert(TITLE.to_string(), title.to_string());
+        }
+        let layer = serde_json::json!({
+            "mediaType": format!("{MODEL_LAYER}{}", ocicrypt::ENCRYPTED_MEDIA_SUFFIX),
+            "digest": digest_of(&ciphertext),
+            "size": ciphertext.len(),
+            "annotations": annotations,
+        });
+        (layer, Sha256::digest(plaintext).into())
+    }
+
+    /// Each model layer is named as its file is, and known by its plaintext's
+    /// digest and its size, in the manifest's order; any other layer is not
+    /// one.
     #[tokio::test]
     async fn a_model_layer_is_named_as_its_file() {
-        let manifest = manifest_with_files(&[
-            (MODEL_LAYER, Some("age.onnx"), 7),
-            (
-                "application/vnd.cncf.model.config.v1+json",
-                Some("config.json"),
-                9,
-            ),
-            (MODEL_LAYER, Some("age.onnx.data"), 3),
-        ]);
-        let layers = layers(&manifest, None, None).await.unwrap();
-        assert_eq!(layers.wasm_size, 100);
-        assert!(layers.model_files.iter().all(|file| file.sealed.is_none()));
+        let (graph, graph_sha) = sealed_file(Some("age.onnx"), b"graph");
+        let (data, data_sha) = sealed_file(Some("age.onnx.data"), b"weights!");
+        let config = serde_json::json!({
+            "mediaType": "application/vnd.cncf.model.config.v1+json",
+            "digest": format!("sha256:{}", "09".repeat(32)),
+            "size": 9,
+            "annotations": { TITLE: "config.json" },
+        });
+        let manifest = manifest_json(serde_json::json!([wasm(true), graph, config, data]));
+        let layers = layers(&manifest, Some(&Key::Seed(SEED)), None)
+            .await
+            .unwrap();
+        assert_eq!(layers.wasm_size, b"component".len() as u64);
         assert_eq!(
             layers
                 .model_files
@@ -1158,13 +1119,13 @@ mod tests {
             vec![
                 ModelLayer {
                     name: "age.onnx".into(),
-                    sha256: [7; 32],
-                    length: 7,
+                    sha256: graph_sha,
+                    length: 5,
                 },
                 ModelLayer {
                     name: "age.onnx.data".into(),
-                    sha256: [3; 32],
-                    length: 3,
+                    sha256: data_sha,
+                    length: 8,
                 },
             ]
         );
@@ -1180,10 +1141,11 @@ mod tests {
             Some(".onnx"),
             Some(".onnx.data"),
         ] {
-            let manifest = manifest_with_files(&[(MODEL_LAYER, title, 7)]);
+            let (file, _) = sealed_file(title, b"graph");
+            let manifest = manifest_json(serde_json::json!([wasm(true), file]));
             assert!(
                 matches!(
-                    layers(&manifest, None, None).await,
+                    layers(&manifest, Some(&Key::Seed(SEED)), None).await,
                     Err(PullError::ModelUnnamed)
                 ),
                 "{title:?}"
@@ -1232,60 +1194,50 @@ mod tests {
         .unwrap()
     }
 
-    /// An artifact is encrypted whole or not at all: a layer in the clear
-    /// beside sealed ones is refused where the session gives the key, and a
-    /// sealed one beside layers in the clear where it gives none — whichever
-    /// layer, the component or a model file.
+    /// Every layer taken from an artifact is encrypted: one in the clear —
+    /// the component or a model file, beside sealed ones or not — is refused
+    /// whatever key the session gives, and a sealed one with no key is missing
+    /// it.
     #[tokio::test]
-    async fn an_artifact_is_encrypted_whole() {
-        let (ciphertext, public, private) = ocicrypt::encrypt(b"weights");
-        let mut sealed_file = annotations(&public, &private);
-        sealed_file.insert(TITLE.to_string(), "age.onnx".to_string());
-        let sealed_file = serde_json::json!({
-            "mediaType": format!("{MODEL_LAYER}{}", ocicrypt::ENCRYPTED_MEDIA_SUFFIX),
-            "digest": digest_of(&ciphertext),
-            "size": ciphertext.len(),
-            "annotations": sealed_file,
-        });
+    async fn every_layer_taken_is_encrypted() {
+        let (sealed, _) = sealed_file(Some("age.onnx"), b"weights");
         let plain_file = serde_json::json!({
             "mediaType": MODEL_LAYER,
             "digest": format!("sha256:{}", "cd".repeat(32)),
             "size": 7,
             "annotations": { TITLE: "age.onnx" },
         });
-        let manifest = |layers: serde_json::Value| {
-            serde_json::to_vec(&serde_json::json!({ "layers": layers })).unwrap()
-        };
         let seed = Key::Seed(SEED);
         for (layers_of, key, refusal) in [
             (
-                manifest(serde_json::json!([wasm(true), plain_file.clone()])),
+                serde_json::json!([wasm(true), plain_file.clone()]),
                 Some(&seed),
                 PullProblem::NotEncrypted,
             ),
             (
-                manifest(serde_json::json!([wasm(false), sealed_file.clone()])),
+                serde_json::json!([wasm(false), sealed.clone()]),
                 Some(&seed),
                 PullProblem::NotEncrypted,
             ),
             (
-                manifest(serde_json::json!([wasm(false), sealed_file.clone()])),
+                serde_json::json!([wasm(false), plain_file]),
                 None,
-                PullProblem::KeyMissing,
+                PullProblem::NotEncrypted,
             ),
             (
-                manifest(serde_json::json!([wasm(true), plain_file.clone()])),
+                serde_json::json!([wasm(true), sealed.clone()]),
                 None,
                 PullProblem::KeyMissing,
             ),
         ] {
-            let e = layers(&layers_of, key, None).await.err().unwrap();
+            let e = layers(&manifest_json(layers_of), key, None)
+                .await
+                .err()
+                .unwrap();
             assert_eq!(e.problem(), Some(refusal), "{e}");
         }
-        let whole = manifest(serde_json::json!([wasm(true), sealed_file]));
+        let whole = manifest_json(serde_json::json!([wasm(true), sealed]));
         assert!(layers(&whole, Some(&seed), None).await.is_ok());
-        let clear = manifest(serde_json::json!([wasm(false), plain_file]));
-        assert!(layers(&clear, None, None).await.is_ok());
     }
 
     /// An encrypted model file is known by its plaintext's digest, which only
@@ -1312,7 +1264,7 @@ mod tests {
                 length: plaintext.len() as u64,
             }
         );
-        let sealed = file.sealed.expect("encrypted");
+        let sealed = file.sealed;
         assert_eq!(
             digest_of(&ciphertext),
             format!("sha256:{}", hex::encode(sealed.digest))
@@ -1327,10 +1279,12 @@ mod tests {
         );
         assert_eq!(read(out).await.unwrap(), plaintext);
 
-        assert!(matches!(
-            layers(&manifest, Some(&Key::Seed([8; 64])), None).await,
-            Err(PullError::KeyMissing)
-        ));
+        for key in [Some(Key::Seed([8; 64])), None] {
+            assert!(matches!(
+                layers(&manifest, key.as_ref(), None).await,
+                Err(PullError::KeyMissing)
+            ));
+        }
         let mut nameless = private.clone();
         nameless.digest = String::new();
         let manifest = manifest_with_sealed_file(&ciphertext, &public, &nameless);
