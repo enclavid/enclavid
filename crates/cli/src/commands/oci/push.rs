@@ -1,6 +1,7 @@
 //! `enclavid oci push` — uploads an Enclavid artifact (a policy OR a
-//! plugin wasm component) to an OCI registry as an `application/wasm`
-//! layer, and beside it the files of its models, each a layer of its own.
+//! plugin wasm component) to an OCI registry as an encrypted
+//! `application/wasm` layer, and beside it the files of its models, each a
+//! layer of its own, encrypted as well: every artifact a session pins is.
 //!
 //! Role-agnostic: a policy and a plugin are the same kind of thing on
 //! the wire. The artifact is self-contained (the `policy` / `plugin`
@@ -35,11 +36,11 @@ mod tests;
 /// Wasm layer media type — unified for policies and plugins. Matches
 /// the TEE-side constant in `crates/api/src/policy_pull.rs::WASM_LAYER`
 /// and `wkg`'s pull whitelist (see `[[project-wkg-wac-poc-findings]]`).
-const WASM_LAYER_MEDIA_TYPE: &str = "application/wasm";
+pub(super) const WASM_LAYER_MEDIA_TYPE: &str = "application/wasm";
 /// A model file's layer media type: a weight layer neither archived nor
 /// compressed, as the CNCF ModelPack specification names one, a graph and
 /// its data file alike. Matches `crates/api/src/policy_pull.rs::MODEL_LAYER`.
-const MODEL_LAYER_MEDIA_TYPE: &str = "application/vnd.cncf.model.weight.v1.raw";
+pub(super) const MODEL_LAYER_MEDIA_TYPE: &str = "application/vnd.cncf.model.weight.v1.raw";
 const POLICY_CONFIG_MEDIA_TYPE: &str = "application/vnd.enclavid.policy.config.v1+json";
 
 /// What `oci push` was asked.
@@ -48,14 +49,15 @@ pub struct Asked {
     /// `<registry>/<repository>[:tag]`.
     pub reference: String,
     pub auth: Option<String>,
-    /// The public keys the component's key is sealed to, each a file `oci
-    /// keygen` wrote; none for a component pushed in the clear.
+    /// The public keys the layers' keys are sealed to, each a file `oci
+    /// keygen` wrote.
     pub recipients: Vec<PathBuf>,
+    /// Seal the layers' keys to the open key as well, whose seed anyone may
+    /// compute ([`jwe::open_seed`]).
+    pub open: bool,
     pub models: Option<PathBuf>,
     /// Print the pinned reference alone, for another command to read.
     pub quiet: bool,
-    /// Push nothing, and say the digest a push would pin the artifact by.
-    pub dry_run: bool,
 }
 
 /// Push what `asked` names.
@@ -65,13 +67,10 @@ pub async fn run(asked: Asked) -> Result<()> {
         reference,
         auth: auth_override,
         recipients,
+        open,
         models,
         quiet,
-        dry_run,
     } = asked;
-    if dry_run && !recipients.is_empty() {
-        bail!("a dry run cannot say an encrypted artifact's digest: its key is new on every push");
-    }
     let parsed_ref = Reference::from_str(&reference)
         .with_context(|| format!("invalid OCI reference: {reference}"))?;
     let registry = parsed_ref.registry().to_string();
@@ -82,10 +81,20 @@ pub async fn run(asked: Asked) -> Result<()> {
         .unwrap_or_else(default_tag);
     let reference = Reference::with_tag(registry.clone(), repository.clone(), tag.clone());
 
-    let recipients = recipients
+    let mut recipients = recipients
         .iter()
         .map(|path| keygen::read_public(path))
         .collect::<Result<Vec<_>>>()?;
+    if open {
+        recipients.push(open_public());
+    }
+    if recipients.is_empty() {
+        bail!(
+            "every artifact a session pins is encrypted: name the key it is sealed to, \
+             `--recipient <key.pub>` as `enclavid oci keygen` wrote it, or `--open` for \
+             one open by nature"
+        );
+    }
     // The models' files are encrypted as the component is, each under a key
     // of its own sealed to the same recipients.
     let model_layers = match &models {
@@ -96,7 +105,7 @@ pub async fn run(asked: Asked) -> Result<()> {
     let bytes =
         std::fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
 
-    // Plaintext, or encrypted with its key sealed to each recipient.
+    // Encrypted, with its key sealed to each recipient.
     let layer = build_layer(bytes, &recipients)?;
     let wasm_layer = ImageLayer::new(layer.bytes, layer.media_type, layer.annotations);
     let mut layers: Vec<ImageLayer> = vec![wasm_layer];
@@ -115,19 +124,6 @@ pub async fn run(asked: Asked) -> Result<()> {
         .context("writing the manifest")?;
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&manifest)));
     let pinned = format!("{registry}/{repository}@{digest}");
-
-    if dry_run {
-        if quiet {
-            println!("{pinned}");
-        } else {
-            println!(
-                "Not pushed (dry run): {} → {registry}/{repository}:{tag}",
-                artifact.display()
-            );
-            say_artifact(&layers, &digest, &pinned);
-        }
-        return Ok(());
-    }
 
     // Resolve registry credentials via the standard chain:
     //   --auth flag → ENCLAVID_REGISTRY_AUTH → ~/.docker/config.json → none
@@ -170,10 +166,8 @@ pub async fn run(asked: Asked) -> Result<()> {
         say_artifact(&layers, &digest, &pinned);
         println!();
         println!("Use the pinned ref above as `--policy` of `enclavid session create`.");
-        if !recipients.is_empty() {
-            println!();
-            say_sealed(&recipients);
-        }
+        println!();
+        say_sealed(&recipients);
     }
 
     if tag != LATEST_TAG {
@@ -259,7 +253,7 @@ fn default_tag() -> String {
 
 /// The model files in `dir` — every `<function>.onnx` and
 /// `<function>.onnx.data` — each a layer of its own named for its file, in
-/// the order of their names, and encrypted as the component is where there are
+/// the order of their names, and encrypted as the component is, to
 /// `recipients` ([`sealed`]). None there is an error: `--models` names files
 /// to push.
 fn model_layers(dir: &Path, recipients: &[Vec<u8>]) -> Result<Vec<ImageLayer>> {
@@ -286,13 +280,6 @@ fn model_layers(dir: &Path, recipients: &[Vec<u8>]) -> Result<Vec<ImageLayer>> {
                 std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
             let mut annotations =
                 BTreeMap::from([(ORG_OPENCONTAINERS_IMAGE_TITLE.to_string(), name)]);
-            if recipients.is_empty() {
-                return Ok(ImageLayer::new(
-                    bytes,
-                    MODEL_LAYER_MEDIA_TYPE.to_string(),
-                    Some(annotations),
-                ));
-            }
             let (ciphertext, keys) = sealed(&bytes, recipients)?;
             annotations.extend(keys);
             Ok(ImageLayer::new(
@@ -319,7 +306,7 @@ const THIS_MACHINE: &str = "localhost,127.0.0.0/8,::1";
 /// the artifact in the clear. oci-client has no setting for no proxy at all,
 /// but a client that names a proxy stops using the environment's, so it names
 /// [`NO_PROXY_ADDRESS`] with this machine exempt.
-fn registry_client_config(registry: &str) -> ClientConfig {
+pub(super) fn registry_client_config(registry: &str) -> ClientConfig {
     let here = url::Url::parse(&format!("http://{registry}"))
         .ok()
         .and_then(|url| url.host().map(|host| plain_http::is_this_machine(&host)))
@@ -346,16 +333,8 @@ struct Layer {
     annotations: Option<BTreeMap<String, String>>,
 }
 
-/// The wasm layer: plaintext `application/wasm` with no annotations when there
-/// are no `recipients`; else encrypted ([`sealed`]).
+/// The wasm layer, encrypted to `recipients` ([`sealed`]).
 fn build_layer(bytes: Vec<u8>, recipients: &[Vec<u8>]) -> Result<Layer> {
-    if recipients.is_empty() {
-        return Ok(Layer {
-            bytes,
-            media_type: WASM_LAYER_MEDIA_TYPE.to_string(),
-            annotations: None,
-        });
-    }
     let (ciphertext, annotations) = sealed(&bytes, recipients)?;
     Ok(Layer {
         bytes: ciphertext,
@@ -388,6 +367,11 @@ fn sealed(bytes: &[u8], recipients: &[Vec<u8>]) -> Result<(Vec<u8>, BTreeMap<Str
     Ok((ciphertext, annotations))
 }
 
+/// The open key's encapsulation key ([`jwe::open_seed`]).
+fn open_public() -> Vec<u8> {
+    jwe::Recipient::from_seed(&jwe::open_seed()).public()
+}
+
 /// Which keys the layers' keys are sealed to, by the `kid` each layer names
 /// them by, and what a session takes to open them.
 fn say_sealed(recipients: &[Vec<u8>]) {
@@ -395,9 +379,18 @@ fn say_sealed(recipients: &[Vec<u8>]) {
         "Encrypted (ocicrypt {}), each layer's key sealed to:",
         ocicrypt::CIPHER_AES256CTR_HMAC_SHA256
     );
+    let open = open_public();
     for public in recipients {
-        println!("  kid {}", jwe::kid_of(public));
+        if *public == open {
+            println!(
+                "  kid {} — the open key, whose seed anyone may compute",
+                jwe::kid_of(public)
+            );
+        } else {
+            println!("  kid {}", jwe::kid_of(public));
+        }
     }
-    println!("A session pinning it gives the key of one of them — the file `enclavid oci keygen`");
-    println!("wrote beside the public key — in the pin's `keys`.");
+    println!("A session pinning it gives the seed of one of them in the artifact's");
+    println!("`encryption.key`: the file `enclavid oci keygen` wrote beside the public key,");
+    println!("or the open key's.");
 }

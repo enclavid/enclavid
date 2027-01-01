@@ -34,11 +34,17 @@ npm install
 npm run build
 ```
 
-`dist/policy.wasm` is the policy, ready to push:
+`dist/policy.wasm` is the policy, ready to push. Every policy a session pins
+is encrypted, to a key of your own:
 
 ```
-npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag>
+npx enclavid oci keygen policy.key
+npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag> --recipient policy.key.pub
 ```
+
+A session pins the policy with what `policy.key` holds, as its
+`encryption.key`. Keep the file to yourself: whoever holds it reads the
+policy.
 
 `npm run format` formats `src/` with Prettier.
 

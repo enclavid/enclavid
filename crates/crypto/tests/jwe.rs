@@ -30,6 +30,21 @@ fn what_is_sealed_opens_and_names_its_key() {
     assert_eq!(recipient.open(&sealed).unwrap().as_slice(), b"private opts");
 }
 
+/// The open key's seed is the SHA-512 of its label, as anyone computes it —
+/// `printf 'enclavid:open' | shasum -a 512` — and what is sealed to its key
+/// opens with it.
+#[test]
+fn the_open_seed_is_its_labels_sha512() {
+    let seed = jwe::open_seed();
+    assert_eq!(
+        base64ct::Base64::encode_string(&seed),
+        "6vn3+6lMtoYWjWSpmxRH6+RtzmeovYdcfkeb6dqUARspzkJDkx0o17ZZyN6bw35VfE3rSVqNnIY7eWYgpccu8w=="
+    );
+    let open = jwe::Recipient::from_seed(&seed);
+    let sealed = jwe::seal(&open.public(), b"published").unwrap();
+    assert_eq!(open.open(&sealed).unwrap().as_slice(), b"published");
+}
+
 #[test]
 fn one_seed_is_one_key() {
     let a = jwe::Recipient::from_seed(&seed());

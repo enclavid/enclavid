@@ -30,8 +30,12 @@ later, and wkg's config mapping `enclavid` and `enclavid-ext` to
 ```
 npm install
 npm run build
-npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag>
+npx enclavid oci keygen policy.key
+npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag> --recipient policy.key.pub
 ```
+
+Every policy a session pins is encrypted: a session pins this one with what
+`policy.key` holds, as its `encryption.key`. Keep the file to yourself.
 
 `npm run playground` runs it on the playground, with the props in `props.json`.
 
@@ -72,7 +76,7 @@ repository's `plugins/README.md` says how the platform's are built and pushed.
 ## Props
 
 ```json
-{ "composition": { "policy": { "reference": "…" } }, "props": { "min-age": 18, "challenge-age": 25 } }
+{ "composition": { "policy": { "reference": "…", "encryption": { "key": "…" } } }, "props": { "min-age": 18, "challenge-age": 25 } }
 ```
 
 `min-age` is the age the applicant must be, at least. `challenge-age` is the

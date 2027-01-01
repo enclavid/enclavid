@@ -115,13 +115,14 @@ async fn a_pull_that_fails_is_the_answer_and_keeps_nothing() {
 }
 
 fn layer(name: &str, digest: u8) -> ModelFileLayer {
+    let (_, public, private) = enclavid_crypto::ocicrypt::encrypt(name.as_bytes());
     ModelFileLayer {
         layer: engine_types::composition::ModelLayer {
             name: name.into(),
             sha256: [digest; 32],
             length: u64::from(digest),
         },
-        sealed: None,
+        sealed: policy_pull::Sealed::of([digest; 32], public, private),
     }
 }
 
@@ -150,7 +151,6 @@ fn a_session_keeps_each_file_by_its_artifacts_place() {
         artifact,
         sha256: [digest; 32],
         length: u64::from(digest),
-        sealed: false,
     };
     assert_eq!(
         carried(&composition_files()),

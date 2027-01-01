@@ -182,10 +182,10 @@ pub struct ArtifactRequest {
     /// refused: the TEE only ever asks the registry by digest, and a consumer
     /// wanting `:latest` resolves the tag to a digest in its own control plane.
     pub reference: String,
-    /// How every layer of it opens, and no other artifact's. Omitted for an
-    /// artifact in the clear: every layer taken from it is then in the clear.
-    #[serde(default)]
-    pub encryption: Option<EncryptionRequest>,
+    /// How every layer of it opens, and no other artifact's. Every artifact is
+    /// encrypted: every layer taken from it, its component and each model
+    /// file.
+    pub encryption: EncryptionRequest,
 }
 
 /// How an artifact's layers open.
@@ -195,7 +195,8 @@ pub enum EncryptionRequest {
     /// `{"key": "<seed>"}`: the base64 of the 64-byte seed of an ML-KEM-768 key
     /// pair, which every layer of the artifact is sealed to. A seed reads
     /// whatever is sealed to its key, so it is given for the consumer's own
-    /// artifacts alone.
+    /// artifacts — or, for an artifact open by nature, the seed of the open key
+    /// ([`enclavid_crypto::jwe::open_seed`]), which anyone may compute.
     Key(String),
 }
 
@@ -223,16 +224,13 @@ pub struct AuthRequest {
 
 /// The key `given` names for one artifact: a seed in base64, refused unless it
 /// is 64 bytes.
-fn key(given: Option<EncryptionRequest>) -> Result<Option<Key>, StatusCode> {
-    given
-        .map(|EncryptionRequest::Key(seed)| {
-            Base64::decode_vec(&seed)
-                .ok()
-                .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
-                .map(Key::Seed)
-                .ok_or(StatusCode::BAD_REQUEST)
-        })
-        .transpose()
+fn key(given: EncryptionRequest) -> Result<Key, StatusCode> {
+    let EncryptionRequest::Key(seed) = given;
+    Base64::decode_vec(&seed)
+        .ok()
+        .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
+        .map(Key::Seed)
+        .ok_or(StatusCode::BAD_REQUEST)
 }
 
 /// Whether `reference` is one a session pins: held to the rule a refusal names
@@ -245,7 +243,7 @@ fn is_pinned(reference: &str) -> bool {
 /// the bearers to pull them with — validated as one.
 struct Pins {
     policy_ref: String,
-    policy_key: Option<Key>,
+    policy_key: Key,
     plugins: Vec<PluginPin>,
     registry_auth: HashMap<String, Vec<u8>>,
 }
@@ -299,7 +297,7 @@ fn pins(
         .into_iter()
         .map(|p| {
             Ok(PluginPin {
-                key: key(p.encryption)?,
+                key: Some(key(p.encryption)?),
                 reference: p.reference,
             })
         })
@@ -531,7 +529,7 @@ async fn create(
         // compares to the host-served set to detect tampering. The empty-set
         // commitment is implicit (verify recomputes it), so no seed is needed.
         disclosure_entry_hashes: Vec::new(),
-        policy_key,
+        policy_key: Some(policy_key),
         // No media captured yet — the `from-blob-ref` gate set starts empty and
         // the persister appends each capture's hash as rounds run.
         captured_media: Vec::new(),
@@ -645,11 +643,16 @@ mod tests {
         format!("{registry}/team/p@sha256:{}", "ab".repeat(32))
     }
 
-    /// An artifact at `reference`, in the clear.
+    /// The base64 of the seed of `byte` repeated.
+    fn seed_of(byte: u8) -> String {
+        Base64::encode_string(&[byte; 64])
+    }
+
+    /// An artifact at `reference`, sealed to the key of the seed of ones.
     fn artifact(reference: String) -> ArtifactRequest {
         ArtifactRequest {
             reference,
-            encryption: None,
+            encryption: EncryptionRequest::Key(seed_of(1)),
         }
     }
 
@@ -752,28 +755,29 @@ mod tests {
     }
 
     /// A key is the base64 of a 64-byte seed, kept for its artifact alone: the
-    /// same seed given for another is that one's too, and an artifact given
-    /// none is in the clear.
+    /// same seed given for another is that one's too.
     #[test]
     fn a_key_is_a_seed_for_its_artifact() {
-        let seed_of = |byte: u8| Base64::encode_string(&[byte; 64]);
-        let sealed = |policy_key: Option<String>, plugin_key: Option<String>| CompositionRequest {
+        let sealed = |policy_key: String, plugin_key: String| CompositionRequest {
             policy: ArtifactRequest {
                 reference: pinned("r.example"),
-                encryption: policy_key.map(EncryptionRequest::Key),
+                encryption: EncryptionRequest::Key(policy_key),
             },
             plugins: vec![
                 ArtifactRequest {
-                    encryption: plugin_key.map(EncryptionRequest::Key),
+                    encryption: EncryptionRequest::Key(plugin_key),
                     ..plugin(pinned("s.example"))
                 },
-                plugin(pinned("t.example")),
+                ArtifactRequest {
+                    encryption: EncryptionRequest::Key(seed_of(2)),
+                    ..plugin(pinned("t.example"))
+                },
             ],
         };
-        let kept = pins(sealed(Some(seed_of(1)), Some(seed_of(1))), BTreeMap::new()).unwrap();
-        assert_eq!(kept.policy_key, Some(Key::Seed([1; 64])));
+        let kept = pins(sealed(seed_of(1), seed_of(1)), BTreeMap::new()).unwrap();
+        assert_eq!(kept.policy_key, Key::Seed([1; 64]));
         assert_eq!(kept.plugins[0].key, Some(Key::Seed([1; 64])));
-        assert_eq!(kept.plugins[1].key, None);
+        assert_eq!(kept.plugins[1].key, Some(Key::Seed([2; 64])));
 
         for refused in [
             Base64::encode_string(&[1; 63]),
@@ -781,8 +785,8 @@ mod tests {
             "not base64!".to_string(),
         ] {
             for request in [
-                sealed(Some(refused.clone()), None),
-                sealed(None, Some(refused.clone())),
+                sealed(refused.clone(), seed_of(1)),
+                sealed(seed_of(1), refused.clone()),
             ] {
                 assert_eq!(
                     pins(request, BTreeMap::new()).err(),
@@ -793,24 +797,20 @@ mod tests {
         }
     }
 
-    /// An artifact names how it opens as `{"key": ...}`, and nothing else: a
-    /// list of keys, or a way not taken, is no artifact of a request.
+    /// An artifact names how it opens as `{"key": ...}`, and nothing else: no
+    /// artifact goes without it, and a list of keys, or a way not taken, is no
+    /// artifact of a request.
     #[test]
     fn an_artifact_opens_one_way() {
-        let seed = Base64::encode_string(&[1; 64]);
-        let read = |artifact: serde_json::Value| {
-            serde_json::from_value::<ArtifactRequest>(artifact).map(|a| a.encryption.is_some())
-        };
+        let seed = seed_of(1);
+        let read =
+            |artifact: serde_json::Value| serde_json::from_value::<ArtifactRequest>(artifact);
         let reference = pinned("r.example");
-        assert_eq!(
-            read(serde_json::json!({"reference": reference, "encryption": {"key": seed}})).ok(),
-            Some(true)
-        );
-        assert_eq!(
-            read(serde_json::json!({"reference": reference})).ok(),
-            Some(false)
+        assert!(
+            read(serde_json::json!({"reference": reference, "encryption": {"key": seed}})).is_ok()
         );
         for refused in [
+            serde_json::json!({"reference": reference}),
             serde_json::json!({"reference": reference, "keys": [seed]}),
             serde_json::json!({"reference": reference, "encryption": {"kbs": "https://k.example"}}),
             serde_json::json!({"reference": reference, "encryption": {"key": seed, "kbs": "x"}}),

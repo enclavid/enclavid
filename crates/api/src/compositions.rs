@@ -328,8 +328,8 @@ impl Compositions {
         let policy_bearer =
             policy_pull::bearer_for_ref(&composition.registry_auth, &composition.policy_ref);
 
-        // Shared by the policy and every plugin pull; plaintext artifacts, and
-        // those sealed to a session's seeds, ignore it.
+        // Shared by the policy and every plugin pull; artifacts sealed to a
+        // session's seeds ignore it.
         let kbs_ctx = self.kbs_context();
 
         // Every fetch below takes one of the consumer's turns, so this compile and
@@ -494,9 +494,9 @@ fn classify_compile_error(for_whom: &str, policy_ref: &str, e: CompileError) -> 
 ///     registry grants pull per repository, so a session allowed the ref is
 ///     allowed exactly the bytes that were compiled.
 ///   * **Decrypt authority** — each artifact's [`Key`] — is in the key ([`KeyInput`]):
-///     plaintext shares; a seed (the owner's secret) only with holders of the
-///     same seed — never by the `kid` the layer names, which is public; a KBS
-///     with anyone. Encryption's job is secrecy from the PLATFORM (KBS releases
+///     a seed (the owner's secret, or the open key's, which anyone may
+///     compute) only with holders of the same seed — never by the `kid` the
+///     layer names, which is public; a KBS with anyone. Encryption's job is secrecy from the PLATFORM (KBS releases
 ///     only to the attested TEE), NOT per-consumer licensing — that is the
 ///     download gate — so a KBS needs no per-consumer credential here. (A
 ///     metered/licensed KBS would be consulted every session as the registry
@@ -537,8 +537,8 @@ struct Inputs<'a> {
     plugins: Vec<ArtifactInput<'a>>,
 }
 
-/// One artifact: its digest-pinned ref, and the key that decrypts it — none for
-/// one in the clear, which is then shared with anyone.
+/// One artifact: its digest-pinned ref, and the key that decrypts it — none
+/// only for a session given no key, whose pulls open nothing.
 #[derive(Serialize)]
 struct ArtifactInput<'a> {
     reference: &'a str,

@@ -20,6 +20,22 @@ fn a_key_pair_is_its_seed_and_the_seeds_public_key() {
         .expect("64 bytes");
     let public = read_public(&dir.path().join("acme.key.pub")).unwrap();
     assert_eq!(public, jwe::Recipient::from_seed(&seed).public());
+    assert_eq!(read_seed(&out).unwrap(), text.trim());
+}
+
+/// A key is read only as the base64 of a 64-byte seed.
+#[test]
+fn a_key_is_read_only_as_a_seed() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("short", BASE64.encode([1; 63])),
+        ("long", BASE64.encode([1; 65])),
+        ("text", "not base64!".to_string()),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        assert!(read_seed(&path).is_err(), "{name}");
+    }
 }
 
 /// Neither file is ever written over: a key pair whose public key is already

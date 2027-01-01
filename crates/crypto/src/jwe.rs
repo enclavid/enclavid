@@ -127,6 +127,19 @@ pub fn generate_seed() -> Result<Zeroizing<[u8; SEED_LEN]>, CryptoError> {
     Ok(seed)
 }
 
+/// What the open key's seed is derived from.
+pub const OPEN_LABEL: &str = "enclavid:open";
+
+/// The seed of the open key: the SHA-512 of [`OPEN_LABEL`], which anyone may
+/// compute. What is sealed to the open key is sealed in name only: it is for
+/// an artifact open by nature, such as a published plugin, that must be
+/// encrypted to be pinned all the same.
+pub fn open_seed() -> [u8; SEED_LEN] {
+    let mut seed = [0; SEED_LEN];
+    seed.copy_from_slice(&sha2::Sha512::digest(OPEN_LABEL.as_bytes()));
+    seed
+}
+
 /// The `kid` of the encapsulation key `public`: its thumbprint.
 pub fn kid_of(public: &[u8]) -> String {
     thumbprint(ALG, &B64::encode_string(public))

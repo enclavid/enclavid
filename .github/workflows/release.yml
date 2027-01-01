@@ -317,7 +317,7 @@ jobs:
             oras pull "$MODELS" -o "$RUNNER_TEMP/models"
             models=(--models "$RUNNER_TEMP/models")
           fi
-          pinned=$(target/release/enclavid oci push "target/plugins/$PLUGIN.wasm" "$ARTIFACT:$VERSION" "${models[@]}" --quiet)
+          pinned=$(target/release/enclavid oci push "target/plugins/$PLUGIN.wasm" "$ARTIFACT:$VERSION" "${models[@]}" --open --quiet)
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
           echo "digest=${pinned#*@}" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@v4

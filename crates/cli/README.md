@@ -27,19 +27,20 @@ enclavid
 │   ├── embed <wasm> [--wit wit] [--i18n i18n] [-o out]
 │   └── validate [dir] [--i18n i18n] [--models models]
 ├── oci                            ← registry operations, role-agnostic
-│   ├── push <artifact> <ref> [--auth ...] [--recipient <key.pub>]... [--models dir] [--quiet] [--dry-run]
+│   ├── push <artifact> <ref> [--auth ...] (--recipient <key.pub>... | --open) [--models dir] [--quiet]
+│   ├── open <pinned-ref> (--key <key> | --open) -o <dir>
 │   └── keygen <out>
 └── session                        ← verification session lifecycle
-    ├── create --policy <ref|-> [--props <json|@file>] --api <origin> --applicants <origin>
+    ├── create --policy <ref|-> [--key <key>] [--props <json|@file>] --api <origin> --applicants <origin>
     ├── get <id>
     └── disclosures <id>
 ```
 
-`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. With `--recipient`, the component and the models' files are encrypted, each layer's key sealed to each public key named, files `oci keygen` writes beside the seed; the keys go nowhere else, and a session pinning the artifact gives the seed in its `encryption.key`. `--dry-run` pushes nothing and asks no registry: it says the digest a push of the same files would be pinned by.
+`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. Every artifact a session pins is encrypted, so a push names the keys it is sealed to: the component and the models' files are encrypted, each layer's key sealed to each public key `--recipient` names, files `oci keygen` writes beside the seed; the keys go nowhere else, and a session pinning the artifact gives the seed in its `encryption.key`. `--open` seals them to the open key as well, whose seed anyone may compute — the SHA-512 of `enclavid:open`, `6vn3+6lMtoYWjWSpmxRH6+RtzmeovYdcfkeb6dqUARspzkJDkx0o17ZZyN6bw35VfE3rSVqNnIY7eWYgpccu8w==` in base64 — for an artifact open by nature: enclavid's plugins are, and so is what is pushed to the playground. `oci open` opens a pushed artifact as a session does — each layer a session takes, with the key given, held to its plaintext's digest — writes the files out and says each one's digest, to compare with a build of one's own.
 
 ## Quickstart: the playground
 
-The playground runs a policy with no account: it takes a push with no credentials, and creates a session of it as enclavid's API does, pinning its own plugins.
+The playground runs a policy with no account: it takes a push `--open` with no credentials, and creates a session of it as enclavid's API does, pinning its own plugins and giving the keys itself.
 
 ```bash
 # 1. Embed the policy's catalogs into the wasm component: its texts
@@ -49,7 +50,7 @@ The playground runs a policy with no account: it takes a push with no credential
 enclavid policy embed path/to/policy.component.wasm -o policy.wasm
 
 # 2. Push it to the playground, and start a session of it there.
-enclavid oci push policy.wasm playground.enclavid.com/policies --quiet \
+enclavid oci push policy.wasm playground.enclavid.com/policies --open --quiet \
   | enclavid session create --policy - --props '{"min-age": 18}' \
       --api https://playground.enclavid.com --applicants https://verify.enclavid.com
 # → prints session_id + applicant URL to open in a browser
@@ -73,7 +74,9 @@ What is pushed to the playground is public: anyone may read it. The playground t
 
 ```bash
 export ENCLAVID_API_URL=https://api.enclavid.com ENCLAVID_API_TOKEN=<token>
-enclavid session create --policy <pinned-ref> --applicants https://verify.enclavid.com
+enclavid oci keygen policy.key
+enclavid oci push policy.wasm <registry>/<repository>:<tag> --recipient policy.key.pub
+enclavid session create --policy <pinned-ref> --key policy.key --applicants https://verify.enclavid.com
 ```
 
 `create` caches the API, the session's token, the group it was placed on and the disclosure secret, so `session get` and `session disclosures` name the session alone.
@@ -87,7 +90,7 @@ When a gateway sits in front of api, it places a session on a group of api insta
 A creating request may name the api build it requires:
 
 ```bash
-enclavid session create --policy <pinned-ref> --measurement <96 lowercase hex> \
+enclavid session create --policy <pinned-ref> --key policy.key --measurement <96 lowercase hex> \
     --api https://<api name> --applicants https://<applicant name>
 # or: ENCLAVID_API_MEASUREMENT=<96 lowercase hex> in place of --measurement
 ```

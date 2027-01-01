@@ -36,22 +36,29 @@ npm install
 npm run build
 ```
 
-`dist/policy.wasm` is the policy, ready to push:
+`dist/policy.wasm` is the policy, ready to push. Every policy a session pins
+is encrypted, to a key of your own:
 
 ```
-npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag>
+npx enclavid oci keygen policy.key
+npx enclavid oci push dist/policy.wasm <registry>/<repository>:<tag> --recipient policy.key.pub
 ```
+
+A session pins the policy with what `policy.key` holds, as its
+`encryption.key`. Keep the file to yourself: whoever holds it reads the
+policy.
 
 `npm run format` formats `src/` with Prettier.
 
 ## On the playground
 
 `npm run playground` builds the policy and runs it on the playground, which
-asks for no account: it pushes the policy there, and starts a session of it
+asks for no account: it pushes the policy there, sealed to the open key —
+what is pushed to the playground anyone may read — and starts a session of it
 with the props in `props.json`.
 
 ```
-npx enclavid oci push dist/policy.wasm playground.enclavid.com/policies --quiet \
+npx enclavid oci push dist/policy.wasm playground.enclavid.com/policies --open --quiet \
   | npx enclavid session create --policy - --props @props.json \
       --api https://playground.enclavid.com --applicants https://verify.enclavid.com
 ```
@@ -174,7 +181,7 @@ record's field names as the WIT spells them (`min-age`, not `minAge`), at most
 1 KiB, when it creates the session:
 
 ```json
-{ "composition": { "policy": { "reference": "…" } }, "props": { "selfie": false } }
+{ "composition": { "policy": { "reference": "…", "encryption": { "key": "…" } } }, "props": { "selfie": false } }
 ```
 
 A field may be a `bool`, a number type, `char`, `string`, an `enum`, a `list`,

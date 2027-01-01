@@ -1,9 +1,19 @@
 # Plugins
 
 Each directory here is one plugin: a WebAssembly component that a consumer
-pins, by its package, when it creates a session, and that the enclave composes
-with the policy. They are built for `wasm32-unknown-unknown` in this one
-workspace.
+pins when it creates a session, and that the enclave composes with the policy.
+They are built for `wasm32-unknown-unknown` in this one workspace.
+
+Every artifact a session pins is encrypted, and these are open by nature, so
+each is pushed sealed to the open key, whose seed anyone may compute: the
+SHA-512 of `enclavid:open`. A session pins one with that seed:
+
+```json
+{
+  "reference": "ghcr.io/enclavid/plugins/face-age/mivolo@sha256:…",
+  "encryption": { "key": "6vn3+6lMtoYWjWSpmxRH6+RtzmeovYdcfkeb6dqUARspzkJDkx0o17ZZyN6bw35VfE3rSVqNnIY7eWYgpccu8w==" }
+}
+```
 
 | Plugin | Package | What it does |
 |---|---|---|
@@ -79,9 +89,10 @@ variable `RELEASES` is `on`:
 - A plugin is released when its crate's version has no tag yet. The pull
   request that raises it builds the plugins twice on x86_64 Linux — the
   second time in a container, with the checkout and cargo's home elsewhere —
-  which must give the same bytes. Its merge pushes the component as the
-  artifact its `Cargo.toml` names (`[package.metadata.enclavid] artifact`),
-  at that version, with the models it pins; signs it; and tags
+  which must give the same bytes. Its merge pushes the component, sealed to
+  the open key, as the artifact its `Cargo.toml` names
+  (`[package.metadata.enclavid] artifact`), at that version, with the models
+  it pins; signs it; and tags
   `<crate>-v<version>` with a release that names the digest a session pins.
   A pull request that changes a released plugin and leaves its version is
   warned of it: the change goes out with the next version.
@@ -110,11 +121,16 @@ git archive -o source.tar HEAD
 docker run --rm --platform linux/amd64 -v "$PWD:/work" rust:1.100.0-slim-trixie bash -c \
   'mkdir /build && tar -xf /work/source.tar -C /build && cd /build && cargo xtask build-plugins /work/built'
 oras pull <the models its Cargo.toml pins> -o models
-cargo run -p enclavid-cli -- oci push built/face-age.wasm ghcr.io/enclavid/plugins/face-age/mivolo:0.1.0 --models models --dry-run
+cargo run -p enclavid-cli -- oci open <the pinned reference the release names> --open -o released
+sha256sum built/face-age.wasm models/* released/*
 ```
 
-The digest the dry run says is the one the release names, and
-`gh attestation verify oci://<artifact>@<digest> -R enclavid/enclavid` checks
-the release's signature. On x86_64 Linux, `cargo xtask build-plugins built`
+A plugin is pushed sealed to the open key, whose seed anyone may compute, so
+its digest is new on every push; what is the same is what it holds.
+`oci open` opens the released artifact as a session does and says the digest
+of each file in it: the component's is the build's, and each model file's is
+the one the models' artifact holds. `gh attestation verify
+oci://<artifact>@<digest> -R enclavid/enclavid` checks the release's
+signature. On x86_64 Linux, `cargo xtask build-plugins built`
 builds the same without the container; on Apple silicon, Docker has to run
 amd64 with Rosetta, since rustc crashes under QEMU.

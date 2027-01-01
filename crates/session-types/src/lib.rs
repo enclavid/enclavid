@@ -127,7 +127,8 @@ pub struct SessionMetadata {
     #[serde(with = "hashes")]
     pub disclosure_entry_hashes: Vec<[u8; 32]>,
     /// What every layer of the policy artifact opens with, and no other
-    /// artifact's; none for a policy in the clear.
+    /// artifact's. Creation always gives one: every layer is encrypted, and
+    /// one with none opens nothing.
     pub policy_key: Option<Key>,
     /// Content hashes (BLAKE3, 32 bytes each) of every applicant media blob
     /// captured so far this session. The TEE-side authoritative set for the
@@ -262,14 +263,10 @@ pub struct CarriedModelFile {
     /// The artifact carrying it: 0 for the policy, then each plugin in pin
     /// order.
     pub artifact: u32,
-    /// The digest of the file itself: of its plaintext, where its layer is
-    /// encrypted.
+    /// The digest of the file itself, its plaintext's.
     #[serde(with = "serde_bytes")]
     pub sha256: [u8; 32],
     pub length: u64,
-    /// Whether its layer is encrypted, so that pulling it again takes the key
-    /// the session gives its artifact.
-    pub sealed: bool,
 }
 
 /// Why a session could not be prepared to run: something the consumer set up for
@@ -312,8 +309,8 @@ pub enum PullProblem {
     /// A layer of it is encrypted, and the session gave no key for it, or one
     /// the layer is not sealed to.
     KeyMissing,
-    /// A layer of it is in the clear, though the session gave a key for it:
-    /// every layer of an encrypted artifact opens with its key.
+    /// A layer of it is in the clear: every layer taken from an artifact is
+    /// encrypted, and opens with the key the session gives it.
     NotEncrypted,
     /// A key the session gave, or the one its KBS released, does not decrypt
     /// the layer sealed to it.
@@ -709,8 +706,9 @@ pub struct PluginPin {
     /// The plugin artifact's digest-pinned reference,
     /// `<registry>/<repository>@sha256:<hex>`: what the session names it by.
     pub reference: String,
-    /// What every layer of it opens with, and no other artifact's; none for an
-    /// artifact in the clear.
+    /// What every layer of it opens with, and no other artifact's. Creation
+    /// always gives one: every layer is encrypted, and one with none opens
+    /// nothing.
     pub key: Option<Key>,
 }
 
@@ -1552,7 +1550,6 @@ mod decision_tests {
                 artifact: u32::MAX,
                 sha256: [0xff; 32],
                 length: u64::MAX,
-                sealed: true,
             };
             MAX_MODEL_FILES
         ];

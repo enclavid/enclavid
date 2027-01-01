@@ -218,15 +218,23 @@ enum OciCommand {
         /// each key to this public key, a file `enclavid oci keygen` wrote:
         /// once per recipient, each able to open them. The keys go nowhere
         /// else — a session pinning the artifact gives the seed of a
-        /// recipient's key. Omit for a plaintext push.
+        /// recipient's key. Every artifact a session pins is encrypted: a
+        /// push names `--recipient`, `--open`, or both.
         #[arg(long = "recipient")]
         recipients: Vec<PathBuf>,
+
+        /// Seal the layers' keys to the open key as well: the ML-KEM-768 key
+        /// whose seed anyone may compute, the SHA-512 of `enclavid:open`. For
+        /// an artifact open by nature — a published plugin, a policy pushed to
+        /// the playground — which must be encrypted to be pinned all the same.
+        #[arg(long)]
+        open: bool,
 
         /// The models' files to push beside the component: every
         /// `<function>.onnx` and `<function>.onnx.data` in this directory,
         /// each a layer of its own named for its file — as `validate
-        /// --models` checks them — and encrypted with the component under
-        /// `--recipient`. Omit for an artifact with no models.
+        /// --models` checks them — and encrypted with the component. Omit for
+        /// an artifact with no models.
         #[arg(long)]
         models: Option<PathBuf>,
 
@@ -235,13 +243,35 @@ enum OciCommand {
         /// --policy -`.
         #[arg(long)]
         quiet: bool,
+    },
 
-        /// Push nothing, and say the digest a push would pin the artifact by,
-        /// to compare with one pushed: the same files give the same digest.
-        /// Asks no registry. Not with `--recipient`, whose key is new on every
-        /// push.
+    /// Open a pushed artifact as a session opens it, and say what it holds:
+    /// its manifest pulled by the digest it is pinned by, each layer a
+    /// session takes — the component and each model file — opened with the
+    /// key given and held to its plaintext's digest, written into `out`, and
+    /// named by that digest, to compare with a build of one's own.
+    Open {
+        /// The pinned reference, `<registry>/<repository>@sha256:<hex>`.
+        reference: String,
+
+        /// Explicit registry credential, as `push` takes one.
         #[arg(long)]
-        dry_run: bool,
+        auth: Option<String>,
+
+        /// The key the layers are sealed to: the file `enclavid oci keygen`
+        /// wrote.
+        #[arg(long, conflicts_with = "open", required_unless_present = "open")]
+        key: Option<PathBuf>,
+
+        /// Open the layers with the open key, whose seed anyone may compute.
+        #[arg(long)]
+        open: bool,
+
+        /// The directory the opened files go to: the component as
+        /// `component.wasm`, each model file under its name. A file already
+        /// there is never written over.
+        #[arg(short = 'o', long)]
+        out: PathBuf,
     },
 
     /// Make a key pair an artifact's component is sealed to: an ML-KEM-768
@@ -260,17 +290,18 @@ enum SessionCommand {
     /// Create a new verification session.
     ///
     /// Two ways to specify the request body: `--policy <ref>`, with its
-    /// `--props`, for the plaintext case, or `--from-file <spec.json>` for
-    /// the full `POST /sessions` payload (plugin pins, artifacts' keys,
-    /// registry credentials). Either way the CLI generates an ephemeral
+    /// `--key` and `--props`, for a policy alone, or `--from-file
+    /// <spec.json>` for the full `POST /sessions` payload (plugin pins,
+    /// artifacts' keys, registry credentials). Either way the CLI generates an ephemeral
     /// disclosure keypair (unless one is supplied), caches the secret
     /// locally so subsequent `session disclosures` can decrypt, and caches
     /// the API and the returned `session_token` for `session get` /
     /// `session disclosures`.
     ///
-    /// The playground runs a policy pushed to it with no credentials,
-    /// pinning its own plugins: `--api https://playground.enclavid.com
-    /// --applicants https://verify.enclavid.com`.
+    /// The playground runs a policy pushed to it `--open` with no
+    /// credentials, pinning its own plugins: `--api
+    /// https://playground.enclavid.com --applicants
+    /// https://verify.enclavid.com`.
     Create {
         /// Pinned OCI ref of the policy, `<registry>/<repo>@sha256:<hex>`:
         /// the value printed by `enclavid oci push` as `Pinned ref:`, or
@@ -279,6 +310,13 @@ enum SessionCommand {
         #[arg(long, conflicts_with = "from_file")]
         policy: Option<String>,
 
+        /// The key the policy opens with: the file `enclavid oci keygen`
+        /// wrote, whose public key the policy was pushed `--recipient` to.
+        /// enclavid's API takes no policy without one; the playground, which
+        /// keys what is pushed to it itself, takes none.
+        #[arg(long, requires = "policy")]
+        key: Option<PathBuf>,
+
         /// The props the policy reads: a JSON object, `{"min-age": 18}`,
         /// or `@<path>` of a file holding one. Mutually exclusive with
         /// `--from-file`, whose body carries its own.
@@ -286,11 +324,11 @@ enum SessionCommand {
         props: Option<String>,
 
         /// Path to a JSON file holding the **entire** `POST /sessions`
-        /// body — `composition: {policy: {reference, encryption?: {key}},
-        /// plugins?: [{reference, encryption?}]}`, `auth: {registry}`,
-        /// `props`, etc. (the same shape a consumer backend would send). If it omits `disclosure_pubkey`,
-        /// the CLI injects an auto-generated one and caches its secret.
-        /// Mutually exclusive with `--policy`.
+        /// body — `composition: {policy: {reference, encryption: {key}},
+        /// plugins?: [{reference, encryption: {key}}]}`, `auth: {registry}`,
+        /// `props`, etc. (the same shape a consumer backend would send). If
+        /// it omits `disclosure_pubkey`, the CLI injects an auto-generated
+        /// one and caches its secret. Mutually exclusive with `--policy`.
         #[arg(short = 'f', long = "from-file", conflicts_with = "policy")]
         from_file: Option<PathBuf>,
 
@@ -403,18 +441,34 @@ async fn main() -> Result<()> {
                 reference,
                 auth,
                 recipients,
+                open,
                 models,
                 quiet,
-                dry_run,
             } => {
                 commands::oci::push::run(commands::oci::push::Asked {
                     artifact,
                     reference,
                     auth,
                     recipients,
+                    open,
                     models,
                     quiet,
-                    dry_run,
+                })
+                .await
+            }
+            OciCommand::Open {
+                reference,
+                auth,
+                key,
+                open,
+                out,
+            } => {
+                commands::oci::open::run(commands::oci::open::Asked {
+                    reference,
+                    auth,
+                    key,
+                    open,
+                    out,
                 })
                 .await
             }
@@ -423,6 +477,7 @@ async fn main() -> Result<()> {
         Commands::Session { command } => match command {
             SessionCommand::Create {
                 policy,
+                key,
                 from_file,
                 props,
                 disclosure_key,
@@ -434,6 +489,7 @@ async fn main() -> Result<()> {
             } => {
                 commands::session::create::run(commands::session::create::Asked {
                     policy,
+                    key,
                     from_file,
                     props,
                     disclosure_key,

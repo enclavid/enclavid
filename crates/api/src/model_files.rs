@@ -22,11 +22,11 @@
 //! or miss (`crate::init`). Best-effort, as the rest of L2 is: an entry that
 //! does not open, or a store that fails, costs a pull.
 //!
-//! A file whose layer is encrypted is decrypted as it is pulled, and kept as
-//! its plaintext, under the plaintext's digest — which only the keys the
-//! session gives its artifact read off its layer, before its first round, hit
-//! or miss: a session that holds none of them cannot name the file, and is
-//! never served it.
+//! A file's layer is encrypted: it is decrypted as it is pulled, and kept as
+//! its plaintext, under the plaintext's digest — which only the key the
+//! session gives its artifact reads off its layer, before its first round, hit
+//! or miss: a session that does not hold it cannot name the file, and is never
+//! served it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -81,7 +81,6 @@ pub fn carried(carried: &[ArtifactModelFiles]) -> Vec<CarriedModelFile> {
                 artifact,
                 sha256: file.layer.sha256,
                 length: file.layer.length,
-                sealed: file.sealed.is_some(),
             })
         })
         .collect()
@@ -89,8 +88,8 @@ pub fn carried(carried: &[ArtifactModelFiles]) -> Vec<CarriedModelFile> {
 
 /// Keep in L2 every model file `carried` names that it does not hold yet,
 /// pulled one after another on `composition`'s turns and within its terms,
-/// each held to the size and digest its manifest declares — an encrypted one
-/// decrypted on the way, and its plaintext to the digest its key names.
+/// each held to the size and digest its manifest declares, decrypted on the
+/// way, and its plaintext held to the digest its key names.
 ///
 /// A file that does not pull is answered as a compile's layer is
 /// ([`unavailable`]): the session's init error when asking again will not
@@ -191,11 +190,10 @@ impl RoundModelFiles {
     /// and never what to fetch. It is the named artifact's own file, whatever
     /// another artifact carries under the same digest: a model is handed only
     /// bytes its own artifact holds. From L2; where L2 does not hold it, pulled
-    /// again with the session's bearers and kept on the way — an encrypted one
-    /// found again in its artifact's manifest and opened with the key the
-    /// session gives that artifact ([`sealed_pieces`]). The header is the
-    /// manifest's, or for an encrypted file its key's, so the worker holds the
-    /// bytes to the pins wherever they came from.
+    /// again with the session's bearers and kept on the way: found again in its
+    /// artifact's manifest and opened with the key the session gives that
+    /// artifact ([`pulled_again`]). The header is the one its key names, so the
+    /// worker holds the bytes to the pins wherever they came from.
     pub async fn serve(
         &self,
         id: Untrusted<ModelFileId, (Asserted,), ExecutionWorker>,
@@ -224,27 +222,15 @@ impl RoundModelFiles {
             }
             _ => {
                 let (turns, within) = self.composition.pulls(&self.compositions.consumer_turns);
-                let pieces = if file.sealed {
-                    sealed_pieces(
-                        self.compositions.clone(),
-                        key.cloned(),
-                        turns,
-                        reference.to_string(),
-                        bearer.to_vec(),
-                        file.sha256,
-                        within,
-                    )
-                } else {
-                    policy_pull::model_file_pieces(
-                        &self.compositions.registry,
-                        &turns,
-                        reference,
-                        bearer,
-                        &file.sha256,
-                        file.length,
-                        within,
-                    )
-                };
+                let pieces = pulled_again(
+                    self.compositions.clone(),
+                    key.cloned(),
+                    turns,
+                    reference.to_string(),
+                    bearer.to_vec(),
+                    file.sha256,
+                    within,
+                );
                 tokio::spawn(send_pulled(cache, id, file.length, tx, pieces));
             }
         }
@@ -262,12 +248,12 @@ impl RoundModelFiles {
     }
 }
 
-/// The encrypted model file of the artifact `reference` pins whose plaintext's
-/// digest is `sha256`, pulled again: found in the artifact's manifest, fetched
-/// with `bearer`, by opening its layers with `key`, then pulled as
+/// The model file of the artifact `reference` pins whose plaintext's digest is
+/// `sha256`, pulled again: found in the artifact's manifest, fetched with
+/// `bearer`, by opening its layers with `key`, then pulled as
 /// [`ModelFileLayer::pieces`] pulls one. A manifest that no longer names the
 /// file — not one its pin would serve — ends the pieces in an error.
-fn sealed_pieces(
+fn pulled_again(
     compositions: Arc<Compositions>,
     key: Option<Key>,
     turns: Turns,
@@ -284,7 +270,7 @@ fn sealed_pieces(
         let file = policy_pull::model_files(&manifest, key.as_ref(), Some(&kbs_ctx))
             .await?
             .into_iter()
-            .find(|file| file.sealed.is_some() && file.layer.sha256 == sha256)
+            .find(|file| file.layer.sha256 == sha256)
             .ok_or_else(|| PullError::ManifestParse("the model file is gone from it".into()))?;
         file.pieces(&compositions.registry, &turns, &reference, &bearer, within)
     };
