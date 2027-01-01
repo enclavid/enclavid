@@ -26,6 +26,13 @@ use crate::policy_pull;
 /// pins, the bearers and the registries, never on what the caches hold. The
 /// hatch sees the refs and the bearers, and when the session was prepared.
 ///
+/// Each layer the composition takes is opened here, hit or miss, with the key
+/// the session gives its artifact: one that key does not open, or one in the
+/// clear in an artifact given a key, is the session's init error
+/// ([`policy_pull::layers`]). An encrypted model file is known by its
+/// plaintext's digest, which only its key reads, so a session holding none is
+/// never served one another session left in L2.
+///
 /// The manifests also say how large the composition is: its wasm layers
 /// together past what the session's terms allow are refused here, hit or miss,
 /// as too large — so a composition that some other consumer's session compiled
@@ -41,32 +48,37 @@ pub(super) async fn check_pull(
 ) -> Result<Vec<ArtifactModelFiles>, Unavailable> {
     let (turns, within) = composition.pulls(&compositions.consumer_turns);
     let turns = &turns;
-    let manifests =
-        composition
-            .artifacts()
-            .into_iter()
-            .map(|(artifact, artifact_ref, bearer)| async move {
-                let layers = policy_pull::manifest(
-                    &compositions.registry,
-                    turns,
-                    artifact_ref,
-                    bearer,
-                    within,
-                )
-                .await
-                .and_then(|manifest| policy_pull::layers(&manifest));
-                match layers {
-                    Ok(layers) => Ok((
-                        layers.wasm_size,
-                        ArtifactModelFiles {
-                            artifact,
-                            reference: artifact_ref.to_owned(),
-                            layers: layers.model_layers,
-                        },
-                    )),
-                    Err(e) => Err((artifact, artifact_ref, e)),
-                }
-            });
+    let kbs_ctx = &compositions.kbs_context();
+    let manifests = composition.artifacts().into_iter().map(
+        |(artifact, artifact_ref, bearer, key)| async move {
+            let layers = match policy_pull::manifest(
+                &compositions.registry,
+                turns,
+                artifact_ref,
+                bearer,
+                within,
+            )
+            .await
+            {
+                Ok(manifest) => policy_pull::layers(&manifest, key, Some(kbs_ctx)).await,
+                Err(e) => Err(e),
+            };
+            let layers = layers.map_err(|e| {
+                safe_logger::debug!(
+                    "check_pull: {artifact_ref} failed for session {session_id}: {e}"
+                );
+                pull_failure(artifact.clone(), &e)
+            })?;
+            Ok::<_, Unavailable>((
+                layers.wasm_size,
+                ArtifactModelFiles {
+                    artifact,
+                    reference: artifact_ref.to_owned(),
+                    files: layers.model_files,
+                },
+            ))
+        },
+    );
     let mut failed = None;
     let mut size = 0u64;
     let mut carried = Vec::new();
@@ -76,13 +88,10 @@ pub(super) async fn check_pull(
                 size = size.saturating_add(wasm_size);
                 carried.push(files);
             }
-            Err((artifact, artifact_ref, e)) => {
-                safe_logger::debug!(
-                    "check_pull: {artifact_ref} failed for session {session_id}: {e}"
-                );
-                // A refusal stands whatever else went unanswered.
+            // A refusal stands whatever else went unanswered.
+            Err(e) => {
                 if !matches!(failed, Some(Unavailable::Init(_))) {
-                    failed = Some(pull_failure(artifact, &e));
+                    failed = Some(e);
                 }
             }
         }
@@ -98,9 +107,9 @@ pub(super) async fn check_pull(
             CompileFault::TooLarge,
         )));
     }
-    let mut files = carried.iter().flat_map(|artifact| &artifact.layers);
+    let mut files = carried.iter().flat_map(|artifact| &artifact.files);
     if files.clone().count() > MAX_MODEL_FILES
-        || files.any(|layer| layer.length > MAX_MODEL_FILE_BYTES)
+        || files.any(|file| file.layer.length > MAX_MODEL_FILE_BYTES)
     {
         safe_logger::debug!("check_pull: model files past the bounds for {session_id}");
         return Err(Unavailable::Init(InitError::Compile(

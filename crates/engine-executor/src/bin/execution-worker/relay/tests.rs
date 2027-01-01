@@ -20,7 +20,7 @@ use engine_executor::{DEFAULT_ROUND_FUEL, Decision, Event, SessionState, compat_
 use engine_rpc::{
     BundleSource, BundleStream, CallbackError, CatalogEntry, Committed, CompatToken,
     CompiledBundle, CompositionKey, ExecError, ExecutorLeg, LegSettings, MediaBytes, MediaHash,
-    ModelFileDigest, ModelFileStream, Padded, PrepareOutcome, PrepareReply, PrepareRequest,
+    ModelFileId, ModelFileStream, Padded, PrepareOutcome, PrepareReply, PrepareRequest,
     RemoteCallbacksAt, RoundProps, RunOutcome, RunReply, RunRequest, RunStatus,
 };
 use engine_supervisor::{ChildRunner, ChildTimes, CoprocessConfig, RunnerConfig};
@@ -68,7 +68,7 @@ boundary! {
         MediaHash,
         Padded<SessionState>,
         Padded<Option<Decision>>,
-        ModelFileDigest,
+        ModelFileId,
     }
 }
 
@@ -77,7 +77,7 @@ boundary! {
 #[derive(Clone, Default)]
 struct ApiCallbacks {
     files: Arc<HashMap<[u8; 32], Vec<u8>>>,
-    digests: Arc<Mutex<Vec<ModelFileDigest>>>,
+    asked: Arc<Mutex<Vec<ModelFileId>>>,
     states: Arc<Mutex<Vec<Vec<u8>>>>,
     decisions: Arc<Mutex<Vec<Option<Decision>>>>,
 }
@@ -104,11 +104,11 @@ impl RemoteCallbacksAt<Api> for ApiCallbacks {
 
     async fn model_file_load(
         &self,
-        digest: Untrusted<ModelFileDigest, (), Api>,
+        file: Untrusted<ModelFileId, (), Api>,
     ) -> Result<Exposed<ModelFileStream, (), Api>, CallbackError> {
-        let digest = digest.into_inner();
-        self.digests.lock().unwrap().push(digest);
-        let bytes = self.files.get(&digest.0).ok_or(CallbackError)?.clone();
+        let file = file.into_inner();
+        self.asked.lock().unwrap().push(file);
+        let bytes = self.files.get(&file.sha256()).ok_or(CallbackError)?.clone();
         let header = fleet_stream::BlobHeader::of(&bytes).ok_or(CallbackError)?;
         let (tx, body) = fleet_stream::bin::channel();
         tokio::spawn(fleet_stream::send(tx, bytes));
@@ -283,7 +283,11 @@ async fn a_rounds_models_run_in_processes_of_their_own() {
         layer("split.onnx", split),
         layer("widen.onnx", fixture::widen()),
     ];
-    let asked: Vec<_> = layers.iter().map(|l| ModelFileDigest(l.sha256)).collect();
+    // The policy's own files: the artifact first in the composition.
+    let asked: Vec<_> = layers
+        .iter()
+        .map(|l| ModelFileId::new(0, l.sha256))
+        .collect();
     let bundle = BundleSource::whole(bundle(layers)).expect("the bundle streams");
     let leg = leg(supervisor(&child, &inference)).await;
     let api = ApiCallbacks {
@@ -315,7 +319,7 @@ async fn a_rounds_models_run_in_processes_of_their_own() {
         "{second:?}"
     );
 
-    assert_eq!(*api.digests.lock().unwrap(), asked);
+    assert_eq!(*api.asked.lock().unwrap(), asked);
     let state = computed();
     assert_eq!(*api.states.lock().unwrap(), [state.clone(), state]);
     assert_eq!(

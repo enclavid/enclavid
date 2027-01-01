@@ -11,7 +11,7 @@ use std::time::Duration;
 use enclavid_boundary::Covert;
 use engine_executor::{Decision, SessionState};
 use engine_rpc::{
-    CallbackError, Callbacks, Committed, MediaBytes, MediaHash, ModelFileDigest, ModelFileStream,
+    CallbackError, Callbacks, Committed, MediaBytes, MediaHash, ModelFileId, ModelFileStream,
     Padded, RemoteChildCallbacks,
 };
 use engine_supervisor::Coprocess;
@@ -94,7 +94,8 @@ impl RelayCallbacks {
 
     /// Fill `slot`, unless a round already has: room for it reserved out of
     /// the cache's budget before the first byte, its bytes asked of api by the
-    /// digest the bundle gives it, held to the bundle's length and digest,
+    /// artifact and digest the bundle gives it, held to the bundle's length and
+    /// digest,
     /// sealed, and only then charged to the entry. Rounds asking at once wait
     /// for the one fill; a fill that fails leaves the file empty for the next
     /// round to fill.
@@ -112,7 +113,10 @@ impl RelayCallbacks {
         self.grid.hold().await?;
         let stream: ModelFileStream = self
             .upstream
-            .model_file_load(AnyCaller::expose(ModelFileDigest(declared.sha256)))
+            .model_file_load(AnyCaller::expose(ModelFileId::new(
+                declared.artifact,
+                declared.sha256,
+            )))
             .await?
             .into_inner();
         // The stream names the file the bundle declared, or none of it is kept.

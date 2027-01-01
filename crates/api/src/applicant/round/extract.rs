@@ -281,8 +281,9 @@ one is refused: the CAS is its freshness check.
     }
 }
 
-/// Compute the composition cache key for a session — `sha256(policy_ref ‖
-/// ordered plugin pins ‖ decrypt keys)`. It is a pure function of the pinned
+/// Compute the composition cache key for a session — each artifact, the policy
+/// then its plugins in order, by its ref and its decrypt key (see
+/// [`composition_key`]). It is a pure function of the pinned
 /// artifacts (nothing session-specific), so it (a) names the fused component in
 /// the execution-worker's L1 cache — every session pinning the same policy +
 /// plugins shares ONE compile — and (b) keys the orchestrator's L2 (paired with
@@ -299,7 +300,7 @@ fn session_composition_key(
     })?;
     Ok(composition_key(
         &metadata.policy_ref,
-        &metadata.keys,
+        metadata.policy_key.as_ref(),
         &consumer.plugins,
     ))
 }

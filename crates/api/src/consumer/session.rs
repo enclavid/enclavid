@@ -10,7 +10,7 @@ use session_types::Terms;
 use storage_client::Metadata;
 
 use crate::clock;
-use crate::dto::{self, DecisionView, InitErrorView, ResolvedPolicyView, StatusView};
+use crate::dto::{self, CompositionView, DecisionView, InitErrorView, StatusView};
 
 use super::auth::{Principal, SessionToken, trust_metadata};
 use super::state::ConsumerState;
@@ -21,7 +21,7 @@ pub struct SessionView {
     /// Lifecycle label, serialized as snake_case (`"running"`,
     /// `"completed"`, ...), as the applicant's page reads it too.
     pub status: StatusView,
-    pub policy: ResolvedPolicyView,
+    pub composition: CompositionView,
     /// The consumer's own reconciliation key, echoed back as supplied at
     /// session create. Skipped when missing so the JSON shape stays
     /// minimal for consumers who never set it.
@@ -132,26 +132,13 @@ async fn read(
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
-    let digest = crate::policy_pull::split_pinned_ref(&metadata.policy_ref)
-        .map(|(_, d)| d.to_string())
-        .unwrap_or_default();
-    let plugins = consumer
-        .plugins
-        .iter()
-        .map(dto::PluginView::from_pin)
-        .collect();
-
     let decision = metadata.decision.map(DecisionView::from);
     let init_error = metadata.init_error.as_ref().map(InitErrorView::from);
     let terms = TermsView::of(&metadata.terms, &state);
     let view = SessionView {
         session_id,
         status,
-        policy: ResolvedPolicyView {
-            reference: metadata.policy_ref,
-            digest,
-            plugins,
-        },
+        composition: CompositionView::of(&metadata.policy_ref, &consumer.plugins),
         consumer_ref: if consumer.r#ref.is_empty() {
             None
         } else {

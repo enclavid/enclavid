@@ -319,7 +319,7 @@
       },
       {
         "about": null,
-        "bits": 9.0,
+        "bits": 9.1,
         "class": "consumer",
         "name": "CompileError",
         "per": "compile",
@@ -785,7 +785,7 @@
           "per": "session"
         },
         {
-          "bits": 62.0,
+          "bits": 62.1,
           "per": "compile"
         },
         {
@@ -1201,7 +1201,7 @@
           "opens": [
             "Asserted"
           ],
-          "ty": "ModelFileDigest"
+          "ty": "ModelFileId"
         }
       ],
       "doc": "The execution-worker: the process that runs the consumer's policy, over one\nRA-TLS leg api pins and the host splices.\n\nNothing it sends is forged — api pinned it — and nothing it sends is a\nfunction of anything api or the applicant established, because it is the\noutput of adversary-supplied code. That is `Asserted`, and the only concern\nthis end opens on what arrives.",
@@ -1273,7 +1273,7 @@
               "concern": "Asserted",
               "every_type": false,
               "kind": "Bounded",
-              "reason": "A value of a fixed set whose only text is a name held to the WIT alphabet and 128 bytes as it is decoded, read only by the consumer that pinned this composition, about its own artifacts and imports; a compile child its composition turned picks no more than that per compile.",
+              "reason": "A value of a fixed set whose only text is a name held to an alphabet and a length as it is decoded — an interface's WIT name of 128 bytes at most, or a plugin's reference of 512 — read only by the consumer that pinned this composition, about its own artifacts and imports; a compile child its composition turned picks no more than that per compile.",
               "width": null
             }
           ],
@@ -1716,9 +1716,9 @@
               "concern": "Covert",
               "every_type": false,
               "kind": "Bounded",
-              "reason": "A value of a fixed set whose only text is a name held to the WIT alphabet and 128 bytes, so its length on the wire takes a few hundred values at most.",
+              "reason": "A value of a fixed set whose only text is a name held to an alphabet and a length — an interface's WIT name of 128 bytes at most, or a plugin's reference of 512 — so its length on the wire takes 532 values at most.",
               "width": {
-                "bits": 9.0,
+                "bits": 9.1,
                 "by": "consumer",
                 "per": "compile"
               }
@@ -2062,7 +2062,7 @@
               "concern": "AuthZ",
               "every_type": false,
               "kind": "NoSecret",
-              "reason": "A digest the caller's own bundle named, going back to that caller.",
+              "reason": "An artifact and a digest the caller's own bundle named, going back to that caller.",
               "width": null
             },
             {
@@ -2070,7 +2070,7 @@
               "concern": "Covert",
               "every_type": false,
               "kind": "Bounded",
-              "reason": "Every digest is one byte string of 32 bytes, so its length takes one value; how many cross, one fill per file of an entry bounds.",
+              "reason": "Every id is one byte string of 36 bytes, so its length takes one value; how many cross, one fill per file of an entry bounds.",
               "width": {
                 "bits": 0.0,
                 "by": null,
@@ -2084,7 +2084,7 @@
             "AuthZ",
             "Covert"
           ],
-          "ty": "ModelFileDigest"
+          "ty": "ModelFileId"
         }
       ],
       "doc": "Whoever called: a genuine SNP guest on this part, not identifiably api.",
@@ -3819,13 +3819,13 @@
           "name": "model_file_load",
           "request": {
             "receiver": [
-              "ModelFileDigest"
+              "ModelFileId"
             ],
             "sender": [
-              "ModelFileDigest"
+              "ModelFileId"
             ],
             "types": [
-              "ModelFileDigest"
+              "ModelFileId"
             ]
           },
           "response": {
@@ -6610,27 +6610,27 @@
           "args": [
             {
               "capability": null,
-              "name": "digest",
-              "ty": "ModelFileDigest"
+              "name": "file",
+              "ty": "ModelFileId"
             }
           ],
-          "doc": "Get a file of a model the round runs, by the digest the code names. It is\na graph or a data file, loaded the first time any round of the\ncomposition runs it. api serves only a\nfile its pins name for the round's composition, so the worker says when,\nand which of the files api chose — never what to fetch.",
+          "doc": "Get a file of a model the round runs, by the artifact and the digest the\ncode names. It is a graph or a data file, loaded the first time any\nround of the composition runs it. api serves only a file that\nartifact's pin names for the round's composition, so the worker says\nwhen, and which of the files api chose — never what to fetch.",
           "door": {
             "built": [],
-            "doc": "Ask for a model file of the round's composition by the digest its\nbundle gives it.",
+            "doc": "Ask for a model file of the round's composition by the artifact and\nthe digest its bundle gives it.",
             "error": "CallbackError",
             "file": "crates/engine-rpc/src/leg.rs",
             "receives": [
               "ModelFileStream"
             ],
             "sends": [
-              "ModelFileDigest"
+              "ModelFileId"
             ]
           },
           "error": "CallbackError",
           "name": "model_file_load",
           "response": "ModelFileStream",
-          "summary": "Get a file of a model the round runs, by the digest the code names."
+          "summary": "Get a file of a model the round runs, by the artifact and the digest the code names."
         }
       ],
       "name": "RemoteCallbacks",
@@ -9090,7 +9090,7 @@
       "end": "api/ExecutionWorker",
       "file": "crates/api/src/model_files.rs",
       "function": "RoundModelFiles::serve",
-      "holds": "ModelFileDigest",
+      "holds": "ModelFileId",
       "kind": "Bound",
       "on": [
         {
@@ -9108,7 +9108,7 @@
       "tied": "type",
       "undeclared": false,
       "width": null,
-      "work": "|ModelFileDigest(sha256)|{find(&self.carried, &sha256).ok_or(())}"
+      "work": "|id|{find(&self.carried, id.artifact(), &id.sha256()).ok_or(())}"
     },
     {
       "class": "Risk",
@@ -10651,9 +10651,9 @@
       "file": "crates/storage-rpc/src/ops.rs",
       "summary": "A record's metadata, sealed."
     },
-    "ModelFileDigest": {
+    "ModelFileId": {
       "file": "crates/engine-rpc/src/execute.rs",
-      "summary": "What [`RemoteCallbacks::model_file_load`] names a model file by: the SHA-256 the composition's bundle gives it."
+      "summary": "What [`RemoteCallbacks::model_file_load`] names a model file by: the artifact carrying it — 0 for the policy, then each plugin in pin order — and the SHA-256 the composition's bundle gives it."
     },
     "ModelFileStream": {
       "file": "crates/engine-rpc/src/execute.rs",

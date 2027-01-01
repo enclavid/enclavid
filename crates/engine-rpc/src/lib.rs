@@ -106,7 +106,7 @@ mod execute;
 // it calls through (`leg`), each of which answers for one method.
 #[cfg(feature = "execute")]
 pub use execute::{
-    ByteBuf, CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileDigest,
+    ByteBuf, CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileId,
     ModelFileStream, PrepareOutcome, PrepareReply, PrepareRequest, Preparing, PropsRead,
     RemoteCallbacksAt, RemoteCallbacksServes, RemoteChild, RemoteChildCallbacks,
     RemoteChildCallbacksClient, RemoteChildCallbacksServerShared, RemoteChildClient,

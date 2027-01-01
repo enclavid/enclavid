@@ -47,9 +47,13 @@ pub struct ModelLayer {
 }
 
 /// One of a composition's model files — a graph or a data file — held once
-/// however many models name it.
+/// however many of its artifact's models name it. A file is its artifact's
+/// alone: another artifact carrying the same bytes carries another file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelFile {
+    /// The artifact carrying it: 0 for the policy, then each plugin in pin
+    /// order.
+    pub artifact: u32,
     pub sha256: [u8; 32],
     pub length: u64,
 }

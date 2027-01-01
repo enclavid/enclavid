@@ -104,13 +104,6 @@ pub const MAX_REGISTRY_AUTH_LEN: usize = 8 * 1024;
 /// pin a handful. Enforced at session-create time, before any persistence.
 pub const MAX_PLUGINS: usize = 32;
 
-/// Maximum number of keys one session may give. Each is a seed kept in the
-/// session's metadata, which the composition's encrypted layers are matched to;
-/// a composition is sealed to a key or two of its consumer's, and one of each
-/// vendor that seals its layers to a seed. Enforced at session-create time,
-/// before any persistence.
-pub const MAX_KEYS: usize = 8;
-
 // ----- The derivations the worker's own bounds rest on -----
 //
 // The execution-worker enforces its own bounds on what arrives, because it

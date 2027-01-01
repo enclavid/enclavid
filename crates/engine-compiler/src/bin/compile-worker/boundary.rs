@@ -53,10 +53,11 @@ boundary! {
         CompileReply: AuthZ::NoSecret,
         /// A fault of the components this call sent, or a failure that names none.
         CompileError: AuthZ::NoSecret,
-        /// A value of a fixed set whose only text is a name held to the WIT
-        /// alphabet and 128 bytes, so its length on the wire takes a few hundred
+        /// A value of a fixed set whose only text is a name held to an alphabet
+        /// and a length — an interface's WIT name of 128 bytes at most, or a
+        /// plugin's reference of 512 — so its length on the wire takes 532
         /// values at most.
-        #[bits(9 per compile, by consumer)]
+        #[bits(9.1 per compile, by consumer)]
         CompileError: Covert::Bounded,
     }
 }

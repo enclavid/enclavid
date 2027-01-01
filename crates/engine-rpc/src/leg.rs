@@ -349,8 +349,8 @@ mod doors {
 
     use super::{Callbacks, ExecutorLeg, Preparation};
     use crate::execute::{
-        CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileDigest,
-        ModelFileStream, PrepareOutcome, PrepareReply, PrepareRequest, PropsRead, RemoteCallbacks,
+        CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileId, ModelFileStream,
+        PrepareOutcome, PrepareReply, PrepareRequest, PropsRead, RemoteCallbacks,
         RemoteCallbacksAdapter, RemoteCallbacksAt, RemoteCallbacksClient,
         RemoteCallbacksServerShared, RemoteCallbacksServes, RemoteExecutor, RunOutcome, RunReply,
         RunRequest, RunStatus,
@@ -596,17 +596,17 @@ mod doors {
                 .map(inbound::<B, _>)
         }
 
-        /// Ask for a model file of the round's composition by the digest its
-        /// bundle gives it.
+        /// Ask for a model file of the round's composition by the artifact and
+        /// the digest its bundle gives it.
         pub async fn model_file_load(
             &self,
-            digest: Exposed<ModelFileDigest, (), B>,
+            file: Exposed<ModelFileId, (), B>,
         ) -> Result<
             Untrusted<ModelFileStream, <B as Receives<ModelFileStream>>::Open, B>,
             CallbackError,
         > {
             self.client
-                .model_file_load(digest.into_inner())
+                .model_file_load(file.into_inner())
                 .await
                 .map(inbound::<B, _>)
         }
@@ -799,9 +799,9 @@ mod door_tests {
     };
     use crate::bundle::{CompiledBundle, sample_bundle};
     use crate::execute::{
-        CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileDigest,
-        ModelFileStream, PrepareOutcome, PrepareReply, PrepareRequest, RemoteCallbacksAt,
-        RemoteExecutorAt, RunOutcome, RunReply, RunRequest, RunStatus,
+        CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileId, ModelFileStream,
+        PrepareOutcome, PrepareReply, PrepareRequest, RemoteCallbacksAt, RemoteExecutorAt,
+        RunOutcome, RunReply, RunRequest, RunStatus,
     };
     use crate::keys::CompositionKey;
     use crate::padded::{Framed, Padded};
@@ -836,7 +836,7 @@ mod door_tests {
             MediaHash,
             Padded<SessionState>,
             Padded<Option<Decision>>,
-            ModelFileDigest,
+            ModelFileId,
         }
     }
 
@@ -869,7 +869,7 @@ mod door_tests {
             MediaHash,
             Padded<SessionState>,
             Padded<Option<Decision>>,
-            ModelFileDigest,
+            ModelFileId,
         }
     }
 
@@ -957,7 +957,7 @@ mod door_tests {
 
         async fn model_file_load(
             &self,
-            _digest: Untrusted<ModelFileDigest, (), Api>,
+            _file: Untrusted<ModelFileId, (), Api>,
         ) -> Result<Exposed<ModelFileStream, (), Api>, CallbackError> {
             Err(CallbackError)
         }
@@ -983,7 +983,7 @@ mod door_tests {
                 return Err(ExecError::Unknown);
             }
             let ModelFileStream { header, body } = callbacks
-                .model_file_load(Worker::expose(ModelFileDigest(MODEL_FILE_DIGEST)))
+                .model_file_load(Worker::expose(model_file()))
                 .await?
                 .into_inner();
             let mut file = Vec::new();
@@ -1029,8 +1029,10 @@ mod door_tests {
         }
     }
 
-    /// What the calling worker names its model file by.
-    const MODEL_FILE_DIGEST: [u8; 32] = [5; 32];
+    /// What the calling worker names its model file by: a plugin's.
+    fn model_file() -> ModelFileId {
+        ModelFileId::new(1, [5; 32])
+    }
 
     /// The model file api serves for it: more than one piece of the stream.
     fn served_model_file() -> Vec<u8> {
@@ -1042,7 +1044,7 @@ mod door_tests {
     struct RecordingCallbacks {
         hashes: std::sync::Arc<std::sync::Mutex<Vec<MediaHash>>>,
         decisions: std::sync::Arc<std::sync::Mutex<Vec<Option<Decision>>>>,
-        digests: std::sync::Arc<std::sync::Mutex<Vec<ModelFileDigest>>>,
+        files: std::sync::Arc<std::sync::Mutex<Vec<ModelFileId>>>,
     }
 
     impl RemoteCallbacksAt<Api> for RecordingCallbacks {
@@ -1066,9 +1068,9 @@ mod door_tests {
 
         async fn model_file_load(
             &self,
-            digest: Untrusted<ModelFileDigest, (), Api>,
+            file: Untrusted<ModelFileId, (), Api>,
         ) -> Result<Exposed<ModelFileStream, (), Api>, CallbackError> {
-            self.digests.lock().unwrap().push(digest.into_inner());
+            self.files.lock().unwrap().push(file.into_inner());
             let bytes = served_model_file();
             let header = fleet_stream::BlobHeader::of(&bytes).ok_or(CallbackError)?;
             let (tx, body) = fleet_stream::bin::channel();
@@ -1171,10 +1173,7 @@ mod door_tests {
             Ok(RunStatus::Completed(Decision::Approved))
         ));
         assert_eq!(*callbacks.hashes.lock().unwrap(), [MediaHash([9; 32])]);
-        assert_eq!(
-            *callbacks.digests.lock().unwrap(),
-            [ModelFileDigest(MODEL_FILE_DIGEST)]
-        );
+        assert_eq!(*callbacks.files.lock().unwrap(), [model_file()]);
         assert_eq!(
             *callbacks.decisions.lock().unwrap(),
             [Some(Decision::Approved)]

@@ -8,7 +8,7 @@ use enclavid_boundary::{Asserted, AuthN, AuthZ, Covert};
 use enclavid_boundary_macros::boundary;
 use engine_rpc::{
     BundleStream, CallbackError, Committed, CompileError, CompileReply, CompileRequest, ExecError,
-    MediaBytes, MediaHash, ModelFileDigest, ModelFileStream, Padded, PrepareOutcome, PrepareReply,
+    MediaBytes, MediaHash, ModelFileId, ModelFileStream, Padded, PrepareOutcome, PrepareReply,
     PrepareRequest, RunOutcome, RunReply, RunRequest,
 };
 use fleet_stream::bin;
@@ -95,7 +95,7 @@ boundary! {
         /// The verdict is the policy's to choose by design, one of four fixed values:
         /// the worker's word is all it ever was.
         Padded<Option<Decision>>: Asserted::Contained,
-        ModelFileDigest,
+        ModelFileId,
     }
 }
 
@@ -128,10 +128,11 @@ boundary! {
 
     in (Asserted,) {
         CompileReply,
-        /// A value of a fixed set whose only text is a name held to the WIT alphabet
-        /// and 128 bytes as it is decoded, read only by the consumer that pinned this
-        /// composition, about its own artifacts and imports; a compile child its
-        /// composition turned picks no more than that per compile.
+        /// A value of a fixed set whose only text is a name held to an alphabet and
+        /// a length as it is decoded — an interface's WIT name of 128 bytes at most,
+        /// or a plugin's reference of 512 — read only by the consumer that pinned
+        /// this composition, about its own artifacts and imports; a compile child
+        /// its composition turned picks no more than that per compile.
         CompileError: Asserted::Bounded,
     }
 }

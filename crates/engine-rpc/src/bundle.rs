@@ -249,10 +249,12 @@ pub(crate) fn sample_bundle() -> CompiledBundle {
         }],
         files: vec![
             ModelFile {
+                artifact: 1,
                 sha256: [4u8; 32],
                 length: 269_007,
             },
             ModelFile {
+                artifact: 1,
                 sha256: [5u8; 32],
                 length: 115_000_000,
             },

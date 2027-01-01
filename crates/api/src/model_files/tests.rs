@@ -114,11 +114,14 @@ async fn a_pull_that_fails_is_the_answer_and_keeps_nothing() {
     }
 }
 
-fn layer(name: &str, digest: u8) -> ModelLayer {
-    ModelLayer {
-        name: name.into(),
-        sha256: [digest; 32],
-        length: u64::from(digest),
+fn layer(name: &str, digest: u8) -> ModelFileLayer {
+    ModelFileLayer {
+        layer: engine_types::composition::ModelLayer {
+            name: name.into(),
+            sha256: [digest; 32],
+            length: u64::from(digest),
+        },
+        sealed: None,
     }
 }
 
@@ -129,12 +132,12 @@ fn composition_files() -> [ArtifactModelFiles; 2] {
         ArtifactModelFiles {
             artifact: Artifact::Policy,
             reference: "r/policy@sha256:00".into(),
-            layers: vec![layer("age.onnx", 1)],
+            files: vec![layer("age.onnx", 1)],
         },
         ArtifactModelFiles {
             artifact: Artifact::Plugin("p".into()),
             reference: "r/p@sha256:00".into(),
-            layers: vec![layer("face.onnx", 2), layer("age.onnx", 1)],
+            files: vec![layer("face.onnx", 2), layer("age.onnx", 1)],
         },
     ]
 }
@@ -147,6 +150,7 @@ fn a_session_keeps_each_file_by_its_artifacts_place() {
         artifact,
         sha256: [digest; 32],
         length: u64::from(digest),
+        sealed: false,
     };
     assert_eq!(
         carried(&composition_files()),
@@ -154,12 +158,19 @@ fn a_session_keeps_each_file_by_its_artifacts_place() {
     );
 }
 
-/// A file is found in the first artifact carrying it, in composition order,
-/// and a digest no artifact carries is found nowhere.
+/// A file is found in the artifact named for it and no other: the digest two
+/// artifacts carry is each one's own file, and a digest the named artifact
+/// does not carry is found nowhere, whoever else does.
 #[test]
-fn a_file_is_found_where_the_composition_carries_it() {
+fn a_file_is_found_only_in_its_own_artifact() {
     let carried = carried(&composition_files());
-    assert_eq!(find(&carried, &[2; 32]).map(|f| f.artifact), Some(1));
-    assert_eq!(find(&carried, &[1; 32]).map(|f| f.artifact), Some(0));
-    assert!(find(&carried, &[3; 32]).is_none());
+    let found = |artifact, digest: u8| {
+        find(&carried, artifact, &[digest; 32]).map(|f| (f.artifact, f.sha256[0]))
+    };
+    assert_eq!(found(0, 1), Some((0, 1)));
+    assert_eq!(found(1, 1), Some((1, 1)));
+    assert_eq!(found(1, 2), Some((1, 2)));
+    assert_eq!(found(0, 2), None);
+    assert_eq!(found(2, 1), None);
+    assert_eq!(found(0, 3), None);
 }
