@@ -1,8 +1,8 @@
 use super::*;
 
-/// Every model file in the directory is a layer of its own, of the model
-/// media type, named for its file, in the order of their names; nothing else
-/// there is pushed.
+/// Every model file in the directory is a layer of its own, of the encrypted
+/// model media type, named for its file, in the order of their names; nothing
+/// else there is pushed.
 #[test]
 fn each_model_file_is_a_layer_named_for_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -14,23 +14,21 @@ fn each_model_file_is_a_layer_named_for_it() {
     ] {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
-    let layers = model_layers(dir.path(), &[]).unwrap();
-    let named: Vec<(&str, &[u8])> = layers
+    let layers = model_layers(dir.path(), &[open_public()]).unwrap();
+    let named: Vec<&str> = layers
         .iter()
         .map(|layer| {
-            assert_eq!(layer.media_type, MODEL_LAYER_MEDIA_TYPE);
-            let title = &layer.annotations.as_ref().unwrap()[ORG_OPENCONTAINERS_IMAGE_TITLE];
-            (title.as_str(), &layer.data[..])
+            assert_eq!(
+                layer.media_type,
+                format!(
+                    "{MODEL_LAYER_MEDIA_TYPE}{}",
+                    ocicrypt::ENCRYPTED_MEDIA_SUFFIX
+                )
+            );
+            layer.annotations.as_ref().unwrap()[ORG_OPENCONTAINERS_IMAGE_TITLE].as_str()
         })
         .collect();
-    assert_eq!(
-        named,
-        [
-            ("age.onnx", &b"age graph"[..]),
-            ("age.onnx.data", b"weights"),
-            ("split.onnx", b"graph"),
-        ]
-    );
+    assert_eq!(named, ["age.onnx", "age.onnx.data", "split.onnx"]);
 }
 
 /// A model file that is a link is refused, not followed: what is pushed is
@@ -125,13 +123,22 @@ fn a_sealed_layer_opens_with_each_recipients_seed() {
     }
 }
 
-/// With no recipient, the component goes in the clear, as it is.
+/// A layer sealed to the open key opens with the seed anyone computes.
 #[test]
-fn with_no_recipient_the_layer_goes_in_the_clear() {
-    let plain = build_layer(b"c".to_vec(), &[]).unwrap();
-    assert_eq!(plain.media_type, WASM_LAYER_MEDIA_TYPE);
-    assert_eq!(plain.bytes, b"c");
-    assert!(plain.annotations.is_none());
+fn a_layer_sealed_to_the_open_key_opens_with_its_seed() {
+    let layer = build_layer(b"plugin".to_vec(), &[open_public()]).unwrap();
+    let annotations = layer.annotations.unwrap();
+    let public =
+        ocicrypt::pubopts_from_annotation(&annotations[ocicrypt::ANNOTATION_PUBOPTS]).unwrap();
+    let [sealed] =
+        <[String; 1]>::try_from(ocicrypt::jwes_in(&annotations[ocicrypt::ANNOTATION_JWE]).unwrap())
+            .unwrap();
+    let open = jwe::Recipient::from_seed(&jwe::open_seed());
+    let private = ocicrypt::privopts_from_json(&open.open(&sealed).unwrap()).unwrap();
+    assert_eq!(
+        ocicrypt::decrypt(&layer.bytes, &public, &private).unwrap(),
+        b"plugin"
+    );
 }
 
 /// A registry on this machine takes plain http and no proxy; any other takes
@@ -165,37 +172,22 @@ fn plain_http_goes_to_a_registry_on_this_machine_alone() {
     }
 }
 
-/// What a dry run of an artifact written into `dir` asks, sealed to
-/// `recipients`.
-fn dry_run(dir: &Path, recipients: Vec<PathBuf>) -> Asked {
-    let artifact = dir.join("plugin.wasm");
+/// A push that names no key is refused before any registry is asked: every
+/// artifact a session pins is encrypted.
+#[tokio::test]
+async fn a_push_to_no_key_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = dir.path().join("plugin.wasm");
     std::fs::write(&artifact, b"component").unwrap();
-    Asked {
+    let refused = run(Asked {
         artifact,
         reference: "registry.invalid/acme/plugin:1".to_string(),
         auth: None,
-        recipients,
+        recipients: Vec::new(),
+        open: false,
         models: None,
         quiet: true,
-        dry_run: true,
-    }
-}
-
-/// A dry run asks no registry: one that no name resolves to still gives the
-/// digest.
-#[tokio::test]
-async fn a_dry_run_asks_no_registry() {
-    let dir = tempfile::tempdir().unwrap();
-    run(dry_run(dir.path(), Vec::new())).await.unwrap();
-}
-
-/// A dry run of an encrypted push is refused: the layer's key is new on every
-/// push, and so is the digest.
-#[tokio::test]
-async fn a_dry_run_of_an_encrypted_push_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let key = dir.path().join("key");
-    keygen::run(key.clone()).unwrap();
-    let public = dir.path().join("key.pub");
-    assert!(run(dry_run(dir.path(), vec![public])).await.is_err());
+    })
+    .await;
+    assert!(refused.is_err());
 }

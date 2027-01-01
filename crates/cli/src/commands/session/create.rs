@@ -33,6 +33,9 @@ const DEFAULT_EXPIRES_IN_SECS: u64 = 3600;
 pub struct Asked {
     /// The policy's pinned reference, or `-` for one on stdin.
     pub policy: Option<String>,
+    /// The file holding the key the policy opens with, as `oci keygen` wrote
+    /// it.
+    pub key: Option<PathBuf>,
     pub from_file: Option<PathBuf>,
     /// The props: a JSON object, or `@<path>` of a file holding one.
     pub props: Option<String>,
@@ -94,9 +97,9 @@ pub async fn run(asked: Asked) -> Result<()> {
     let client = transport::http_client(&api)?;
 
     // 1. Base request body. `--from-file` carries the full POST payload;
-    //    `--policy` is the trivial case, with its props. clap already
-    //    enforces they're mutually exclusive — this guards the "neither"
-    //    case.
+    //    `--policy` is the trivial case, with its key and props. clap
+    //    already enforces they're mutually exclusive — this guards the
+    //    "neither" case.
     let mut body: serde_json::Value = match (asked.from_file.as_deref(), asked.policy) {
         (Some(path), _) => {
             let raw = std::fs::read_to_string(path)
@@ -112,9 +115,12 @@ pub async fn run(asked: Asked) -> Result<()> {
             value
         }
         (None, Some(policy)) => {
-            serde_json::json!({
-                "composition": { "policy": { "reference": policy_from(policy).await? } }
-            })
+            let mut pinned = serde_json::json!({ "reference": policy_from(policy).await? });
+            if let Some(key) = asked.key.as_deref() {
+                pinned["encryption"] =
+                    serde_json::json!({ "key": crate::commands::oci::keygen::read_seed(key)? });
+            }
+            serde_json::json!({ "composition": { "policy": pinned } })
         }
         (None, None) => anyhow::bail!("pass either --policy <ref> or --from-file <spec.json>"),
     };

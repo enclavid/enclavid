@@ -1,7 +1,7 @@
 //! `enclavid oci keygen` — a key pair an artifact's encrypted layers are sealed
 //! to: an ML-KEM-768 key, whose public half `enclavid oci push --recipient`
-//! seals a component's key to, and whose seed a session gives in `keys` to open
-//! it.
+//! seals a component's key to, and whose seed a session gives in the artifact's
+//! `encryption.key` to open it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,9 +57,35 @@ pub fn run(out: PathBuf) -> Result<()> {
         "Seal a component to it:  enclavid oci push <artifact> <ref> --recipient {}",
         public_out.display()
     );
-    println!("A session pinning what is sealed to it gives the key's contents in `keys`:");
-    println!("  \"policy\": {{ \"reference\": \"<pinned ref>\", \"keys\": [\"<the key>\"] }}");
+    println!("A session pinning what is sealed to it gives the key's contents:");
+    println!(
+        "  \"policy\": {{ \"reference\": \"<pinned ref>\", \"encryption\": {{ \"key\": \"<the key>\" }} }}"
+    );
+    println!(
+        "or `enclavid session create --policy <pinned ref> --key {}`.",
+        out.display()
+    );
     Ok(())
+}
+
+/// The seed in the file `path`, as `run` writes one: its base64, held to the
+/// 64 bytes a seed is.
+pub fn read_seed(path: &Path) -> Result<String> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let seed = text.trim();
+    if BASE64
+        .decode(seed)
+        .ok()
+        .is_none_or(|bytes| bytes.len() != jwe::SEED_LEN)
+    {
+        bail!(
+            "{} is not a key as `enclavid oci keygen` writes one: the base64 of a {}-byte seed",
+            path.display(),
+            jwe::SEED_LEN
+        );
+    }
+    Ok(seed.to_owned())
 }
 
 /// Where the public key of the key at `out` goes: `out` with `.pub` after it.
