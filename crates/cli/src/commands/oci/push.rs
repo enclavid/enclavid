@@ -82,19 +82,16 @@ pub async fn run(asked: Asked) -> Result<()> {
         .unwrap_or_else(default_tag);
     let reference = Reference::with_tag(registry.clone(), repository.clone(), tag.clone());
 
-    // The models' files go in the clear, so an encrypted artifact carries
-    // none rather than one whose weights are readable beside it.
-    if !recipients.is_empty() && models.is_some() {
-        bail!("model files cannot be encrypted: push them without --recipient");
-    }
-    let model_layers = match &models {
-        Some(dir) => model_layers(dir)?,
-        None => Vec::new(),
-    };
     let recipients = recipients
         .iter()
         .map(|path| keygen::read_public(path))
         .collect::<Result<Vec<_>>>()?;
+    // The models' files are encrypted as the component is, each under a key
+    // of its own sealed to the same recipients.
+    let model_layers = match &models {
+        Some(dir) => model_layers(dir, &recipients)?,
+        None => Vec::new(),
+    };
 
     let bytes =
         std::fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
@@ -262,9 +259,10 @@ fn default_tag() -> String {
 
 /// The model files in `dir` — every `<function>.onnx` and
 /// `<function>.onnx.data` — each a layer of its own named for its file, in
-/// the order of their names. None there is an error: `--models` names files
+/// the order of their names, and encrypted as the component is where there are
+/// `recipients` ([`sealed`]). None there is an error: `--models` names files
 /// to push.
-fn model_layers(dir: &Path) -> Result<Vec<ImageLayer>> {
+fn model_layers(dir: &Path, recipients: &[Vec<u8>]) -> Result<Vec<ImageLayer>> {
     let files = crate::models::files(dir)?;
     if files.is_empty() {
         bail!(
@@ -286,11 +284,24 @@ fn model_layers(dir: &Path) -> Result<Vec<ImageLayer>> {
             }
             let bytes =
                 std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-            let title = BTreeMap::from([(ORG_OPENCONTAINERS_IMAGE_TITLE.to_string(), name)]);
+            let mut annotations =
+                BTreeMap::from([(ORG_OPENCONTAINERS_IMAGE_TITLE.to_string(), name)]);
+            if recipients.is_empty() {
+                return Ok(ImageLayer::new(
+                    bytes,
+                    MODEL_LAYER_MEDIA_TYPE.to_string(),
+                    Some(annotations),
+                ));
+            }
+            let (ciphertext, keys) = sealed(&bytes, recipients)?;
+            annotations.extend(keys);
             Ok(ImageLayer::new(
-                bytes,
-                MODEL_LAYER_MEDIA_TYPE.to_string(),
-                Some(title),
+                ciphertext,
+                format!(
+                    "{MODEL_LAYER_MEDIA_TYPE}{}",
+                    ocicrypt::ENCRYPTED_MEDIA_SUFFIX
+                ),
+                Some(annotations),
             ))
         })
         .collect()
@@ -336,11 +347,7 @@ struct Layer {
 }
 
 /// The wasm layer: plaintext `application/wasm` with no annotations when there
-/// are no `recipients`; else ocicrypt-encrypted under a new key, its public
-/// cipher options in `enc.pubopts` and its key sealed to each of `recipients`,
-/// ML-KEM-768 encapsulation keys, in `enc.keys.jwe` — both covered by the
-/// manifest digest a session pins. The key itself goes nowhere else: a session
-/// opens it with the seed of a recipient's key.
+/// are no `recipients`; else encrypted ([`sealed`]).
 fn build_layer(bytes: Vec<u8>, recipients: &[Vec<u8>]) -> Result<Layer> {
     if recipients.is_empty() {
         return Ok(Layer {
@@ -349,7 +356,24 @@ fn build_layer(bytes: Vec<u8>, recipients: &[Vec<u8>]) -> Result<Layer> {
             annotations: None,
         });
     }
-    let (ciphertext, public, private) = ocicrypt::encrypt(&bytes);
+    let (ciphertext, annotations) = sealed(&bytes, recipients)?;
+    Ok(Layer {
+        bytes: ciphertext,
+        media_type: format!(
+            "{WASM_LAYER_MEDIA_TYPE}{}",
+            ocicrypt::ENCRYPTED_MEDIA_SUFFIX
+        ),
+        annotations: Some(annotations),
+    })
+}
+
+/// `bytes` ocicrypt-encrypted under a new key, and the annotations their layer
+/// carries: the public cipher options in `enc.pubopts`, and the key sealed to
+/// each of `recipients`, ML-KEM-768 encapsulation keys, in `enc.keys.jwe` —
+/// both covered by the manifest digest a session pins. The key itself goes
+/// nowhere else: a session opens it with the seed of a recipient's key.
+fn sealed(bytes: &[u8], recipients: &[Vec<u8>]) -> Result<(Vec<u8>, BTreeMap<String, String>)> {
+    let (ciphertext, public, private) = ocicrypt::encrypt(bytes);
     let annotations = BTreeMap::from([
         (
             ocicrypt::ANNOTATION_PUBOPTS.to_string(),
@@ -361,21 +385,14 @@ fn build_layer(bytes: Vec<u8>, recipients: &[Vec<u8>]) -> Result<Layer> {
                 .map_err(|e| anyhow!("sealing the layer key: {e}"))?,
         ),
     ]);
-    Ok(Layer {
-        bytes: ciphertext,
-        media_type: format!(
-            "{WASM_LAYER_MEDIA_TYPE}{}",
-            ocicrypt::ENCRYPTED_MEDIA_SUFFIX
-        ),
-        annotations: Some(annotations),
-    })
+    Ok((ciphertext, annotations))
 }
 
-/// Which keys the component's key is sealed to, by the `kid` its layer names
-/// each by, and what a session takes to open it.
+/// Which keys the layers' keys are sealed to, by the `kid` each layer names
+/// them by, and what a session takes to open them.
 fn say_sealed(recipients: &[Vec<u8>]) {
     println!(
-        "Encrypted (ocicrypt {}), its key sealed to:",
+        "Encrypted (ocicrypt {}), each layer's key sealed to:",
         ocicrypt::CIPHER_AES256CTR_HMAC_SHA256
     );
     for public in recipients {

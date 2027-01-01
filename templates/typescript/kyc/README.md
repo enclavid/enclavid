@@ -174,7 +174,7 @@ record's field names as the WIT spells them (`min-age`, not `minAge`), at most
 1 KiB, when it creates the session:
 
 ```json
-{ "policy": { "reference": "…" }, "props": { "selfie": false } }
+{ "composition": { "policy": { "reference": "…" } }, "props": { "selfie": false } }
 ```
 
 A field may be a `bool`, a number type, `char`, `string`, an `enum`, a `list`,

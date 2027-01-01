@@ -63,12 +63,17 @@ enum DisclosureSource {
 struct CreateResponse {
     session_id: String,
     session_token: String,
-    resolved_policy: ResolvedPolicyView,
+    composition: CompositionView,
     attestation: AttestationView,
 }
 
 #[derive(Deserialize, Debug)]
-struct ResolvedPolicyView {
+struct CompositionView {
+    policy: PinView,
+}
+
+#[derive(Deserialize, Debug)]
+struct PinView {
     reference: String,
     digest: String,
 }
@@ -107,7 +112,9 @@ pub async fn run(asked: Asked) -> Result<()> {
             value
         }
         (None, Some(policy)) => {
-            serde_json::json!({ "policy": { "reference": policy_from(policy).await? } })
+            serde_json::json!({
+                "composition": { "policy": { "reference": policy_from(policy).await? } }
+            })
         }
         (None, None) => anyhow::bail!("pass either --policy <ref> or --from-file <spec.json>"),
     };
@@ -226,7 +233,7 @@ pub async fn run(asked: Asked) -> Result<()> {
     println!("  session_id:       {}", created.session_id);
     println!(
         "  policy:           {} ({})",
-        created.resolved_policy.reference, created.resolved_policy.digest
+        created.composition.policy.reference, created.composition.policy.digest
     );
     println!("  attestation:      {}", created.attestation.format);
     if let Some(r) = asked.consumer_ref.as_deref() {

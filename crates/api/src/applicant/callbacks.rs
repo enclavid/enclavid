@@ -55,7 +55,7 @@ use std::sync::Arc;
 
 use enclavid_boundary::{Asserted, Exposed, Untrusted};
 use engine_rpc::{
-    CallbackError, Committed, MediaBytes, MediaHash, ModelFileDigest, ModelFileStream, Padded,
+    CallbackError, Committed, MediaBytes, MediaHash, ModelFileId, ModelFileStream, Padded,
     RemoteCallbacksAt,
 };
 use session_types::{Decision, SessionState};
@@ -112,13 +112,14 @@ impl RemoteCallbacksAt<ExecutionWorker> for CallbackServer {
         Ok(ExecutionWorker::expose(Committed))
     }
 
-    /// The digest arrives open and the file leaves answered, as a blob does: a
-    /// model file is served only where the round's own pins carry it, which is
-    /// what answers for both ([`RoundModelFiles::serve`]).
+    /// The id arrives open and the file leaves answered, as a blob does: a
+    /// model file is served only where the artifact the id names carries it in
+    /// the round's own pins, which is what answers for both
+    /// ([`RoundModelFiles::serve`]).
     async fn model_file_load(
         &self,
-        digest: FromWorker<ModelFileDigest>,
+        id: FromWorker<ModelFileId>,
     ) -> Result<Exposed<ModelFileStream, (), ExecutionWorker>, CallbackError> {
-        self.model_files.serve(digest).await
+        self.model_files.serve(id).await
     }
 }

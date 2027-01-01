@@ -21,10 +21,10 @@ use storage_client::boundary::Storage;
 use storage_client::{MetadataOp, SetMetadata, WriteField};
 
 use crate::clock;
-use crate::dto::{PluginView, ResolvedPolicyView};
+use crate::dto::CompositionView;
 use crate::init;
 use crate::limits::{
-    MAX_CONSUMER_REF_LEN, MAX_KEYS, MAX_PLUGINS, MAX_REGISTRY_AUTH_LEN, MAX_WEBHOOK_URL_LEN,
+    MAX_CONSUMER_REF_LEN, MAX_PLUGINS, MAX_REGISTRY_AUTH_LEN, MAX_WEBHOOK_URL_LEN,
     SESSION_ID_RANDOM_BYTES, SESSION_TOKEN_BYTES, WEBHOOK_SECRET_BYTES,
 };
 use crate::policy_pull;
@@ -37,9 +37,9 @@ use super::state::ConsumerState;
 
 #[derive(Deserialize)]
 pub struct CreateSessionRequest {
-    /// What the session runs: the policy, the plugins it is composed with, and
-    /// the keys their encrypted layers open with. See [`PolicyRequest`].
-    pub policy: PolicyRequest,
+    /// What the session runs: the policy and the plugins it is composed with,
+    /// each with what its own layers open with. See [`CompositionRequest`].
+    pub composition: CompositionRequest,
     /// The X25519 public key, as 64 hex digits, that applicant-consented data
     /// is sealed to.
     pub disclosure_pubkey: String,
@@ -157,40 +157,46 @@ fn webhook(setup: WebhookSetup) -> Result<Webhook, StatusCode> {
     })
 }
 
-/// What a session runs:
-/// `{"reference": "<registry>/<repository>@sha256:<hex>", "keys": [...],
-/// "plugins": [{"reference": ...}]}`.
+/// What a session runs: `{"policy": {...}, "plugins": [{...}]}`, each an
+/// [`ArtifactRequest`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PolicyRequest {
-    /// The policy artifact's full pinned OCI reference, e.g.
-    /// `registry.acme.com/kyc/policy@sha256:<hex>`, within
-    /// [`MAX_REFERENCE_BYTES`](session_types::MAX_REFERENCE_BYTES). Tag-form is
-    /// refused: the TEE only ever asks the registry by digest, and a consumer
-    /// wanting `:latest` resolves the tag to a digest in its own control plane.
-    pub reference: String,
-    /// The keys the encrypted layers of the policy and its plugins open with,
-    /// each the base64 of the 64-byte seed of an ML-KEM-768 key pair: a layer
-    /// opens with the key its JWE names, in whichever artifact it is. None for
-    /// a composition with nothing sealed to a seed. Every key must open a
-    /// layer, and at most [`MAX_KEYS`] are taken. A seed reads every layer
-    /// sealed to its key, so it is given for the consumer's own artifacts.
-    #[serde(default)]
-    pub keys: Vec<String>,
+pub struct CompositionRequest {
+    pub policy: ArtifactRequest,
     /// The plugins the policy is composed with. A component's import is served
     /// by the plugin that exports the interface it names, so the plugins
     /// together export each such interface once. Empty when the policy imports
     /// none.
     #[serde(default)]
-    pub plugins: Vec<PluginRequest>,
+    pub plugins: Vec<ArtifactRequest>,
 }
 
-/// A plugin a session composes its policy with.
+/// An artifact a session pins, the policy or a plugin:
+/// `{"reference": "<registry>/<repository>@sha256:<hex>", "encryption": {...}}`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PluginRequest {
-    /// Its full pinned OCI reference, held as the policy's is.
+pub struct ArtifactRequest {
+    /// Its full pinned OCI reference, e.g.
+    /// `registry.acme.com/kyc/policy@sha256:<hex>`, within
+    /// [`MAX_REFERENCE_BYTES`](session_types::MAX_REFERENCE_BYTES). Tag-form is
+    /// refused: the TEE only ever asks the registry by digest, and a consumer
+    /// wanting `:latest` resolves the tag to a digest in its own control plane.
     pub reference: String,
+    /// How every layer of it opens, and no other artifact's. Omitted for an
+    /// artifact in the clear: every layer taken from it is then in the clear.
+    #[serde(default)]
+    pub encryption: Option<EncryptionRequest>,
+}
+
+/// How an artifact's layers open.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncryptionRequest {
+    /// `{"key": "<seed>"}`: the base64 of the 64-byte seed of an ML-KEM-768 key
+    /// pair, which every layer of the artifact is sealed to. A seed reads
+    /// whatever is sealed to its key, so it is given for the consumer's own
+    /// artifacts alone.
+    Key(String),
 }
 
 /// The credentials a session's artifacts are reached with, each kept for the
@@ -215,13 +221,18 @@ pub struct AuthRequest {
     pub registry: BTreeMap<String, String>,
 }
 
-/// The key `given` names: a seed in base64, refused unless it is 64 bytes.
-fn seed(given: &str) -> Result<Key, StatusCode> {
-    Base64::decode_vec(given)
-        .ok()
-        .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
-        .map(Key::Seed)
-        .ok_or(StatusCode::BAD_REQUEST)
+/// The key `given` names for one artifact: a seed in base64, refused unless it
+/// is 64 bytes.
+fn key(given: Option<EncryptionRequest>) -> Result<Option<Key>, StatusCode> {
+    given
+        .map(|EncryptionRequest::Key(seed)| {
+            Base64::decode_vec(&seed)
+                .ok()
+                .and_then(|seed| <[u8; 64]>::try_from(seed).ok())
+                .map(Key::Seed)
+                .ok_or(StatusCode::BAD_REQUEST)
+        })
+        .transpose()
 }
 
 /// Whether `reference` is one a session pins: held to the rule a refusal names
@@ -230,53 +241,35 @@ fn is_pinned(reference: &str) -> bool {
     is_reference(reference) && policy_pull::split_pinned_ref(reference).is_some()
 }
 
-/// What a creation pins — the policy, its plugins, their keys, and the bearers
-/// to pull them with — validated as one.
+/// What a creation pins — the policy and its plugins, each with its key, and
+/// the bearers to pull them with — validated as one.
 struct Pins {
     policy_ref: String,
-    /// The policy's digest, the hex after `@sha256:`.
-    policy_digest: String,
+    policy_key: Option<Key>,
     plugins: Vec<PluginPin>,
-    keys: Vec<Key>,
     registry_auth: HashMap<String, Vec<u8>>,
 }
 
 /// Validate what a request pins. Every refusal is a 400, before anything is
 /// kept or compiled.
 fn pins(
-    policy: PolicyRequest,
+    composition: CompositionRequest,
     registry_auth_requests: BTreeMap<String, String>,
 ) -> Result<Pins, StatusCode> {
-    let PolicyRequest {
-        reference: policy,
-        keys,
+    let CompositionRequest {
+        policy: ArtifactRequest {
+            reference: policy,
+            encryption,
+        },
         plugins: plugin_requests,
-    } = policy;
+    } = composition;
     // The shape up-front — tag-form (no `@sha256:`) or bad-algo refs trap here
     // with a clean 400, instead of failing later inside policy_pull with an
     // opaque error.
     if !is_pinned(&policy) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let policy_digest = policy_pull::split_pinned_ref(&policy)
-        .map(|(_, d)| d.to_string())
-        .ok_or(StatusCode::BAD_REQUEST)?;
-
-    // Each key a seed, none twice.
-    if keys.len() > MAX_KEYS {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let keys = keys
-        .iter()
-        .map(|given| seed(given))
-        .collect::<Result<Vec<_>, _>>()?;
-    if keys
-        .iter()
-        .enumerate()
-        .any(|(i, key)| keys[..i].contains(key))
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let policy_key = key(encryption)?;
 
     // The hostname-keyed bearer map, as the body names it — which hostname
     // gets which bearer (covers heterogeneous "policy in our Angos, plugin in
@@ -302,12 +295,15 @@ fn pins(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let plugins: Vec<PluginPin> = plugin_requests
+    let plugins = plugin_requests
         .into_iter()
-        .map(|p| PluginPin {
-            reference: p.reference,
+        .map(|p| {
+            Ok(PluginPin {
+                key: key(p.encryption)?,
+                reference: p.reference,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, StatusCode>>()?;
     let mut seen = std::collections::HashSet::from([policy.as_str()]);
     if !plugins.iter().all(|p| seen.insert(p.reference.as_str())) {
         return Err(StatusCode::BAD_REQUEST);
@@ -353,9 +349,8 @@ fn pins(
 
     Ok(Pins {
         policy_ref: policy,
-        policy_digest,
+        policy_key,
         plugins,
-        keys,
         registry_auth,
     })
 }
@@ -404,7 +399,7 @@ pub struct CreateSessionResponse {
     /// losing it means losing read access to that session (TTL bounded
     /// to session lifetime).
     pub session_token: String,
-    pub resolved_policy: ResolvedPolicyView,
+    pub composition: CompositionView,
     pub attestation: AttestationView,
 }
 
@@ -454,19 +449,17 @@ async fn create(
     Terms(asked): Terms,
     Json(body): Json<CreateSessionRequest>,
 ) -> Result<Json<CreateSessionResponse>, StatusCode> {
-    let pins = pins(body.policy, body.auth.registry)?;
+    let pins = pins(body.composition, body.auth.registry)?;
     let Pins {
         policy_ref,
-        policy_digest,
+        policy_key,
         plugins,
-        keys,
         registry_auth,
     } = pins;
 
-    // Snapshot the plugin set for the create response before the pins move into
-    // the sealed metadata below — the full set of digest-pinned artifacts that
-    // will build the cwasm, echoed to the consumer alongside the policy.
-    let plugin_views: Vec<PluginView> = plugins.iter().map(PluginView::from_pin).collect();
+    // Taken for the response before the pins move into the sealed metadata
+    // below.
+    let composition = CompositionView::of(&policy_ref, &plugins);
 
     // Held to their size here, before persistence; whether they fit the type
     // the policy declares is read when the session is prepared.
@@ -522,7 +515,7 @@ async fn create(
         webhook,
     };
     let metadata = SessionMetadata {
-        policy_ref: policy_ref.clone(),
+        policy_ref,
         props,
         consumer: Some(consumer),
         // TEE-trusted lifecycle status — the sole copy there is.
@@ -538,7 +531,7 @@ async fn create(
         // compares to the host-served set to detect tampering. The empty-set
         // commitment is implicit (verify recomputes it), so no seed is needed.
         disclosure_entry_hashes: Vec::new(),
-        keys,
+        policy_key,
         // No media captured yet — the `from-blob-ref` gate set starts empty and
         // the persister appends each capture's hash as rounds run.
         captured_media: Vec::new(),
@@ -610,11 +603,7 @@ async fn create(
     Ok(Json(CreateSessionResponse {
         session_id,
         session_token: Base64::encode_string(session_token.expose_secret()),
-        resolved_policy: ResolvedPolicyView {
-            reference: policy_ref,
-            digest: policy_digest,
-            plugins: plugin_views,
-        },
+        composition,
         attestation: AttestationView {
             format: quote.format,
             quote: Base64::encode_string(&quote.quote_blob),
@@ -656,21 +645,26 @@ mod tests {
         format!("{registry}/team/p@sha256:{}", "ab".repeat(32))
     }
 
-    /// The policy `reference` with `plugins`, and no keys.
-    fn composed(reference: String, plugins: Vec<PluginRequest>) -> PolicyRequest {
-        PolicyRequest {
+    /// An artifact at `reference`, in the clear.
+    fn artifact(reference: String) -> ArtifactRequest {
+        ArtifactRequest {
             reference,
-            keys: Vec::new(),
+            encryption: None,
+        }
+    }
+
+    /// The policy `reference` with `plugins`.
+    fn composed(reference: String, plugins: Vec<ArtifactRequest>) -> CompositionRequest {
+        CompositionRequest {
+            policy: artifact(reference),
             plugins,
         }
     }
 
     /// A plugin at `reference`, its repository renamed so it is never the
     /// policy's.
-    fn plugin(reference: String) -> PluginRequest {
-        PluginRequest {
-            reference: reference.replace("/p@", "/plugin@"),
-        }
+    fn plugin(reference: String) -> ArtifactRequest {
+        artifact(reference.replace("/p@", "/plugin@"))
     }
 
     /// A bearer is never pinned to a registry reached in the clear: plain HTTP
@@ -757,32 +751,72 @@ mod tests {
         }
     }
 
-    /// A key is the base64 of a 64-byte seed, given once, and kept for the
-    /// whole composition.
+    /// A key is the base64 of a 64-byte seed, kept for its artifact alone: the
+    /// same seed given for another is that one's too, and an artifact given
+    /// none is in the clear.
     #[test]
-    fn a_key_is_a_seed_given_once() {
+    fn a_key_is_a_seed_for_its_artifact() {
         let seed_of = |byte: u8| Base64::encode_string(&[byte; 64]);
-        let sealed = |keys: &[String]| PolicyRequest {
-            reference: pinned("r.example"),
-            keys: keys.to_vec(),
-            plugins: vec![plugin(pinned("s.example"))],
+        let sealed = |policy_key: Option<String>, plugin_key: Option<String>| CompositionRequest {
+            policy: ArtifactRequest {
+                reference: pinned("r.example"),
+                encryption: policy_key.map(EncryptionRequest::Key),
+            },
+            plugins: vec![
+                ArtifactRequest {
+                    encryption: plugin_key.map(EncryptionRequest::Key),
+                    ..plugin(pinned("s.example"))
+                },
+                plugin(pinned("t.example")),
+            ],
         };
-        let kept = pins(sealed(&[seed_of(1), seed_of(2)]), BTreeMap::new()).unwrap();
-        assert_eq!(kept.keys, vec![Key::Seed([1; 64]), Key::Seed([2; 64])]);
+        let kept = pins(sealed(Some(seed_of(1)), Some(seed_of(1))), BTreeMap::new()).unwrap();
+        assert_eq!(kept.policy_key, Some(Key::Seed([1; 64])));
+        assert_eq!(kept.plugins[0].key, Some(Key::Seed([1; 64])));
+        assert_eq!(kept.plugins[1].key, None);
 
-        let too_many: Vec<String> = (0..=MAX_KEYS as u8).map(seed_of).collect();
         for refused in [
-            vec![Base64::encode_string(&[1; 63])],
-            vec![Base64::encode_string(&[1; 65])],
-            vec!["not base64!".to_string()],
-            vec![seed_of(1), seed_of(1)],
-            too_many,
+            Base64::encode_string(&[1; 63]),
+            Base64::encode_string(&[1; 65]),
+            "not base64!".to_string(),
         ] {
-            assert_eq!(
-                pins(sealed(&refused), BTreeMap::new()).err(),
-                Some(StatusCode::BAD_REQUEST),
-                "{refused:?}"
-            );
+            for request in [
+                sealed(Some(refused.clone()), None),
+                sealed(None, Some(refused.clone())),
+            ] {
+                assert_eq!(
+                    pins(request, BTreeMap::new()).err(),
+                    Some(StatusCode::BAD_REQUEST),
+                    "{refused:?}"
+                );
+            }
+        }
+    }
+
+    /// An artifact names how it opens as `{"key": ...}`, and nothing else: a
+    /// list of keys, or a way not taken, is no artifact of a request.
+    #[test]
+    fn an_artifact_opens_one_way() {
+        let seed = Base64::encode_string(&[1; 64]);
+        let read = |artifact: serde_json::Value| {
+            serde_json::from_value::<ArtifactRequest>(artifact).map(|a| a.encryption.is_some())
+        };
+        let reference = pinned("r.example");
+        assert_eq!(
+            read(serde_json::json!({"reference": reference, "encryption": {"key": seed}})).ok(),
+            Some(true)
+        );
+        assert_eq!(
+            read(serde_json::json!({"reference": reference})).ok(),
+            Some(false)
+        );
+        for refused in [
+            serde_json::json!({"reference": reference, "keys": [seed]}),
+            serde_json::json!({"reference": reference, "encryption": {"kbs": "https://k.example"}}),
+            serde_json::json!({"reference": reference, "encryption": {"key": seed, "kbs": "x"}}),
+            serde_json::json!({"reference": reference, "encryption": seed}),
+        ] {
+            assert!(read(refused.clone()).is_err(), "{refused}");
         }
     }
 
@@ -791,10 +825,7 @@ mod tests {
     #[test]
     fn an_artifact_is_pinned_once_by_its_digest() {
         let ask = |policy: String, plugins: Vec<String>| {
-            let plugins = plugins
-                .into_iter()
-                .map(|reference| PluginRequest { reference })
-                .collect();
+            let plugins = plugins.into_iter().map(artifact).collect();
             pins(composed(policy, plugins), BTreeMap::new()).err()
         };
         let other = format!("r.example/other@sha256:{}", "cd".repeat(32));

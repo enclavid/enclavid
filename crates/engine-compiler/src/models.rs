@@ -123,8 +123,9 @@ pub(crate) fn declared(
     }
 
     let mut files: Vec<ModelFile> = Vec::new();
-    let mut index = |layer: &ModelLayer| {
+    let mut index = |carried_by: u32, layer: &ModelLayer| {
         let file = ModelFile {
+            artifact: carried_by,
             sha256: layer.sha256,
             length: layer.length,
         };
@@ -138,7 +139,7 @@ pub(crate) fn declared(
         at as u32
     };
     let mut models = Vec::new();
-    for &(artifact, layers) in artifacts {
+    for (carried_by, &(artifact, layers)) in (0..).zip(artifacts) {
         let mismatched = || CompileFault::ModelsMismatched(artifact.clone());
         let names: HashSet<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
         if names.len() != layers.len() {
@@ -161,8 +162,8 @@ pub(crate) fn declared(
                 instance_name: declared.instance_name.to_owned(),
                 function: model.function.to_owned(),
                 resource: model.resource.to_owned(),
-                graph: index(graph),
-                data: data.map(&mut index),
+                graph: index(carried_by, graph),
+                data: data.map(|data| index(carried_by, data)),
             });
         }
         if used != layers.len() {

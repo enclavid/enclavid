@@ -234,13 +234,40 @@ pub struct MediaBytes(#[serde(with = "serde_bytes")] pub Vec<u8>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Committed;
 
-/// What [`RemoteCallbacks::model_file_load`] names a model file by: the SHA-256
-/// the composition's bundle gives it. api serves only a file its pins name for
-/// the round's composition.
+/// What [`RemoteCallbacks::model_file_load`] names a model file by: the artifact
+/// carrying it — 0 for the policy, then each plugin in pin order — and the
+/// SHA-256 the composition's bundle gives it. api serves only that artifact's
+/// own file, as its pin names it for the round's composition.
 ///
-/// One CBOR byte string, for the reason [`MediaHash`] is.
+/// One CBOR byte string of [`ModelFileId::BYTES`] bytes, the artifact's place
+/// big-endian and then the digest, for the reason [`MediaHash`] is: its length
+/// is the same whichever file a round names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelFileDigest(#[serde(with = "serde_bytes")] pub [u8; 32]);
+pub struct ModelFileId(#[serde(with = "serde_bytes")] [u8; ModelFileId::BYTES]);
+
+impl ModelFileId {
+    pub const BYTES: usize = 4 + 32;
+
+    pub fn new(artifact: u32, sha256: [u8; 32]) -> Self {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..4].copy_from_slice(&artifact.to_be_bytes());
+        bytes[4..].copy_from_slice(&sha256);
+        Self(bytes)
+    }
+
+    /// The artifact carrying the file.
+    pub fn artifact(&self) -> u32 {
+        let [a, b, c, d, ..] = self.0;
+        u32::from_be_bytes([a, b, c, d])
+    }
+
+    /// The file's SHA-256.
+    pub fn sha256(&self) -> [u8; 32] {
+        let mut sha256 = [0; 32];
+        sha256.copy_from_slice(&self.0[4..]);
+        sha256
+    }
+}
 
 /// A model file as [`RemoteCallbacks::model_file_load`] hands it back: its
 /// length and digest in the reply, its bytes on a `bin` end beside it — one
@@ -589,15 +616,12 @@ pub trait RemoteCallbacks {
         decision: Padded<Option<Decision>>,
     ) -> Result<Committed, CallbackError>;
 
-    /// Get a file of a model the round runs, by the digest the code names. It is
-    /// a graph or a data file, loaded the first time any round of the
-    /// composition runs it. api serves only a
-    /// file its pins name for the round's composition, so the worker says when,
-    /// and which of the files api chose — never what to fetch.
-    async fn model_file_load(
-        &self,
-        digest: ModelFileDigest,
-    ) -> Result<ModelFileStream, CallbackError>;
+    /// Get a file of a model the round runs, by the artifact and the digest the
+    /// code names. It is a graph or a data file, loaded the first time any
+    /// round of the composition runs it. api serves only a file that
+    /// artifact's pin names for the round's composition, so the worker says
+    /// when, and which of the files api chose — never what to fetch.
+    async fn model_file_load(&self, file: ModelFileId) -> Result<ModelFileStream, CallbackError>;
 }
 
 /// api runs the session's policy on the worker, one round at a time.
@@ -812,6 +836,27 @@ mod execute_tests {
         assert!(ciborium::from_reader::<MediaHash, _>(short.as_slice()).is_err());
     }
 
+    /// A model file's id crosses as one CBOR byte string of its own fixed
+    /// length, whichever artifact and digest a round names; it reads back as
+    /// both, and a shorter string does not decode as one.
+    #[test]
+    fn a_model_file_id_encodes_to_one_length_and_reads_back() {
+        let encoded = |id: ModelFileId| {
+            let mut wire = Vec::new();
+            ciborium::into_writer(&id, &mut wire).expect("encodes");
+            wire
+        };
+        let first = ModelFileId::new(0, [0x00; 32]);
+        let last = ModelFileId::new(u32::MAX, [0xFF; 32]);
+        assert_eq!(encoded(first).len(), encoded(last).len());
+        let read: ModelFileId = ciborium::from_reader(encoded(last).as_slice()).expect("decodes");
+        assert_eq!((read.artifact(), read.sha256()), (u32::MAX, [0xFF; 32]));
+        let mut short = Vec::new();
+        ciborium::into_writer(&serde_bytes::ByteBuf::from(vec![0u8; 32]), &mut short)
+            .expect("encodes");
+        assert!(ciborium::from_reader::<ModelFileId, _>(short.as_slice()).is_err());
+    }
+
     /// Orchestrator-side callback target: records the media / state calls it
     /// receives and returns canned media, so the test can assert the worker called
     /// BACK with the right arguments mid-run.
@@ -836,7 +881,7 @@ mod execute_tests {
         }
         async fn model_file_load(
             &self,
-            _digest: ModelFileDigest,
+            _file: ModelFileId,
         ) -> Result<ModelFileStream, CallbackError> {
             Err(CallbackError)
         }

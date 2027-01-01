@@ -126,10 +126,9 @@ pub struct SessionMetadata {
     /// diverge. Order of this list is irrelevant (the commitment sorts).
     #[serde(with = "hashes")]
     pub disclosure_entry_hashes: Vec<[u8; 32]>,
-    /// The keys the composition's encrypted layers open with, the policy's and
-    /// its plugins' alike: each layer with the key it names. None for a
-    /// composition with nothing encrypted.
-    pub keys: Vec<Key>,
+    /// What every layer of the policy artifact opens with, and no other
+    /// artifact's; none for a policy in the clear.
+    pub policy_key: Option<Key>,
     /// Content hashes (BLAKE3, 32 bytes each) of every applicant media blob
     /// captured so far this session. The TEE-side authoritative set for the
     /// `blob::from-blob-ref` gate: a rehydrate for a hash NOT in here is a
@@ -263,9 +262,14 @@ pub struct CarriedModelFile {
     /// The artifact carrying it: 0 for the policy, then each plugin in pin
     /// order.
     pub artifact: u32,
+    /// The digest of the file itself: of its plaintext, where its layer is
+    /// encrypted.
     #[serde(with = "serde_bytes")]
     pub sha256: [u8; 32],
     pub length: u64,
+    /// Whether its layer is encrypted, so that pulling it again takes the key
+    /// the session gives its artifact.
+    pub sealed: bool,
 }
 
 /// Why a session could not be prepared to run: something the consumer set up for
@@ -305,12 +309,12 @@ pub enum PullProblem {
     Malformed,
     /// Its manifest has no `application/wasm` layer, plain or encrypted.
     NoWasmLayer,
-    /// A layer of it is encrypted, and none of the keys the session gave for
-    /// it is one the layer is sealed to.
+    /// A layer of it is encrypted, and the session gave no key for it, or one
+    /// the layer is not sealed to.
     KeyMissing,
-    /// A key the session gave for it opens none of its layers: the artifact is
-    /// not encrypted, or not sealed to that key.
-    KeyUnused,
+    /// A layer of it is in the clear, though the session gave a key for it:
+    /// every layer of an encrypted artifact opens with its key.
+    NotEncrypted,
     /// A key the session gave, or the one its KBS released, does not decrypt
     /// the layer sealed to it.
     KeyDoesNotOpen,
@@ -319,9 +323,6 @@ pub enum PullProblem {
     /// A model layer it carries has no file name ending in `.onnx` or
     /// `.onnx.data` to serve its model under.
     ModelUnnamed,
-    /// A model layer it carries is encrypted: models are taken only in the
-    /// clear.
-    ModelEncrypted,
 }
 
 /// Where props do not fit the type the policy declares, and why.
@@ -707,8 +708,10 @@ impl std::fmt::Debug for Webhook {
 pub struct PluginPin {
     /// The plugin artifact's digest-pinned reference,
     /// `<registry>/<repository>@sha256:<hex>`: what the session names it by.
-    /// Its encrypted layers open with the session's [`SessionMetadata::keys`].
     pub reference: String,
+    /// What every layer of it opens with, and no other artifact's; none for an
+    /// artifact in the clear.
+    pub key: Option<Key>,
 }
 
 /// A key an encrypted artifact's layers open with. Carries a secret, the seed,
@@ -1549,6 +1552,7 @@ mod decision_tests {
                 artifact: u32::MAX,
                 sha256: [0xff; 32],
                 length: u64::MAX,
+                sealed: true,
             };
             MAX_MODEL_FILES
         ];
@@ -1572,18 +1576,17 @@ mod decision_tests {
     }
 
     fn init_errors() -> Vec<InitError> {
-        const PROBLEMS: [PullProblem; 11] = [
+        const PROBLEMS: [PullProblem; 10] = [
             PullProblem::NotFound,
             PullProblem::Refused,
             PullProblem::NotAsPinned,
             PullProblem::Malformed,
             PullProblem::NoWasmLayer,
             PullProblem::KeyMissing,
-            PullProblem::KeyUnused,
+            PullProblem::NotEncrypted,
             PullProblem::KeyDoesNotOpen,
             PullProblem::KeyNotReleased,
             PullProblem::ModelUnnamed,
-            PullProblem::ModelEncrypted,
         ];
         let longest_name = "a".repeat(InterfaceName::MAX_BYTES);
         let artifacts = [

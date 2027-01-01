@@ -35,7 +35,7 @@ enclavid
     └── disclosures <id>
 ```
 
-`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. With `--recipient`, the component is encrypted and its key sealed to each public key named, files `oci keygen` writes beside the seed; the key goes nowhere else, and a session pinning the artifact gives the seed in the pin's `keys`. `--dry-run` pushes nothing and asks no registry: it says the digest a push of the same files would be pinned by.
+`policy embed` asserts the component exports `enclavid:policy/policy`; `plugin embed` asserts it does not. `oci push` is **registry-agnostic**: a policy and a plugin are the same kind of artifact on the wire, and pushing to ghcr, ECR or Docker Hub uses the same code path, with credentials resolved from the standard docker config chain. With `--recipient`, the component and the models' files are encrypted, each layer's key sealed to each public key named, files `oci keygen` writes beside the seed; the keys go nowhere else, and a session pinning the artifact gives the seed in its `encryption.key`. `--dry-run` pushes nothing and asks no registry: it says the digest a push of the same files would be pinned by.
 
 ## Quickstart: the playground
 

@@ -51,7 +51,7 @@ use enclavid_boundary::{AuthN, AuthZ, Covert};
 use enclavid_boundary_macros::boundary;
 use engine_executor::{Decision, SessionState};
 use engine_rpc::{
-    BundleStream, CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileDigest,
+    BundleStream, CallbackError, Committed, ExecError, MediaBytes, MediaHash, ModelFileId,
     ModelFileStream, Padded, PrepareOutcome, PrepareReply, PrepareRequest, RunOutcome, RunReply,
     RunRequest,
 };
@@ -119,12 +119,13 @@ boundary! {
         Padded<SessionState>: AuthZ::NoSecret,
         /// The decision the caller's own round made.
         Padded<Option<Decision>>: AuthZ::NoSecret,
-        /// A digest the caller's own bundle named, going back to that caller.
-        ModelFileDigest: AuthZ::NoSecret,
-        /// Every digest is one byte string of 32 bytes, so its length takes one
+        /// An artifact and a digest the caller's own bundle named, going back to
+        /// that caller.
+        ModelFileId: AuthZ::NoSecret,
+        /// Every id is one byte string of 36 bytes, so its length takes one
         /// value; how many cross, one fill per file of an entry bounds.
         #[bits(0 per call)]
-        ModelFileDigest: Covert::Bounded,
+        ModelFileId: Covert::Bounded,
     }
 }
 

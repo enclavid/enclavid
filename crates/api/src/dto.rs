@@ -186,11 +186,10 @@ pub enum PullProblemView {
     Malformed,
     NoWasmLayer,
     KeyMissing,
-    KeyUnused,
+    NotEncrypted,
     KeyDoesNotOpen,
     KeyNotReleased,
     ModelUnnamed,
-    ModelEncrypted,
 }
 
 impl From<PullProblem> for PullProblemView {
@@ -202,11 +201,10 @@ impl From<PullProblem> for PullProblemView {
             PullProblem::Malformed => PullProblemView::Malformed,
             PullProblem::NoWasmLayer => PullProblemView::NoWasmLayer,
             PullProblem::KeyMissing => PullProblemView::KeyMissing,
-            PullProblem::KeyUnused => PullProblemView::KeyUnused,
+            PullProblem::NotEncrypted => PullProblemView::NotEncrypted,
             PullProblem::KeyDoesNotOpen => PullProblemView::KeyDoesNotOpen,
             PullProblem::KeyNotReleased => PullProblemView::KeyNotReleased,
             PullProblem::ModelUnnamed => PullProblemView::ModelUnnamed,
-            PullProblem::ModelEncrypted => PullProblemView::ModelEncrypted,
         }
     }
 }
@@ -301,41 +299,44 @@ pub fn step(len: usize, base: usize) -> usize {
     len.checked_next_power_of_two().unwrap_or(len)
 }
 
-/// The pinned policy of a session, echoed to the consumer: the full OCI
-/// reference plus its `sha256:<hex>` digest substring, and every plugin fused
-/// alongside it — none of it bound by the session's quote, which binds the id
-/// alone; the channel is what vouches for it. Shared by the create response
-/// (`CreateSessionResponse`) and the read view (`SessionView`). All refs are
-/// digest-pinned — the TEE only ever runs digest-pinned artifacts.
+/// What a session runs, echoed to the consumer: the policy, and every plugin
+/// fused alongside it in pin order — the complete set of artifacts that build
+/// the cwasm the TEE runs, each digest-pinned. Their keys are never echoed.
+/// None of it is bound by the session's quote, which binds the id alone; the
+/// channel is what vouches for it. Shared by the create response
+/// (`CreateSessionResponse`) and the read view (`SessionView`).
 #[derive(Serialize)]
-pub struct ResolvedPolicyView {
-    /// Full pinned OCI reference from session metadata / request.
-    pub reference: String,
-    /// Convenience: the `sha256:<hex>` digest substring extracted from
-    /// `reference`.
-    pub digest: String,
-    /// Every plugin fused into the session's composition, in pin order —
-    /// the complete set of artifact digests (with the policy above) that
-    /// build the cwasm the TEE runs.
-    pub plugins: Vec<PluginView>,
+pub struct CompositionView {
+    pub policy: PinView,
+    pub plugins: Vec<PinView>,
 }
 
-/// One plugin pinned into a session's composition, echoed to the consumer.
-#[derive(Serialize)]
-pub struct PluginView {
-    /// Full pinned OCI reference of the plugin artifact.
-    pub reference: String,
-    /// `sha256:<hex>` digest substring extracted from `reference`.
-    pub digest: String,
-}
-
-impl PluginView {
-    /// Build a view from a sealed plugin pin, extracting the digest from its
-    /// pinned ref.
-    pub fn from_pin(pin: &session_types::PluginPin) -> Self {
+impl CompositionView {
+    pub fn of(policy_ref: &str, plugins: &[session_types::PluginPin]) -> Self {
         Self {
-            reference: pin.reference.clone(),
-            digest: crate::policy_pull::split_pinned_ref(&pin.reference)
+            policy: PinView::of(policy_ref),
+            plugins: plugins
+                .iter()
+                .map(|pin| PinView::of(&pin.reference))
+                .collect(),
+        }
+    }
+}
+
+/// One artifact a session pins, echoed to the consumer.
+#[derive(Serialize)]
+pub struct PinView {
+    /// Its full pinned OCI reference.
+    pub reference: String,
+    /// The `sha256:<hex>` part of `reference`.
+    pub digest: String,
+}
+
+impl PinView {
+    fn of(reference: &str) -> Self {
+        Self {
+            reference: reference.to_owned(),
+            digest: crate::policy_pull::split_pinned_ref(reference)
                 .map(|(_, d)| d.to_string())
                 .unwrap_or_default(),
         }
@@ -781,12 +782,12 @@ mod tests {
         assert_eq!(
             view(InitError::Pull {
                 artifact: Artifact::Plugin(face_detect.clone()),
-                problem: PullProblem::KeyUnused,
+                problem: PullProblem::NotEncrypted,
             }),
             serde_json::json!({
                 "kind": "pull",
                 "artifact": { "kind": "plugin", "reference": face_detect },
-                "problem": "key_unused",
+                "problem": "not_encrypted",
             })
         );
         let twice = InterfaceName::new("acme:kyc/ocr@0.1.0").unwrap();

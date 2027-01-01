@@ -213,18 +213,19 @@ enum OciCommand {
         #[arg(long)]
         auth: Option<String>,
 
-        /// Encrypt the component (ocicrypt `AES_256_CTR_HMAC_SHA256`) under a
-        /// new key, and seal that key to this public key, a file `enclavid
-        /// oci keygen` wrote: once per recipient, each able to open it. The
-        /// key goes nowhere else — a session pinning the artifact gives the
-        /// seed of a recipient's key. Omit for a plaintext push.
+        /// Encrypt the component, and the models' files with it, each layer
+        /// (ocicrypt `AES_256_CTR_HMAC_SHA256`) under a new key, and seal
+        /// each key to this public key, a file `enclavid oci keygen` wrote:
+        /// once per recipient, each able to open them. The keys go nowhere
+        /// else — a session pinning the artifact gives the seed of a
+        /// recipient's key. Omit for a plaintext push.
         #[arg(long = "recipient")]
         recipients: Vec<PathBuf>,
 
         /// The models' files to push beside the component: every
         /// `<function>.onnx` and `<function>.onnx.data` in this directory,
         /// each a layer of its own named for its file — as `validate
-        /// --models` checks them. Pushed in the clear, so not with
+        /// --models` checks them — and encrypted with the component under
         /// `--recipient`. Omit for an artifact with no models.
         #[arg(long)]
         models: Option<PathBuf>,
@@ -245,9 +246,9 @@ enum OciCommand {
 
     /// Make a key pair an artifact's component is sealed to: an ML-KEM-768
     /// key. Its seed goes to `out`, a new file only its owner may read, in
-    /// base64 as a session gives it in a pin's `keys`; its public key goes to
-    /// `out` with `.pub` after it, a JWK for `enclavid oci push --recipient`,
-    /// which anyone who pushes the artifact may hold.
+    /// base64 as a session gives it in an artifact's `encryption.key`; its
+    /// public key goes to `out` with `.pub` after it, a JWK for `enclavid oci
+    /// push --recipient`, which anyone who pushes the artifact may hold.
     Keygen {
         /// Where the seed goes: a file that must not exist yet.
         out: PathBuf,
@@ -260,8 +261,8 @@ enum SessionCommand {
     ///
     /// Two ways to specify the request body: `--policy <ref>`, with its
     /// `--props`, for the plaintext case, or `--from-file <spec.json>` for
-    /// the full `POST /sessions` payload (plugin pins, keys, registry
-    /// credentials). Either way the CLI generates an ephemeral
+    /// the full `POST /sessions` payload (plugin pins, artifacts' keys,
+    /// registry credentials). Either way the CLI generates an ephemeral
     /// disclosure keypair (unless one is supplied), caches the secret
     /// locally so subsequent `session disclosures` can decrypt, and caches
     /// the API and the returned `session_token` for `session get` /
@@ -285,9 +286,9 @@ enum SessionCommand {
         props: Option<String>,
 
         /// Path to a JSON file holding the **entire** `POST /sessions`
-        /// body — `policy: {reference, keys?, plugins?: [{reference}]}`,
-        /// `auth: {registry}`, `props`, etc. (the same shape a consumer
-        /// backend would send). If it omits `disclosure_pubkey`,
+        /// body — `composition: {policy: {reference, encryption?: {key}},
+        /// plugins?: [{reference, encryption?}]}`, `auth: {registry}`,
+        /// `props`, etc. (the same shape a consumer backend would send). If it omits `disclosure_pubkey`,
         /// the CLI injects an auto-generated one and caches its secret.
         /// Mutually exclusive with `--policy`.
         #[arg(short = 'f', long = "from-file", conflicts_with = "policy")]

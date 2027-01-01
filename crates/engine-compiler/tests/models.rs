@@ -185,15 +185,43 @@ fn a_plugins_model_compiles_with_its_graph_and_data_file() {
         parts.files,
         vec![
             ModelFile {
+                artifact: 1,
                 sha256: [7; 32],
                 length: 1007,
             },
             ModelFile {
+                artifact: 1,
                 sha256: [8; 32],
                 length: 1008,
             },
         ]
     );
+}
+
+/// The same bytes carried by two artifacts are two files, each its own
+/// artifact's: a model is handed the file of the artifact that imports it.
+#[test]
+fn the_same_bytes_in_two_artifacts_are_two_files() {
+    let parts = compile(
+        policy(
+            "import enclavid-ext:policy/models@0.1.0;",
+            &slot("policy", &["age"]),
+        ),
+        vec![layer("age.onnx", 7)],
+        Some((
+            plugin(
+                &format!("import {FACE_AGE_MODELS};"),
+                &slot("face-age", &["age"]),
+            ),
+            vec![layer("age.onnx", 7)],
+        )),
+    )
+    .expect("the models compile");
+    let carried: Vec<_> = parts.files.iter().map(|file| file.artifact).collect();
+    assert_eq!(carried, [0, 1]);
+    assert!(parts.files.iter().all(|file| file.sha256 == [7; 32]));
+    let graphs: Vec<_> = parts.models.iter().map(|model| model.graph).collect();
+    assert_eq!(graphs, [0, 1]);
 }
 
 /// A graph that holds its weights itself has no data file.

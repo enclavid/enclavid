@@ -872,6 +872,7 @@ mod tests {
         let bundles = cache();
         let mut with_file = entry(ENTRY);
         let file = ModelFile {
+            artifact: 0,
             sha256: [1; 32],
             length: FILE,
         };

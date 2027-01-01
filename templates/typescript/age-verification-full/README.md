@@ -72,7 +72,7 @@ repository's `plugins/README.md` says how the platform's are built and pushed.
 ## Props
 
 ```json
-{ "policy": { "reference": "…" }, "props": { "min-age": 18, "challenge-age": 25 } }
+{ "composition": { "policy": { "reference": "…" } }, "props": { "min-age": 18, "challenge-age": 25 } }
 ```
 
 `min-age` is the age the applicant must be, at least. `challenge-age` is the
