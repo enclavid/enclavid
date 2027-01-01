@@ -14,7 +14,7 @@ fn each_model_file_is_a_layer_named_for_it() {
     ] {
         std::fs::write(dir.path().join(name), bytes).unwrap();
     }
-    let layers = model_layers(dir.path()).unwrap();
+    let layers = model_layers(dir.path(), &[]).unwrap();
     let named: Vec<(&str, &[u8])> = layers
         .iter()
         .map(|layer| {
@@ -42,7 +42,7 @@ fn a_link_among_the_model_files_is_refused() {
     std::fs::write(&elsewhere, b"not the vendor's").unwrap();
     std::fs::write(dir.path().join("age.onnx"), b"age graph").unwrap();
     std::os::unix::fs::symlink(&elsewhere, dir.path().join("age.onnx.data")).unwrap();
-    assert!(model_layers(dir.path()).is_err());
+    assert!(model_layers(dir.path(), &[]).is_err());
 }
 
 /// A directory with no model files, or none at all, is an error: `--models`
@@ -51,8 +51,49 @@ fn a_link_among_the_model_files_is_refused() {
 fn a_directory_of_no_model_files_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("README.md"), b"not a model").unwrap();
-    assert!(model_layers(dir.path()).is_err());
-    assert!(model_layers(&dir.path().join("absent")).is_err());
+    assert!(model_layers(dir.path(), &[]).is_err());
+    assert!(model_layers(&dir.path().join("absent"), &[]).is_err());
+}
+
+/// With recipients, each model file is encrypted under a key of its own,
+/// sealed to them, and keeps its name: its key opens it and names its
+/// plaintext's digest.
+#[test]
+fn a_sealed_model_file_opens_with_its_own_key() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("age.onnx"), b"age graph").unwrap();
+    std::fs::write(dir.path().join("age.onnx.data"), b"weights").unwrap();
+    let key = jwe::Recipient::from_seed(&[3; 64]);
+    let layers = model_layers(dir.path(), &[key.public()]).unwrap();
+    let mut symkeys = Vec::new();
+    for (layer, plain) in layers.iter().zip([&b"age graph"[..], b"weights"]) {
+        assert_eq!(
+            layer.media_type,
+            format!(
+                "{MODEL_LAYER_MEDIA_TYPE}{}",
+                ocicrypt::ENCRYPTED_MEDIA_SUFFIX
+            )
+        );
+        let annotations = layer.annotations.as_ref().unwrap();
+        assert!(annotations[ORG_OPENCONTAINERS_IMAGE_TITLE].starts_with("age.onnx"));
+        let public =
+            ocicrypt::pubopts_from_annotation(&annotations[ocicrypt::ANNOTATION_PUBOPTS]).unwrap();
+        let [sealed] = <[String; 1]>::try_from(
+            ocicrypt::jwes_in(&annotations[ocicrypt::ANNOTATION_JWE]).unwrap(),
+        )
+        .unwrap();
+        let private = ocicrypt::privopts_from_json(&key.open(&sealed).unwrap()).unwrap();
+        assert_eq!(
+            private.digest,
+            format!("sha256:{}", hex::encode(Sha256::digest(plain)))
+        );
+        assert_eq!(
+            ocicrypt::decrypt(&layer.data, &public, &private).unwrap(),
+            plain
+        );
+        symkeys.push(private.symmetric_key.expose().to_vec());
+    }
+    assert_ne!(symkeys[0], symkeys[1]);
 }
 
 /// A layer sealed to two keys opens with the seed of either: the JWE naming
